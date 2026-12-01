@@ -297,7 +297,18 @@ function api_extra(string $action,array $input,array $session,int $userId): void
         $quota=api_mobile_quota($userId);
         $cloudFlags=api_cloud_feature_flags();
         $permitted=json_decode((string)$session['entitlements'],true)?:[];
-        $account=client_sql('SELECT device_limit FROM phonehub_users WHERE id=?',[$userId])->fetch();
+        $account=client_sql('SELECT u.device_limit,m.opening_plan_code,p.name AS plan_name
+            FROM phonehub_users u
+            LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
+            LEFT JOIN phonehub_plan_templates p ON p.plan_code=m.opening_plan_code
+            WHERE u.id=?',[$userId])->fetch();
+        // Match the admin's display labels. Stopping new use of a template
+        // does not remove the name from accounts already assigned to it.
+        $planName=match ($account['opening_plan_code']??null) {
+            null,''=>'原有授权',
+            'custom'=>'自定义',
+            default=>$account['plan_name']??'已停用或未知套餐',
+        };
         $pcUsed=(int)client_sql('SELECT COUNT(DISTINCT device_id) FROM phonehub_sessions WHERE user_id=? AND expires_at>UTC_TIMESTAMP()',[$userId])->fetchColumn();
         $features=api_true_features([
                 'mobile_bind'=>true,'mobile_unbind'=>true,'package_requires_mobile_binding'=>true,
@@ -310,14 +321,13 @@ function api_extra(string $action,array $input,array $session,int $userId): void
         $response=[
             'ok'=>true,'username'=>$session['username'],'server_time'=>time(),
             'session_expires_at'=>strtotime($session['expires_at'].' UTC'),
-            'license_until'=>$session['license_until'],'entitlements'=>$permitted,
+            'license_until'=>$session['license_until'],'plan_name'=>$planName,'entitlements'=>$permitted,
             'mobile'=>$quota,
             'computer'=>['device_limit'=>(int)($account['device_limit']??0),'used'=>$pcUsed],
             'features'=>$features,
             'settings'=>['session_check_seconds'=>120,'mobile_heartbeat_seconds'=>300,'log_batch_max'=>50]
         ];
-        // Only an opt-in client_heartbeat changes shape. All old callers and
-        // license_status/capabilities/client_config keep their prior schema.
+        // Only an opt-in client_heartbeat includes batch results.
         if ($action==='client_heartbeat') {
             // Coalesce heartbeat writes to at most one per five minutes per
             // session/account; login still records the initial activity.

@@ -65,7 +65,7 @@ Authorization: Bearer <登录令牌>
 | public_announcements | 可选 before_id 或 sort=pinned + cursor，无需登录 | 已发布的公开公告 |
 | announcements | 可选 before_id 或 sort=pinned + cursor | announcements、next_before_id、next_cursor |
 | feedback_submit | content | HTTP 201，反馈 ID |
-| license_status | 无 | 授权/平台权限/设备额度/能力开关/心跳参数 |
+| license_status | 无 | 授权/套餐名称 plan_name/平台权限/设备额度/能力开关/心跳参数 |
 | capabilities | 无 | 同 license_status |
 | client_config | 无 | 同 license_status |
 | client_heartbeat | 可选 batch | 授权状态、last_active_at、心跳间隔，可选批量结果 |
@@ -89,6 +89,8 @@ Authorization: Bearer <登录令牌>
 | ai_chat | credential_mode, messages 等 | 非流式 DeepSeek 兼容 Chat Completions JSON |
 
 受保护的 JSON 请求均另需登录时的 device_id；login/register 已在表中列出，公开状态查询和下载地址查询无需 device_id。未知 action 返回 404。
+
+自 v0.5.60 起，`license_status`、`capabilities`、`client_config` 和 `client_heartbeat` 均返回字符串 `plan_name`。已绑定套餐的账号返回后台套餐名称，套餐停止分配后现有客户仍显示该名称。旧账号显示「原有授权」，手工设置额度的账号显示「自定义」，找不到历史模板时显示「已停用或未知套餐」。该字段用于展示，授权额度和功能权限仍取自对应的授权字段。
 
 ## 三、手机绑定（APP 接入重点）
 
