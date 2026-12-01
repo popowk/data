@@ -504,7 +504,11 @@ for page in accounts devices plans client_logs; do
   status=$(curl -sS -b "$normalCookies" -o "$normalHtml" -w '%{http_code}' "http://127.0.0.1:18765/index.php?view=$page")
   test "$status" = 200 || { echo "ordinary GET denied $page ($status)" >&2; exit 1; }
 done
-for page in dashboard groups group_bulk packages releases cloud_features update admins audit performance account_history; do
+for page in group_bulk backup_keys ai mobiles sessions gateway; do
+  status=$(curl -sS -b "$normalCookies" -o "$normalHtml" -w '%{http_code}' "http://127.0.0.1:18765/index.php?view=$page")
+  test "$status" = 404 || { echo "ordinary retired route $page returned $status" >&2; exit 1; }
+done
+for page in dashboard groups packages releases cloud_features update admins audit performance account_history; do
   status=$(curl -sS -b "$normalCookies" -o "$normalHtml" -w '%{http_code}' "http://127.0.0.1:18765/index.php?view=$page")
   test "$status" = 403 || { echo "ordinary GET allowed $page ($status)" >&2; exit 1; }
 done
