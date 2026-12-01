@@ -1,4 +1,4 @@
-# PhoneHub v0.5.12 客户端核心更新：AI / CI 自动发布接口
+# PhoneHub 客户端核心更新：AI / CI 自动发布 API
 
 注意：本文件描述实际实现的 PHP 后台接口。Windows 客户端安装、失败回滚、真实安装验证和生产 Nginx 配置是单独的验收项目；服务端发布成功不代表客户端已成功升级。
 
@@ -18,7 +18,7 @@
 
 ## 2. 专用机器令牌
 
-主管理员登录 PhoneHub → 客户端核心更新 → AI / CI 专用发布令牌。可设置令牌名称、平台（core/douyin/xiaohongshu/mcp/skill/mcp-codex/mcp-harness）、渠道（beta/stable）、独立权限（prepare/read/publish/disable）、有效期 1–365 天、可选完整来源 IP。
+主管理员登录 PhoneHub → 版本发布与操作包 → AI / CI 专用发布令牌。可设置令牌名称、平台（core/douyin/xiaohongshu/mcp/skill/mcp-codex/mcp-harness）、渠道（beta/stable）、独立权限（prepare/read/publish/disable）、有效期 1–365 天、可选完整来源 IP。
 
 生成后明文令牌只显示一次，格式为 phat_ 加 64 位小写十六进制，服务端仅保存 SHA-256 摘要。把令牌保存到受信任的 CI Secret Manager，禁止写入代码、Git、Prompt 或日志。
 
@@ -68,7 +68,7 @@ GET /license/automation/v1/releases 和 GET /license/automation/v1/releases/{id}
 POST /license/automation/v1/releases/{id}/publish 要求 release:publish 权限及平台、渠道范围合法：
 
 - beta：CI 获得正确权限后可直接发布。
-- stable：主管理员必须先在后台「客户端核心更新 → 待发布任务与稳定版审批」批准。未经批准返回 HTTP 403 / APPROVAL_REQUIRED。
+- stable：主管理员必须先在后台「版本发布与操作包 → 待发布任务与稳定版审批」批准。未经批准返回 HTTP 403 / APPROVAL_REQUIRED。
 - 真实发布时，重新校验暂存文件大小、ZIP SHA-256、ZIP 内容以及重复版本，使用原客户端签名密钥 storage/updates/signing.key 生成 Ed25519 清单签名，向原 phonehub_releases 写入已启用的发布版本。
 - 已发布任务重试是幂等的，返回 replayed=true，不新增签名记录。
 - 原有客户端 update_check、update_manifest、update_list、update_download API 保持不变。客户端还要自行验证固定 Ed25519 公钥、原始 manifest 字节签名及 ZIP SHA-256，并实现安装及失败回滚。
@@ -88,17 +88,17 @@ POST /license/automation/v1/releases/{id}/disable 要求 release:disable。已�
 ## 8. 安装、测试及正式上线顺序
 
 1. 确保 PHP 8.2+、pdo_mysql、zip、sodium 模块可用，备份数据库和 storage/updates/signing.key。
-2. 后台升级后执行 MySQL 5.7 兼容的结构版本 11 迁移，仅增加四张自动化表，不修改现有客户授权及签名信任链。
+2. 后台升级后进入管理页面完成数据库迁移，核对运行环境自检。
 3. 按 deploy/nginx-automation.conf 添加 rewrite（若要使用友好路径），执行 nginx -t 后安全重载；确认 HTTPS、Authorization Header 转发及 storage 403。
 4. 创建仅授权 beta 和 core 的短期机器令牌，先走无需 rewrite 的直连地址验证 prepare、幂等、publish、版本查询、真实客户端签名 ZIP 下载及 disable。
 5. 单独测试 stable 未审批发布必须被拒、主管理员审批之后才允许发布。模拟错误 SHA、超限 ZIP、权限越界、令牌过期和撤销、重复版本和重放。
 6. Windows 客户端更新器必须由客户端开发人员完成：下载、可信固定公钥验签、安全解压、独立进程安装、故障回滚和真实测试客户端健康检查。
 7. CI 需独立验证 Git Commit、构建和客户端安装结果；服务器不能仅凭 build_run_id 或 commit_sha 字符串宣称测试通过。正式 stable 须获得主管理员明确审批。
-8. PHP 管理后台自身更新走 GitHub Actions sign-server-update.yml 和后台 update_apply，**不得**使用上述客户端发布 API 更新服务器 PHP 文件。
+8. PHP 管理后台自身更新走 GitHub Actions sign-server-update.yml、stable 签名通道和后台 update_apply，**不得**使用上述客户端发布 API 更新服务器 PHP 文件。
 
 
 ## 9. 版本防回退与幂等细则
 
-机器准备和发布会分别比较相同平台、渠道中的全部历史正式版本（包括已经停用的记录）。不能用更小的版本号新建并发布 ZIP；旧的 prepared 任务在等待审批期间如果变为过期版本，也会在 publish 阶段被拒绝（409 / VERSION_ROLLBACK）。旧版人工发布入口的行为保持原状，不应通过修改历史记录来绕过机器自动发布版本规则。
+机器准备、机器发布与手动发布均执行平台+渠道的持久最高版本约束；比较现存历史正式版本（包括停用）及记录的成功发布最高版本，清理不重置版本下限。不能用更小的版本号新建并发布 ZIP；旧的 prepared 任务在等待审批期间如果变为过期版本，也会在 publish 阶段被拒绝（409 / VERSION_ROLLBACK）。不要通过修改历史记录来绕过版本约束。
 
 重放同一幂等键时会复核平台、渠道、版本、SHA-256、最低客户端版本；如果再次明确提交 notes、commit_sha 或 build_run_id，它们也不得和原任务冲突。轮换令牌不延长有效期，不追加后缀名称，避免多次轮换后触及数据库长度上限。
