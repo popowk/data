@@ -190,14 +190,33 @@ function api_heartbeat_batch(array $batch,array $session,int $userId,array $quot
     $withinQuota=[];
     foreach (array_slice($eligibleRows,0,max(0,min(1000,(int)$quota['mobile_limit']))) as $dbId)
         $withinQuota[(int)$dbId]=true;
+    // One SQL round trip for up to eight phone IDs instead of one per
+    // device. Keep exact typed comparisons in MySQL, including legacy
+    // stored hashes and blocked phones that have never been bound.
+    $blockedIds=[];
+    if ($ids) {
+        $checks=[];$params=[];
+        foreach ($ids as $phoneId) {
+            $record=$records[$phoneId]??null;
+            $conditions=["(identifier_type='phone_id' AND identifier_hash=?)"];
+            $params[]=$phoneId; // selected phone_id
+            $params[]=$phoneId; // direct blacklist comparison
+            foreach (['imei_hash'=>'imei_hash','phone_number_hash'=>'phone_hash'] as $field=>$type) {
+                if (($record[$field]??null)!==null) {
+                    $conditions[]="(identifier_type='".$type."' AND identifier_hash=?)";
+                    $params[]=$record[$field];
+                }
+            }
+            $checks[]='SELECT ? AS phone_id WHERE EXISTS (SELECT 1 FROM phonehub_mobile_blacklist
+                WHERE enabled=1 AND ('.implode(' OR ',$conditions).'))';
+        }
+        foreach (client_sql(implode(' UNION ALL ',$checks),$params)->fetchAll(PDO::FETCH_COLUMN) as $blockedId)
+            $blockedIds[(string)$blockedId]=true;
+    }
     $results=[];$refreshIds=[];
     foreach ($requests as $phoneId=>$ignored) {
         $record=$records[$phoneId]??null;
-        // Legacy hashes are consulted only to avoid accidentally lifting
-        // previously enforced bans; no new sensitive value is collected.
-        $storedImei=$record['imei_hash']??null;
-        $storedPhone=$record['phone_number_hash']??null;
-        $blocked=mobile_blacklist_match($pdo,$phoneId,$storedImei,$storedPhone)!==null;
+        $blocked=isset($blockedIds[$phoneId]);
         if ($blocked) $status='blacklisted';
         elseif (!$record || (int)$record['enabled']!==1) $status='not_bound';
         elseif ((int)$quota['mobile_limit']<1) $status='quota_disabled';
