@@ -702,3 +702,22 @@ PY
 - 关闭注册 403 REGISTRATION_CLOSED；格式错误 400 INVALID_REGISTRATION；账号不可用 409 REGISTRATION_REJECTED；黑名单 403 REGISTRATION_REJECTED；限流 429 REGISTRATION_RATE_LIMIT；配置错误 503 REGISTRATION_UNAVAILABLE。每小时每来源 IP / 电脑 ID 最多 5 次有效格式注册尝试，全站 100 次，包含重复账号；电脑 ID 不是强身份凭据，建议生产反代另加请求限速并正确配置可信代理地址。
 
 后台「套餐管理 → 客户端注册」仅全局管理员可修改，默认关闭。需选择启用套餐才能开启；停用默认套餐自动关闭。新账号采用当前模板电脑及手机额度，不自动授权平台、AI、MCP 或 Skill，不指定到期时间；管理员在客户授权中配置所需平台、有效期并可更换套餐。更改默认套餐不影响已有客户。
+
+
+## 公告与反馈（服务端 v0.5.38）
+
+以下使用现有统一 JSON POST API、Bearer token 及 device_id；均要求有效授权。客户端不要将文本当 HTML 渲染。
+
+### announcements
+
+`POST /license/api/phonehub.php?action=announcements`
+
+请求 `{"device_id":"<电脑ID>"}`；可带整数 `before_id` 继续分页。返回 `{"ok":true,"announcements":[{"id":1,"title":"维护通知","content":"纯文字内容","revision":1,"created_at":1796083200,"updated_at":1796083200}],"next_before_id":null}`。时间为 Unix 秒；每页最多 50 条，按 ID 降序，仅包含有效全局公告和当前客户所属分组的公告。客户端登录后查询、定时刷新或手动刷新；可用 id + revision 本地识别修改后的公告，每次完整分页刷新应替换本地列表，已停用/不再匹配的公告应移除。客户端传入的 group_id 不参与权限判断。公告文本可包含换行，不是 HTML。无需改动心跳接口。
+
+### feedback_submit
+
+`POST /license/api/phonehub.php?action=feedback_submit`
+
+请求 `{"device_id":"<电脑ID>","content":"希望增加批量操作功能"}`，仅接受 1–2000 字的纯文字内容（不支持图片、附件、HTML 渲染），客户身份由 token 推导。HTTP 201 返回 `{"ok":true,"id":1,"message":"反馈已提交"}`；格式错误 400，未登录 401，设备不符 403，每客户每小时最多 5 次成功提交，超过返回 429 FEEDBACK_RATE_LIMIT。不要在反馈中提交密码、密钥或敏感日志。
+
+后台「公告与反馈」仅全局管理员可见。公告可新建、编辑、发布、停用，默认草稿，选择全局或一个现有客户分组；如需多个分组可分别创建，删除分组后原定向公告不会变成全局。反馈可按待处理/全部筛选、分页，标记已处理，不包含客户端回复功能。原有授权及注册策略保持不变。

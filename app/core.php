@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=18) return;
+        if ($ready>=19) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -463,6 +463,28 @@ function migrate(PDO $conn): void {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(18,UTC_TIMESTAMP())");
     }
+    if ($version < 19) {
+        $conn->exec("CREATE TABLE IF NOT EXISTS phonehub_announcements (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          title VARCHAR(100) NOT NULL, content TEXT NOT NULL,
+          scope VARCHAR(12) NOT NULL, group_id BIGINT UNSIGNED NULL,
+          enabled TINYINT NOT NULL DEFAULT 0,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          revision INT UNSIGNED NOT NULL DEFAULT 1,
+          INDEX idx_announcement_scope(enabled,scope,group_id,id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $conn->exec("CREATE TABLE IF NOT EXISTS phonehub_feedback (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          user_id BIGINT UNSIGNED NOT NULL, username VARCHAR(64) NOT NULL,
+          content TEXT NOT NULL, handled_at DATETIME NULL,
+          handled_by BIGINT UNSIGNED NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_feedback_user_time(user_id,created_at),
+          INDEX idx_feedback_handled(handled_at,id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(19,UTC_TIMESTAMP())");
+    }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");
     }
@@ -516,7 +538,7 @@ function phonehub_role_can_view(string $role,string $view): bool {
     $staff=['accounts','devices','plans','client_logs'];
     $global=['dashboard','accounts','groups','group_bulk','devices','packages',
         'plans','backup_keys','client_logs','releases','ai','cloud_features',
-        'update','admins','audit','performance','account_history'];
+        'update','admins','audit','performance','account_history','communications'];
     return match($role) {
         'owner','global'=>in_array($view,$global,true),
         'admin'=>in_array($view,$staff,true),
@@ -536,7 +558,7 @@ function phonehub_role_can_action(string $role,string $action): bool {
         'group_bulk_job_step','group_bulk_job_status','group_bulk_job_cancel',
         'release_publish','release_toggle','package_publish','package_toggle',
         'scrcpy_url_save','main_program_url_save','ai_settings_save','cloud_features_save','logs_purge',
-        'history_cleanup_preview','history_cleanup_apply','registration_save',
+        'history_cleanup_preview','history_cleanup_apply','registration_save','announcement_save','announcement_toggle','feedback_handle',
         'update_check','update_diagnostics'
     ]);
     // Only the protected original owner may change trust, runtime installation,

@@ -267,7 +267,7 @@ $adminRole=admin_role();
 $view=(string)($_GET['view'] ?? ($adminRole==='admin'?'accounts':'dashboard'));
 if (in_array($view,['mobiles','sessions'],true)) {header('Location: index.php?view=devices',true,302);exit;}
 if ($view==='gateway') {http_response_code(404);exit('旧客户端接口接管功能已移除；请使用新版授权 API');}
-if (!in_array($view,['dashboard','accounts','groups','group_bulk','devices','packages','plans','backup_keys','client_logs','releases','ai','update','admins','audit','cloud_features','performance','account_history'],true))
+if (!in_array($view,['dashboard','accounts','groups','group_bulk','devices','packages','plans','backup_keys','client_logs','releases','ai','update','admins','audit','cloud_features','performance','account_history','communications'],true))
     $view=$adminRole==='admin'?'accounts':'dashboard';
 // Keep old saved links working while removing duplicate sidebar entries.
 if ($view==='ai') { header('Location: index.php?view=cloud_features#ai-management',true,302);exit; }
@@ -395,6 +395,7 @@ $nav=[
 'client_logs'=>['客户端日志','☷'],
 'releases'=>['版本发布与操作包','⇧'],
 'cloud_features'=>['客户端能力与 AI','⚙'],
+'communications'=>['公告与反馈','☏'],
 'update'=>['系统维护','⟳'],
 'admins'=>['管理员管理','♧'],
 ];
@@ -647,6 +648,6 @@ $auditPageLink=static fn(int $id):string=>'index.php?'.http_build_query([
 <p class="footnote">旧记录可能只有概要，无法还原字段差异。</p>
 <div class="table-scroll"><table><thead><tr><th>时间（北京时间）</th><th>管理员</th><th>操作</th><th>目标</th><th>IP</th></tr></thead><tbody><?php foreach($audits as $a): ?><tr><td><?=h(utc_to_cn($a['created_at']))?></td><td><?=h($a['username'])?></td><td><?=h($a['action'])?></td><td><?=h($a['target'])?></td><td><?=h($a['ip'])?></td></tr><?php endforeach ?></tbody></table></div><?php if($hasOlder && $nextBefore>0): ?><div class="editor-actions"><a class="btn" href="<?=h($auditPageLink($nextBefore))?>">更早记录</a></div><?php endif ?></div>
 <?php elseif ($view==='releases'): require __DIR__.'/app/release_admin.php'; release_admin_view(); ?>
-<?php elseif (in_array($view,['admins','devices','client_logs','cloud_features','performance'],true)): require __DIR__.'/app/features.php'; feature_view($view); ?>
+<?php elseif (in_array($view,['admins','devices','client_logs','cloud_features','performance','communications'],true)): require __DIR__.'/app/features.php'; feature_view($view); ?>
 <?php endif ?>
 </main></div></div><div class="toast" id="toast" role="status" aria-live="polite"></div><script src="assets/app.js?v=<?=rawurlencode(app_version())?>" defer></script></body></html>
