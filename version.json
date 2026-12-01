@@ -1,7 +1,7 @@
 {
   "name": "PhoneHub 授权管理",
-  "version": "0.5.59",
+  "version": "0.5.60",
   "channel": "stable",
   "released_at": "2026-12-01",
-  "notes": "批量心跳合并手机黑名单查询，最多8次查询缩为1次数据库往返；保留历史黑名单、授权和配额规则，补充混合8设备回归测试。"
+  "notes": "一次性签名通道迁移：原子发布 main 与 stable；后续正式签名只发布 stable，兼容 main PR/CI Ruleset 无绕过。更新器切换 stable.zip，增加本地 Git 发布回归测试。"
 }
