@@ -1,0 +1,60 @@
+name: PhoneHub V0.17.32 release staging
+on:
+  push:
+    branches: [phonehub-publish-0.17.32]
+permissions:
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Validate and stage release
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/phonehub-public.zip"
+          curl -fLsS --retry 4 --connect-timeout 15 --max-time 180 'https://data.tmd.pet/phonehub-release-stage-4b90fd67c1da4b23ae498ed97686b3ef/public-0.17.32.zip' -o "$package"
+          echo '0fb182d00d2f5818ee45a973960274b8c76f8abadb2ca06283da376f1a16ef5a  '"$package" | sha256sum -c -
+          out="$RUNNER_TEMP/phonehub-public"
+          unzip -q "$package" -d "$out"
+          components=phonehub-components
+          launcher=phonehub-bootstrap-0.17.32
+          asset_list() {
+            local id
+            id=$(gh api "repos/$GH_REPO/releases/tags/$1" --jq .id)
+            gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" --paginate --slurp | jq 'add // []'
+          }
+          has_exact() {
+            jq -e --arg filename "$2" --arg digest "sha256:$3" --argjson size "$4" \
+               'any(.[]; .name == $filename and .digest == $digest and .size == $size)' <<< "$1" >/dev/null
+          }
+          upload_immutable() {
+            local tag="$1" path="$2" name digest size assets
+            name=$(basename "$path")
+            digest=$(sha256sum "$path" | cut -d' ' -f1)
+            size=$(stat -c '%s' "$path")
+            assets=$(asset_list "$tag")
+            if ! has_exact "$assets" "$name" "$digest" "$size"; then
+              jq -e --arg filename "$name" 'all(.[]; .name != $filename)' <<< "$assets" >/dev/null
+              gh release upload "$tag" "$path"
+              assets=$(asset_list "$tag")
+              has_exact "$assets" "$name" "$digest" "$size"
+            fi
+          }
+          for item in "$out"/runtime-*.zip "$out"/libraries-*.zip; do
+            upload_immutable "$components" "$item"
+          done
+          if ! gh release view "$launcher" >/dev/null 2>&1; then
+            gh release create "$launcher" --target f51e637427a89d130985e6cf2e20b12c0989b809 --prerelease --title "PhoneHub V0.17.32" --notes "PhoneHub public launcher V0.17.32."
+          fi
+          upload_immutable "$launcher" "$out/PhoneHub.exe"
+          all=$(asset_list "$components")
+          jq -e '.main_version == "0.17.32" and (.components | length == 5)' "$out/latest.json" >/dev/null
+          while read -r id digest size; do
+            has_exact "$all" "$id-$digest.zip" "$digest" "$size"
+          done < <(jq -r '.components[] | "\(.id) \(.sha256) \(.size)"' "$out/latest.json")
+          echo "Five public components and the launcher passed digest verification."

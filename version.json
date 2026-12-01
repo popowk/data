@@ -1,7 +1,0 @@
-{
-  "name": "PhoneHub 授权管理",
-  "version": "0.5.57",
-  "channel": "stable",
-  "released_at": "2026-12-01",
-  "notes": "支持未登录查看公开公告；客户注册、登录、改密拒绝中文密码；公开下载地址接口兼容代理返回的弱 ETag。"
-}
