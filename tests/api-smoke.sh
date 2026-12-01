@@ -53,6 +53,37 @@ adminLogin=$(curl -fsS -b "$adminCookies" -c "$adminCookies" -X POST 'http://127
 TEST_RESPONSE="$adminLogin" python3 -c 'import os,json; j=json.loads(os.environ["TEST_RESPONSE"]); assert j["ok"],j'
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=update' -o "$adminHtml"
 grep -q '系统维护' "$adminHtml"
+# Self registration: closed by default, server-side template, no privilege escalation.
+regBase='http://127.0.0.1:18765/api/phonehub.php?action='
+regDevice=$(printf '%064d' 7)
+regBody="{\"username\":\"ci_self_registered\",\"password\":\"ci-registration-pass-123\",\"device_id\":\"$regDevice\",\"device_limit\":99,\"ai_enabled\":1,\"entitlements\":[\"mcp\"]}"
+regStatus=$(curl -fsS -X POST "${regBase}registration_status" -H 'Content-Type: application/json' -d '{}')
+TEST_RESPONSE="$regStatus" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and not j["registration_enabled"],j'
+regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
+test "$regCode" = 403
+regPlan=$(php -r 'require "app/core.php"; echo sql("SELECT plan_code FROM phonehub_plan_templates WHERE enabled=1 ORDER BY id LIMIT 1")->fetchColumn();')
+regSave=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=registration_save' --data-urlencode 'enabled=1' --data-urlencode "plan_code=$regPlan")
+TEST_RESPONSE="$regSave" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+regStatus=$(curl -fsS -X POST "${regBase}registration_status" -H 'Content-Type: application/json' -d '{}')
+TEST_RESPONSE="$regStatus" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["registration_enabled"]'
+regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
+test "$regCode" = 201
+php -r 'require "app/core.php"; $u=sql("SELECT u.*,m.mobile_limit,m.opening_plan_code,p.device_limit AS plan_pc,p.mobile_limit AS plan_mobile FROM phonehub_users u JOIN phonehub_user_meta m ON m.user_id=u.id JOIN phonehub_plan_templates p ON p.plan_code=m.opening_plan_code WHERE u.username=?",["ci_self_registered"])->fetch(); if(!$u || !password_verify("ci-registration-pass-123",$u["password_hash"]) || (int)$u["device_limit"]!==(int)$u["plan_pc"] || (int)$u["mobile_limit"]!==(int)$u["plan_mobile"] || (int)$u["ai_enabled"]!==0 || json_decode($u["entitlements"],true)!==[]) exit(1);'
+regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
+test "$regCode" = 409
+for i in 1 2 3; do
+  regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
+  test "$regCode" = 409
+done
+regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
+test "$regCode" = 429
+regSave=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=registration_save' --data-urlencode "plan_code=$regPlan")
+TEST_RESPONSE="$regSave" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
+test "$regCode" = 403
+php -r 'require "app/core.php"; $id=sql("SELECT id FROM phonehub_users WHERE username=?",["ci_self_registered"])->fetchColumn(); sql("DELETE FROM phonehub_account_change_events WHERE user_id=?",[$id]); sql("DELETE FROM phonehub_user_meta WHERE user_id=?",[$id]); sql("DELETE FROM phonehub_users WHERE id=?",[$id]); sql("DELETE FROM phonehub_registration_attempts"); sql("UPDATE phonehub_registration_settings SET enabled=0,plan_code=NULL WHERE id=1");'
+rm -f /tmp/ph-registration-result
+
 grep -q '运行环境自检' "$adminHtml"
 grep -q 'href="?view=performance"' "$adminHtml"
 grep -q 'href="?view=audit"' "$adminHtml"

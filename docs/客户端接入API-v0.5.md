@@ -691,3 +691,14 @@ PY
 管理控制台侧栏的「接口性能监控」「操作记录」改由「系统维护」快捷入口访问，原 `?view=performance` / `?view=audit` URL、服务端角色限制和查询能力均保留。默认页面文案缩短，签名/客户端查询/操作包格式说明使用可展开帮助。加密操作包旧入口与既有客户端下载 API、授权、移动端绑定、版本验签、任务中断恢复保持兼容。
 
 清理无业务引用的内部旧辅助函数 `phonehub_group_member_snapshot()`、`latest_release()` 和 `mb_check_encoding_safe()`；这些不是公开协议或客户端 API。不改变数据表、秘钥、客户端字段或主程序下载地址，**无新的数据库迁移**。
+
+
+## 客户端自助注册（服务端 v0.5.37）
+
+统一接口 `/license/api/phonehub.php?action=...`，JSON POST，必须通过 HTTPS；无需已有 token。
+
+- `registration_status`：请求 `{}`，响应 `{"ok":true,"registration_enabled":false}`。客户端启动或登录页打开时查询；不可用时隐藏注册入口。不要缓存开启状态用于绕过服务端检查。
+- `register`：请求 `{"username":"new_user","password":"example-password-123","device_id":"<64位小写十六进制电脑ID>"}`。用户名 3–64 位字母、数字、下划线、短横线；密码 12–72 字节，不允许 NUL。不得提交套餐或授权字段；即便提交也不被采纳。成功 HTTP 201，响应 `{"ok":true,"username":"new_user","opening_plan_code":"<套餐代码>","device_limit":1,"mobile_limit":1}`（额度示例）。随后调用现有 login 获取会话；注册不返回 token，也不自动绑定设备。
+- 关闭注册 403 REGISTRATION_CLOSED；格式错误 400 INVALID_REGISTRATION；账号不可用 409 REGISTRATION_REJECTED；黑名单 403 REGISTRATION_REJECTED；限流 429 REGISTRATION_RATE_LIMIT；配置错误 503 REGISTRATION_UNAVAILABLE。每小时每来源 IP / 电脑 ID 最多 5 次有效格式注册尝试，全站 100 次，包含重复账号；电脑 ID 不是强身份凭据，建议生产反代另加请求限速并正确配置可信代理地址。
+
+后台「套餐管理 → 客户端注册」仅全局管理员可修改，默认关闭。需选择启用套餐才能开启；停用默认套餐自动关闭。新账号采用当前模板电脑及手机额度，不自动授权平台、AI、MCP 或 Skill，不指定到期时间；管理员在客户授权中配置所需平台、有效期并可更换套餐。更改默认套餐不影响已有客户。

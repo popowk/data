@@ -145,6 +145,79 @@ try {
     if (!is_file(dirname(__DIR__).'/app/devices.php'))
         api_out(['ok'=>false,'error'=>'服务器升级不完整：缺少设备安全模块，请联系管理员补齐更新文件','error_code'=>'SERVER_MODULE_MISSING'],503);
     require_once dirname(__DIR__).'/app/devices.php';
+    if ($action==='registration_status') {
+        $policy=client_sql('SELECT r.enabled,p.plan_code FROM phonehub_registration_settings r
+            LEFT JOIN phonehub_plan_templates p ON p.plan_code=r.plan_code AND p.enabled=1 WHERE r.id=1')->fetch();
+        api_out(['ok'=>true,'registration_enabled'=>!empty($policy['enabled']) && !empty($policy['plan_code'])]);
+    }
+    if ($action==='register') {
+        $name=$input['username']??null;
+        $password=$input['password']??null;
+        $device=$input['device_id']??null;
+        if (!is_string($name) || !preg_match('/^[A-Za-z0-9_-]{3,64}$/D',$name) ||
+            !is_string($password) || strlen($password)<12 || strlen($password)>72 || str_contains($password,chr(0)) ||
+            !is_string($device) || !preg_match('/^[a-f0-9]{64}$/D',$device))
+            api_out(['ok'=>false,'error'=>'注册信息格式不正确','error_code'=>'INVALID_REGISTRATION'],400);
+        // Serialize registration with policy updates and template disabling.
+        // No client-provided plan, quotas, expiry or entitlements are trusted.
+        $pdo->beginTransaction();
+        $policy=client_sql('SELECT enabled,plan_code FROM phonehub_registration_settings WHERE id=1 FOR UPDATE')->fetch();
+        $plan=!empty($policy['enabled']) && !empty($policy['plan_code'])
+            ?client_sql('SELECT plan_code,device_limit,mobile_limit FROM phonehub_plan_templates
+                WHERE plan_code=? AND enabled=1 FOR UPDATE',[$policy['plan_code']])->fetch():false;
+        if (!$plan) {
+            $pdo->rollBack();
+            api_out(['ok'=>false,'error'=>'暂未开放客户端注册','error_code'=>'REGISTRATION_CLOSED'],403);
+        }
+        $ip=hash('sha256','registration-ip|'.($_SERVER['REMOTE_ADDR']??''));
+        $deviceHash=hash('sha256','registration-device|'.$device);
+        client_sql('DELETE FROM phonehub_registration_attempts WHERE attempted_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)');
+        $counts=client_sql('SELECT COUNT(*) AS total,COALESCE(SUM(ip_hash=?),0) AS ip_count,
+            COALESCE(SUM(device_hash=?),0) AS device_count FROM phonehub_registration_attempts',[$ip,$deviceHash])->fetch();
+        if ((int)$counts['total']>=100 || (int)$counts['ip_count']>=5 || (int)$counts['device_count']>=5) {
+            $pdo->commit();
+            api_out(['ok'=>false,'error'=>'注册尝试过多，请稍后再试','error_code'=>'REGISTRATION_RATE_LIMIT'],429);
+        }
+        client_sql('INSERT INTO phonehub_registration_attempts(ip_hash,device_hash) VALUES(?,?)',[$ip,$deviceHash]);
+        if (device_blacklisted_computer($pdo,$device)) {
+            $pdo->commit();
+            api_out(['ok'=>false,'error'=>'此电脑无法注册','error_code'=>'REGISTRATION_REJECTED'],403);
+        }
+        $pc=(int)$plan['device_limit'];$mobile=(int)$plan['mobile_limit'];
+        if ($pc<1 || $pc>100 || $mobile<0 || $mobile>1000) {
+            $pdo->commit();
+            api_out(['ok'=>false,'error'=>'注册套餐配置异常','error_code'=>'REGISTRATION_UNAVAILABLE'],503);
+        }
+        if (client_sql('SELECT id FROM phonehub_users WHERE username=?',[$name])->fetch()) {
+            $pdo->commit();
+            api_out(['ok'=>false,'error'=>'账号无法注册，请更换账号名','error_code'=>'REGISTRATION_REJECTED'],409);
+        }
+        $algorithm=in_array('argon2id',password_algos(),true)?PASSWORD_ARGON2ID:PASSWORD_DEFAULT;
+        $hash=password_hash($password,$algorithm);
+        $pdo->exec('SAVEPOINT register_account');
+        try {
+            client_sql("INSERT INTO phonehub_users(username,password_hash,enabled,device_limit,license_until,entitlements,ai_enabled,allow_client_ai_key,ai_daily_limit)
+                VALUES(?,?,1,?,NULL,'[]',0,0,0)",[$name,$hash,$pc]);
+            $id=(int)$pdo->lastInsertId();
+            client_sql("INSERT INTO phonehub_user_meta(user_id,group_id,mobile_limit,notes,opening_plan_code)
+                VALUES(?,NULL,?,'',?)",[$id,$mobile,$plan['plan_code']]);
+            $changes=[];
+            foreach(['username'=>$name,'opening_plan_code'=>$plan['plan_code'],'device_limit'=>$pc,
+                'mobile_limit'=>$mobile,'entitlements'=>[],'enabled'=>1,'ai_enabled'=>0,
+                'allow_client_ai_key'=>0,'ai_daily_limit'=>0] as $field=>$value)
+                $changes[$field]=['before'=>null,'after'=>$value];
+            client_sql("INSERT INTO phonehub_account_change_events(user_id,actor_id,actor_name,source,changes_json,created_at)
+                VALUES(?,0,'客户端','client_register',?,UTC_TIMESTAMP())",[$id,json_encode($changes,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+        } catch(PDOException $e) {
+            if ((int)($e->errorInfo[1]??0)!==1062) throw $e;
+            $pdo->exec('ROLLBACK TO SAVEPOINT register_account');
+            $pdo->commit();
+            api_out(['ok'=>false,'error'=>'账号无法注册，请更换账号名','error_code'=>'REGISTRATION_REJECTED'],409);
+        }
+        $pdo->commit();
+        api_out(['ok'=>true,'username'=>$name,'opening_plan_code'=>$plan['plan_code'],
+            'device_limit'=>$pc,'mobile_limit'=>$mobile],201);
+    }
     if ($action==='login') {
         $name=(string)($input['username']??'');
         $password=(string)($input['password']??'');

@@ -207,7 +207,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 json_response(['ok'=>true]+signing_generate_and_publish(trim((string)($_POST['github_token']??''))));
             json_response(['ok'=>true]+signing_activate_trust());
         }
-        if (in_array($action,['plan_save','plan_toggle'],true)) {
+        if (in_array($action,['plan_save','plan_toggle','registration_save'],true)) {
             require_once __DIR__.'/app/features.php';
             plan_admin_action($action);
         }
@@ -299,7 +299,7 @@ if ($view==='account_history' && ($_GET['export']??'')==='csv') {
     };
     $csvWrite(['记录ID','北京时间','操作管理员','操作类型','变更字段','修改前','修改后']);
     $labels=phonehub_account_history_fields();
-    $types=['create'=>'创建客户','update'=>'编辑授权',
+    $types=['create'=>'创建客户','client_register'=>'客户端注册','update'=>'编辑授权',
         'group_bulk'=>'分组批量修改','password_reset'=>'密码重置'];
     $beforeId=PHP_INT_MAX;
     do {
@@ -321,7 +321,7 @@ if ($view==='account_history' && ($_GET['export']??'')==='csv') {
                     continue;
                 }
                 if(!isset($labels[$field]) || !is_array($change)) continue;
-                $old=$event['source']==='create'?'—':
+                $old=in_array($event['source'],['create','client_register'],true)?'—':
                     phonehub_account_history_value($field,$change['before']??null);
                 $next=phonehub_account_history_value($field,$change['after']??null);
                 $csvWrite(array_merge($prefix,[$labels[$field],$old,$next]));
@@ -563,7 +563,7 @@ if($hasMoreHistory)array_pop($historyEvents);
 $historyNext=$historyEvents?(int)$historyEvents[count($historyEvents)-1]['id']:0;
 $historyLink=static fn(int $id): string=>'index.php?'.http_build_query([
     'view'=>'account_history','user_id'=>$historyUserId,'before'=>$id]);
-$historySources=['create'=>'创建客户','update'=>'编辑授权',
+$historySources=['create'=>'创建客户','client_register'=>'客户端注册','update'=>'编辑授权',
   'group_bulk'=>'分组批量修改','password_reset'=>'密码重置'];
 $historyLabels=phonehub_account_history_fields();
 ?>
@@ -601,7 +601,7 @@ $historyLabels=phonehub_account_history_fields();
         <?php if($redacted): ?>
           <td>不展示</td><td>已修改</td>
         <?php else: ?>
-          <td><?=h($event['source']==='create'?'—':phonehub_account_history_value($field,$delta['before']??null))?></td>
+          <td><?=h(in_array($event['source'],['create','client_register'],true)?'—':phonehub_account_history_value($field,$delta['before']??null))?></td>
           <td><?=h(phonehub_account_history_value($field,$delta['after']??null))?></td>
         <?php endif ?>
       </tr>

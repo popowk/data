@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=17) return;
+        if ($ready>=18) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -446,6 +446,23 @@ function migrate(PDO $conn): void {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(17,UTC_TIMESTAMP())");
     }
+    if ($version < 18) {
+        $conn->exec("CREATE TABLE IF NOT EXISTS phonehub_registration_settings (
+          id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+          enabled TINYINT NOT NULL DEFAULT 0,
+          plan_code VARCHAR(24) NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $conn->exec("INSERT IGNORE INTO phonehub_registration_settings(id,enabled,plan_code) VALUES(1,0,NULL)");
+        $conn->exec("CREATE TABLE IF NOT EXISTS phonehub_registration_attempts (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          ip_hash CHAR(64) NOT NULL, device_hash CHAR(64) NOT NULL,
+          attempted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_reg_time(attempted_at),
+          INDEX idx_reg_ip(ip_hash,attempted_at),
+          INDEX idx_reg_device(device_hash,attempted_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(18,UTC_TIMESTAMP())");
+    }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");
     }
@@ -519,7 +536,7 @@ function phonehub_role_can_action(string $role,string $action): bool {
         'group_bulk_job_step','group_bulk_job_status','group_bulk_job_cancel',
         'release_publish','release_toggle','package_publish','package_toggle',
         'scrcpy_url_save','main_program_url_save','ai_settings_save','cloud_features_save','logs_purge',
-        'history_cleanup_preview','history_cleanup_apply',
+        'history_cleanup_preview','history_cleanup_apply','registration_save',
         'update_check','update_diagnostics'
     ]);
     // Only the protected original owner may change trust, runtime installation,
