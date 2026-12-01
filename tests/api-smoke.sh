@@ -1170,6 +1170,30 @@ $count=(int)sql("SELECT COUNT(DISTINCT device_id) FROM phonehub_sessions WHERE u
 if((int)$u["device_limit"]!==1 || $count!==1)exit(9);
 '
 rm -f "$lockMarker" "$parallelOne" "$parallelTwo"
+# Two independent PHP workers compete for the tenth attempt in the same
+# bucket. Exactly one may verify a password; the other is throttled.
+php -r '
+require "app/core.php";
+$bucket=hash("sha256","ci_throttle_unknown|127.0.0.1");
+for($i=0;$i<9;$i++)sql("INSERT INTO phonehub_login_attempts(bucket,attempted_at) VALUES(?,UTC_TIMESTAMP())",[$bucket]);
+'
+throttleOne=$(mktemp);throttleTwo=$(mktemp)
+throttleBody='{"username":"ci_throttle_unknown","password":"incorrect","device_id":"7777777777777777777777777777777777777777777777777777777777777777"}'
+curl -sS -o /dev/null -w '%{http_code}' -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' --data "$throttleBody" >"$throttleOne" &
+throttlePid1=$!
+curl -sS -o /dev/null -w '%{http_code}' -X POST 'http://127.0.0.1:18766/api/phonehub.php?action=login' -H 'Content-Type: application/json' --data "$throttleBody" >"$throttleTwo" &
+throttlePid2=$!
+wait "$throttlePid1";wait "$throttlePid2"
+test "$(cat "$throttleOne" "$throttleTwo")" = 401429 || test "$(cat "$throttleOne" "$throttleTwo")" = 429401
+php -r '
+require "app/core.php";
+$bucket=hash("sha256","ci_throttle_unknown|127.0.0.1");
+if((int)sql("SELECT COUNT(*) FROM phonehub_login_attempts WHERE bucket=?",[$bucket])->fetchColumn()!==10)exit(21);
+sql("DELETE FROM phonehub_login_attempts WHERE bucket=?",[$bucket]);
+'
+rm -f "$throttleOne" "$throttleTwo"
+invalidLoginType=$(curl -sS -o /dev/null -w '%{http_code}' -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' --data '{"username":[],"password":"incorrect","device_id":"7777777777777777777777777777777777777777777777777777777777777777"}')
+test "$invalidLoginType" = 400
 kill "$server2_pid" 2>/dev/null || true;wait "$server2_pid" 2>/dev/null || true
 server2_pid=''
 echo 'CI HTTP smoke: replacement audit, anomaly detection and concurrent quota enforcement passed'
