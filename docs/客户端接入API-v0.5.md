@@ -1,8 +1,8 @@
-# PhoneHub 客户端 API 接入说明 v0.5.2
+# PhoneHub 客户端 API 接入说明（v0.5.54 / API 1）
 
-> **现行版本 v0.5.21：已移除 IMEI 和手机号的采集、补报、后台查看和新建黑名单功能。** 本文下方涉及 v0.5.2/v0.5.16 原号上报的段落属于历史协议记录，不再作为当前接入要求。旧版客户端发送这些额外字段时服务器会忽略，不保存、不参与新身份识别，也不向客户端返回相关保存状态。现行身份只使用手机指纹 phone_id（64 位小写 SHA-256）。历史已保存的摘要/密文和安全禁令不会自动删除或解除。
+> **现行接入规则：已移除 IMEI 和手机号的采集、补报、后台查看和新建黑名单功能。** 本文下方涉及 v0.5.2/v0.5.16 原号上报的段落属于历史协议记录，不再作为当前接入要求。旧版客户端发送这些额外字段时服务器会忽略，不保存、不参与新身份识别，也不向客户端返回相关保存状态。现行身份只使用手机指纹 phone_id（64 位小写 SHA-256）。历史已保存的摘要/密文和安全禁令不会自动删除或解除。
 
-服务端运行版本：v0.5.21；接口仍使用 `api=1` 协议号。测试期只支持当前 PhoneHub 客户端接口，手机以 `phone_id` 进行绑定及授权校验，IMEI 与手机号采集已经下线。
+本文对应仓库版本 v0.5.54（不代表生产站点已升级）；接口仍使用 `api=1` 协议号。测试期只支持当前 PhoneHub 客户端接口，手机以 `phone_id` 进行绑定及授权校验，IMEI 与手机号采集已经下线。
 
 ## 一、地址与认证
 
@@ -12,10 +12,12 @@
 
 - health：GET，无认证，返回 ok/service/api/mobile_binding；当前协议号 api=1。
 - login：POST，JSON body，传 username/password/device_id，不传 Bearer。
-- 除 health 和 login 以外：POST，Content-Type: application/json，Authorization: Bearer TOKEN。
+- `registration_status`、`register`：JSON POST，无需 Bearer；注册不自动登录。
+- `scrcpy_download`、`main_program_download`：公开只读 GET，无需 Bearer，支持 ETag / 304。
+- 其他受保护 action：POST，Content-Type: application/json，Authorization: Bearer TOKEN。
 - 所有经过认证的请求都必须传 device_id（与登录时相同的 64 位小写十六进制 SHA-256）。
 - 登录后 token 为 64 位小写十六进制，8 小时到期；expires_at 为 Unix 秒。
-- JSON 请求不超过 64 KiB。错误为 HTTP 4xx/5xx、ok:false、error 中文描述；新增接口还可能返回 error_code。
+- JSON 请求不超过 64 KiB；`ai_chat` 例外，上限 256 KiB。错误为 HTTP 4xx/5xx、ok:false、error 中文描述；新增接口还可能返回 error_code。
 
 ### 登录请求
 
@@ -52,18 +54,24 @@ Authorization: Bearer <登录令牌>
 | action | 额外请求字段 | 成功响应与含义 |
 |---|---|---|
 | health | 无 | 服务健康、API 版本 |
+| registration_status | 无 | registration_enabled |
+| register | username, password, device_id | HTTP 201，账号、套餐代码、授权额度、license_until |
+| scrcpy_download | 无（GET） | download_url、cache_ttl_seconds |
+| main_program_download | 无（GET） | download_url、cache_ttl_seconds |
 | login | username, password, device_id, 可选 replace_device_id | token、expires_at、entitlements |
 | session | 无 | 现有登录状态，原 API 1 保持不变 |
 | logout | 无 | 注销当前登录令牌 |
-| password | old_password, new_password | 修改客户登录密码 |
+| password | old_password, new_password | 修改密码，保留当前会话，撤销其他会话 |
+| announcements | 可选 before_id 或 sort=pinned + cursor | announcements、next_before_id、next_cursor |
+| feedback_submit | content | HTTP 201，反馈 ID |
 | license_status | 无 | 授权/平台权限/设备额度/能力开关/心跳参数 |
 | capabilities | 无 | 同 license_status |
 | client_config | 无 | 同 license_status |
-| client_heartbeat | 无 | 同 license_status |
+| client_heartbeat | 可选 batch | 授权状态、last_active_at、心跳间隔，可选批量结果 |
 | device_list | 无 | 当前账号占用名额的电脑会话及到期时间 |
 | device_revoke | target_device_id | 踢掉指定电脑，返回 revoked |
 | mobile_bind | phone_id，可选 display_name、phone_model | 绑定安卓手机指纹；返回 bound、mobile_limit、active_count |
-| mobile_list | 无 | 当前用户的手机列表、mobile_limit、active_count、每台设备的 imei_bound |
+| mobile_list | 无 | 当前用户的 devices、mobile_limit、active_count（不返回 IMEI 状态） |
 | mobile_check | phone_id | 检查绑定与黑名单，返回 bound（兼容旧客户端上报的额外字段但不使用） |
 | mobile_heartbeat | phone_id，可选 phone_model | 绑定检查、刷新 last_seen 和可选型号；不采集 IMEI/手机号 |
 | mobile_unbind | phone_id | 解绑安卓手机，释放名额 |
@@ -79,27 +87,22 @@ Authorization: Bearer <登录令牌>
 | ai_status | 无 | AI 是否开放、服务器模式/BYOK 状态与额度；不返回密钥 |
 | ai_chat | credential_mode, messages 等 | 非流式 DeepSeek 兼容 Chat Completions JSON |
 
-除 login 和 health 外，以上表格省略了每个 JSON 请求都必填的 device_id。未知 action 返回 404。
+受保护的 JSON 请求均另需登录时的 device_id；login/register 已在表中列出，公开状态查询和下载地址查询无需 device_id。未知 action 返回 404。
 
 ## 三、手机绑定（APP 接入重点）
 
-v0.5.2 服务端可选接收 `phone_model`（手机型号，最多 120 字）、`imei`（14～16 位数字）和 `phone_number`（国际号码形式，例如 `+8613912345678`）。原始 IMEI 与手机号以可逆密文保存，管理员默认只看掩码；主管理员按需查看全文并写入审计。旧 API 和未上传这些字段的客户端仍可运行，后台显示“未获取”。
-
-详见 [统一设备管理与独立黑名单说明](设备管理与签名-v0.5.2.md)。服务端无法在没有客户端上报时自行读取手机的 SIM 电话号码；号码存在性及真实性未经运营商核验。
-
-
-phone_id 格式：64 位小写十六进制 SHA-256，作为主要设备指纹，建议由稳定且非个人敏感的 Android 标识推导；不能使用手机号，也不能让用户输入任意数字充当设备证明。它是授权标识，不等于可信硬件远程认证。IMEI 是可选辅助标识，不替代 phone_id。
+现行服务端仅接收手机指纹 `phone_id`，以及可选 `display_name`、`phone_model`（各最多 120 字节）。不再采集 IMEI 或手机号。phone_id 为 64 位小写十六进制 SHA-256，是授权标识而非可信硬件证明；建议由稳定、非敏感设备标识推导。
 
 POST ?action=mobile_bind：
 
 ~~~json
-{"device_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","phone_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","display_name":"Android 设备 1","imei":"490154203237518"}
+{"device_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","phone_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","display_name":"Android 设备 1","phone_model":"Android"}
 ~~~
 
 成功：
 
 ~~~json
-{"ok":true,"phone_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bound":true,"imei_bound":true,"mobile_limit":3,"active_count":1}
+{"ok":true,"phone_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bound":true,"mobile_limit":3,"active_count":1}
 ~~~
 
 mobile_limit=0 表示不允许绑定，不表示无限制。手机名额是有效绑定总数，不是当前 USB 在线数量。新增绑定由服务端按客户行锁+事务检查额度；解绑释放名额。APP 应根据自己的 ADB 设备检测结果调用 mobile_bind/mobile_heartbeat。
@@ -116,14 +119,9 @@ package 返回结构仍为：
 
 该机制检验“已绑定”，不要求下载瞬间手机插着 USB；是否在线应由 APP 自行判断。
 
-### IMEI 辅助绑定、隐私与设备黑名单
+### 设备隐私与黑名单（现行）
 
-- `imei` 是可选字段，格式为 14–16 位数字；只在客户端依法能够读取、用户已明确知情同意时提交，必须使用 HTTPS。
-- 服务端收到后使用 `storage/mobile-identity.key` 计算 HMAC-SHA-256，同时用 sodium secretbox 加密保存原始 IMEI，供有审计权限的主管理员按需查看；绝不明文写入数据库或在客户端 API 返回原号。请与数据库一起备份该密钥；若密钥丢失或指纹不匹配，服务端会拒绝自动生成替代密钥，必须恢复原密钥备份，否则旧 IMEI 摘要与黑名单无法继续校验。
-- `mobile_list` 返回 imei_bound、imei_stored、phone_number_bound、phone_model_received 布尔状态，不返回 IMEI、手机号原号或摘要。管理员页面仅展示遮盖值或上报状态，完整解密查看受权限和审计保护。
-- 管理员将设备拉黑时，会同时拉黑该设备的 `phone_id` 和已绑定的 IMEI 摘要，并停用匹配的所有绑定。解除黑名单只解除对应标识，不会自动恢复绑定；需要重新绑定。
-- API 对命中黑名单的绑定、检查、心跳和操作包资格进行拒绝。常见错误码：`DEVICE_BLACKLISTED`、`DEVICE_IDENTITY_MISMATCH`、`INVALID_IMEI`。
-- **Android 系统限制：** Android 10/API 29 起，普通第三方应用通常不能读取 IMEI；只有预装特权应用、设备/配置文件所有者、具备运营商权限、默认短信角色或相应特权权限的应用才可能访问。不得尝试绕过系统限制；读不到 IMEI 时继续使用 `phone_id`，`imei` 留空即可。官方说明：https://developer.android.com/about/versions/10/privacy/changes 和 https://developer.android.com/reference/android/telephony/TelephonyManager#getImei(int)
+旧客户端传入 `imei` 或 `phone_number` 时服务端忽略，不校验、不生成新摘要、不保存、不返回对应状态。已有历史摘要仍用于维持既有禁令。后台电脑 ID 与手机指纹独立拉黑；解除黑名单不会自动恢复绑定。命中禁令时不应继续使用设备授权。不要采集或上传原始 IMEI、手机号。
 
 ### MCP、Codex、DeepSeek Harness 与 Skill 云端控制（v0.5）
 
@@ -349,11 +347,11 @@ Web 服务器必须禁止 HTTP 访问 /license/storage/，否则更新私钥、�
 
 已加入 PHP/JS 语法、MySQL 5.7 自动建表/迁移、手机绑定前后 package 访问控制、会话认证、日志上报、更新查询的 GitHub Actions 集成测试。
 
-仍需在你的实际宝塔环境验证：Nginx/ESA 路由、代理 ZIP 下载、PHP 上传限制、真实 APP 客户端、IMEI 在目标设备上的可读取性、真实签名 ZIP 安装/失败回滚。服务端能提供签名与下载不等于桌面 APP 已有完整安全升级器。
+仍需在你的实际宝塔环境验证：Nginx/ESA 路由、代理 ZIP 下载、PHP 上传限制、真实 APP 客户端、真实签名 ZIP 安装/失败回滚。服务端能提供签名与下载不等于桌面 APP 已有完整安全升级器。
 
 ### 可选的批量心跳（向后兼容，v0.5.9）
 
-既有 `client_heartbeat` 不带 `batch` 参数时，响应结构保持不变；`license_status`、`capabilities`、`client_config` 也不受影响。仅显式传入 `batch` 时，服务端在原响应基础上追加 `batch` 字段。登录态和电脑授权仍由原有 Bearer Token + `device_id` 校验。
+`client_heartbeat` 不带 `batch` 时不会返回批量结果（另有 v0.5.43 新增的活跃时间与心跳间隔）；`license_status`、`capabilities`、`client_config` 也不受影响。仅显式传入 `batch` 时，服务端在原响应基础上追加 `batch` 字段。登录态和电脑授权仍由原有 Bearer Token + `device_id` 校验。
 
 请求示例（演示字段，`phone_id` 为客户端已获取的 64 位十六进制指纹）：
 
@@ -374,7 +372,7 @@ Web 服务器必须禁止 HTTP 访问 /license/storage/，否则更新私钥、�
 ```json
 {
   "batch": {
-    "phones": [{"phone_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bound":true,"status":"bound","imei_bound":false}],
+    "phones": [{"phone_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bound":true,"status":"bound"}],
     "packages": [{"package_id":"douyin","version":5,"download_allowed":true,"update_available":true}],
     "ai": {"enabled":true,"server_mode_available":true,"client_key_allowed":false},
     "limits": {"phones":8,"package_versions":16}
@@ -382,17 +380,17 @@ Web 服务器必须禁止 HTTP 访问 /license/storage/，否则更新私钥、�
 }
 ```
 
-- `phones` 最多 8 项，必须为 `{"phone_id":"…"}` 对象的数组；可选 `imei` 仅用于当次身份核验，必须遵守知情同意与 HTTPS 要求，不在响应中返回。重复手机、非法身份/版本数据、超限批次均返回有 `error_code` 的结构化 400。
-- 服务端逐个按**当前数据库**核验该用户的绑定、设备黑名单、可选 IMEI 一致性及**最旧有效绑定优先**的手机额度。手机状态为 `bound`、`not_bound`、`blacklisted`、`identity_mismatch`、`quota_exceeded`、`quota_disabled`。只有 `bound=true` 刷新 `last_seen`。客户端遇到任何其他状态必须立即将该手机视为不可用；不可沿用先前授权。
+- `phones` 最多 8 项，必须为 `{"phone_id":"…"}` 对象的数组；历史 `imei` / `phone_number` 字段仅为旧客户端兼容而忽略，不应再发送。重复手机、非法身份/版本数据、超限批次均返回有 `error_code` 的结构化 400。
+- 服务端逐个按**当前数据库**核验该用户的绑定、设备黑名单及**最旧有效绑定优先**的手机额度。手机状态为 `bound`、`not_bound`、`blacklisted`、`quota_exceeded`、`quota_disabled`。只有 `bound=true` 刷新 `last_seen`。客户端遇到任何其他状态必须立即将该手机视为不可用；不可沿用先前授权。
 - `packages` 只包含当前客户已授权、服务器启用、对应全局开关开启的操作包，不返回 `envelope` 或 `content_key`。下载资格仍需至少有**本批通过核验**的手机；`update_available` 仅按服务端版本与客户端上报版本比较，客户端版本**不参与权限判断**，未提交版本返回 `null`。资源变化后仍需调用原 `package` 端点，由服务端重新检查授权和有效手机绑定。
 - `ai` 只返回有效 AI 策略、可用服务器模式与 BYOK 许可三个布尔字段；同时遵守当前用户每日额度，不返回任何上游密钥、密文、Token 或密钥是否存在的原始内容。
 - 请求体继续采用现有 64 KiB 限制，手机 8 项/包版本 16 项；这不是延长客户端离线有效期或绕过手机心跳的许可。旧客户端继续使用原调用即可；新客户端只有拿到明确的当次 `bound=true` 和 `download_allowed=true` 才能采用批量结果。
-- **安全边界：** `batch` 是当前状态快照，不能代替实际下载时再次验权。手机指纹/可选 IMEI 不是可信硬件证明；不保证客户端本机不会被逆向、Hook 或读取内存。
+- **安全边界：** `batch` 是当前状态快照，不能代替实际下载时再次验权。手机指纹不是可信硬件证明；不保证客户端本机不会被逆向、Hook 或读取内存。
 
 
 ### 批量心跳客户端接入、降级与验收（2026-11-18）
 
-本节保留批量心跳的历史功能说明；现行部署以 v0.5.19 后台和 `/license/api/phonehub.php` 为准。CI 代码检查不代表生产 Nginx、ESA、客户端安装和真实流量已经联调完成。
+本节保留批量心跳的历史功能说明；现行部署以本文顶部版本规则和 `/license/api/phonehub.php` 为准。CI 代码检查不代表生产 Nginx、ESA、客户端安装和真实流量已经联调完成。
 
 **实际调用路径**
 
@@ -421,7 +419,7 @@ Web 服务器必须禁止 HTTP 访问 /license/storage/，否则更新私钥、�
 
 **资源保密边界：** 原 `package` 返回的加密 `envelope` 与 `content_key` 可被合法客户端同时获取，因此有效客户端仍可能提取解密后的操作包；已签名 ZIP 验证的是完整性和发布者身份，**不是 ZIP 内容加密**。批量心跳不会改变这个事实。请先按照 [运维备份与升级](运维备份与升级.md) 的 Nginx 防护要求阻止对 `/license/storage/` 的匿名直接访问，并验证所有 CDN/源站入口。
 
-## v0.5.16 既有安卓绑定的身份补报
+## v0.5.16 既有安卓绑定的身份补报（历史，已于 v0.5.17 下线）
 
 旧手机第一次 mobile_bind 如果没有传 imei、phone_number，服务器不能凭空恢复原号。v0.5.16 修复 mobile_heartbeat 只核验 IMEI 而不保存补报字段的问题。
 客户端通过 HTTPS、认证 Bearer、正确的登录电脑 device_id 调用 POST /license/api/phonehub.php?action=mobile_heartbeat。请求可选字段为 imei（14～16 位数字）、phone_number（国际号码或国内 11 位手机号）、phone_model（最多 120 字节）；必须包含已有的 phone_id（64 位小写 SHA-256）。
@@ -531,7 +529,7 @@ HTTP 200 返回示例：
 
 ## v0.5.27 · 授权安全、自动换机审计、设备筛选与采样
 
-### 客户密码变更的唯一入口
+### 客户密码变更的唯一入口（历史 v0.5.27；开户密码规则已于 v0.5.31 更新）
 管理端 `account_save` 创建客户时随机生成密码；任何通过该动作提交非空 `password` 字段的请求都会在服务器拒绝（即使管理员拥有全局权限）。编辑客户授权不会更改客户密码。需更换密码时通过后台 `account_password` 专用动作随机重置，并撤销该账号全部电脑会话。禁止让客户端或第三方管理脚本通过 `account_save` 自定义客户密码。
 
 ### 电脑会话完全撤销
@@ -701,7 +699,7 @@ PY
 - `register`：请求 `{"username":"new_user","password":"example-password-123","device_id":"<64位小写十六进制电脑ID>"}`。用户名 3–64 位字母、数字、下划线、短横线；密码 12–72 字节，不允许 NUL。不得提交套餐或授权字段；即便提交也不被采纳。成功 HTTP 201，响应 `{"ok":true,"username":"new_user","opening_plan_code":"<套餐代码>","device_limit":1,"mobile_limit":1}`（额度示例）。随后调用现有 login 获取会话；注册不返回 token，也不自动绑定设备。
 - 关闭注册 403 REGISTRATION_CLOSED；格式错误 400 INVALID_REGISTRATION；账号不可用 409 REGISTRATION_REJECTED；黑名单 403 REGISTRATION_REJECTED；限流 429 REGISTRATION_RATE_LIMIT；配置错误 503 REGISTRATION_UNAVAILABLE。每小时每来源 IP / 电脑 ID 最多 5 次有效格式注册尝试，全站 100 次，包含重复账号；电脑 ID 不是强身份凭据，建议生产反代另加请求限速并正确配置可信代理地址。
 
-后台「套餐管理 → 客户端注册」仅全局管理员可修改，默认关闭。需选择启用套餐才能开启；停用默认套餐自动关闭。新账号采用当前模板电脑及手机额度，不自动授权平台、AI、MCP 或 Skill，不指定到期时间；管理员在客户授权中配置所需平台、有效期并可更换套餐。更改默认套餐不影响已有客户。
+后台「套餐管理 → 客户端注册」仅全局管理员可修改，默认关闭。需选择启用套餐才能开启；停用默认套餐自动关闭。新账号采用当前模板电脑及手机额度，并应用 v0.5.41 的后台默认分组、有效期、平台及 AI 权限策略；默认无附加授权，管理员可以后续调整。更改默认套餐不影响已有客户。
 
 
 ## 公告与反馈（服务端 v0.5.38）
@@ -720,7 +718,7 @@ PY
 
 请求 `{"device_id":"<电脑ID>","content":"希望增加批量操作功能"}`，仅接受 1–2000 字的纯文字内容（不支持图片、附件、HTML 渲染），客户身份由 token 推导。HTTP 201 返回 `{"ok":true,"id":1,"message":"反馈已提交"}`；格式错误 400，未登录 401，设备不符 403，每客户每小时最多 5 次成功提交，超过返回 429 FEEDBACK_RATE_LIMIT。不要在反馈中提交密码、密钥或敏感日志。
 
-后台「公告与反馈」仅全局管理员可见。公告可新建、编辑、发布、停用，默认草稿，选择全局或一个现有客户分组；如需多个分组可分别创建，删除分组后原定向公告不会变成全局。反馈可按待处理/全部筛选、分页，标记已处理，不包含客户端回复功能。原有授权及注册策略保持不变。
+后台「公告与反馈」仅全局管理员可见。公告可新建、编辑、发布、停用，默认草稿，选择全局或多个现有客户分组（v0.5.42 起），删除分组后原定向公告不会变成全局。反馈可按待处理/全部筛选、分页，标记已处理，不包含客户端回复功能。原有授权及注册策略保持不变。
 
 
 ## v0.5.41 自助注册策略
@@ -736,3 +734,8 @@ POST action=announcements 仍要求 Bearer Token 与 device_id。默认响应保
 ## v0.5.43 心跳活跃时间
 
 client_heartbeat 继续沿用原请求和响应字段，新增 last_active_at（Unix 秒）和 settings.client_heartbeat_seconds=120。服务器会记录电脑会话 last_seen 和客户 last_active_at，更新频率最多每5分钟一次。mobile_heartbeat 在设备绑定且未超额时同步更新客户 last_active_at；手机自身 last_seen 继续沿用原字段。客户端无需改变认证方式或必需请求字段。
+
+
+## v0.5.53 密码与会话一致性
+
+`password` 使用有效 Bearer 与当前 device_id，old_password/new_password 必须为字符串；新密码 12–128 字节，不含 NUL。没有 Argon2id 的 PHP 环境使用兼容哈希算法，新密码最多 72 字节。成功响应仍为 `{"ok":true}`。服务端在同一事务中更新密码并撤销其他会话，保留当前有效会话；并发重置或授权失效时拒绝操作（401），原密码错误 403，格式错误 400。401 后重新登录，不自动重复提交改密请求。登录返回事务内读取的授权信息；API 1 及数据库结构不变。
