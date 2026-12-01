@@ -206,17 +206,18 @@ function operation_package_download_stats(array $packageIds,?PDO $connection=nul
  * Read-only roles can view metadata without receiving any envelope/key bytes.
  */
 function release_package_overview(): void {
-    $pkgQ=trim((string)($_GET['pkg_q']??''));
+    $pkgQ=phonehub_admin_search_text($_GET['pkg_q']??null,32);
     if (!preg_match('/^[a-z0-9-]{0,32}$/D',$pkgQ)) $pkgQ='';
     $pattern='%'.$pkgQ.'%';
     $pkgTotal=(int)sql('SELECT COUNT(*) FROM phonehub_packages WHERE package_id LIKE ?',[$pattern])->fetchColumn();
-    $pkgPages=max(1,(int)ceil($pkgTotal/50));
-    $pkgPage=min($pkgPages,max(1,(int)($_GET['pkg_page']??1)));
-    $pkgOffset=($pkgPage-1)*50;
+    $pkgSize=10;
+    $pkgPages=max(1,(int)ceil($pkgTotal/$pkgSize));
+    $pkgPage=min($pkgPages,phonehub_admin_page($_GET['pkg_page']??1));
+    $pkgOffset=($pkgPage-1)*$pkgSize;
     $rows=sql('SELECT id,package_id,version,enabled,created_at FROM phonehub_packages
-        WHERE package_id LIKE ? ORDER BY package_id ASC,version DESC,id DESC LIMIT 50 OFFSET '.$pkgOffset,
+        WHERE package_id LIKE ? ORDER BY package_id ASC,version DESC,id DESC LIMIT '.$pkgSize.' OFFSET '.$pkgOffset,
         [$pattern])->fetchAll();
-    // Summary always counts all versions, not just 50 visible history rows.
+    // Summary always counts all versions, not just visible history rows.
     $summaryRows=sql('SELECT package_id,COUNT(*) AS versions,MAX(version) AS latest_version,
         MAX(CASE WHEN enabled=1 THEN version ELSE NULL END) AS latest_enabled
         FROM phonehub_packages WHERE package_id LIKE ? GROUP BY package_id ORDER BY package_id',
@@ -279,7 +280,7 @@ function release_package_overview(): void {
         <?php endforeach ?>
         <?php if (!$groups): ?><tr><td colspan="7" class="empty-result">尚无操作包，可以上传第一份加密封装 JSON</td></tr><?php endif ?>
       </tbody></table></div>
-      <div class="card-head package-subsection-head package-history-head"><h2>历史版本与上下架</h2><span class="count">每页 50 条</span></div>
+      <div class="card-head package-subsection-head package-history-head"><h2>历史版本与上下架</h2><span class="count">每页 10 条</span></div>
       <div class="table-scroll package-history-table"><table><thead><tr><th>操作包</th><th>版本</th><th>状态</th><th>发布时间（UTC）</th><th>操作</th></tr></thead><tbody>
         <?php foreach ($rows as $p): ?>
         <tr><td><small class="muted"><?=h(phonehub_operation_package_category((string)$p['package_id']))?></small> · <?=h($p['package_id'])?></td><td>v<?=(int)$p['version']?></td><td><span class="pill <?=(int)$p['enabled']?'ok':'off'?>"><?=(int)$p['enabled']?'已启用':'已停用'?></span></td><td><?=h($p['created_at'])?></td><td>
@@ -360,12 +361,13 @@ function release_admin_view(): void {
     $releaseCount=(int)sql('SELECT COUNT(*) FROM phonehub_releases
         WHERE platform LIKE ? ESCAPE \'!\' OR channel LIKE ? ESCAPE \'!\' OR version LIKE ? ESCAPE \'!\'',
         [$releaseLike,$releaseLike,$releaseLike])->fetchColumn();
-    $releasePages=max(1,(int)ceil($releaseCount/50));
-    $releasePage=min($releasePages,max(1,(int)($_GET['release_page']??1)));
-    $releaseOffset=($releasePage-1)*50;
-    $list=sql('SELECT id,platform,channel,version,min_client,size_bytes,sha256,signature,enabled,created_at
+    $releaseSize=10;
+    $releasePages=max(1,(int)ceil($releaseCount/$releaseSize));
+    $releasePage=min($releasePages,phonehub_admin_page($_GET['release_page']??1));
+    $releaseOffset=($releasePage-1)*$releaseSize;
+    $list=sql('SELECT id,platform,channel,version,min_client,size_bytes,enabled
         FROM phonehub_releases WHERE platform LIKE ? ESCAPE \'!\' OR channel LIKE ? ESCAPE \'!\' OR version LIKE ? ESCAPE \'!\'
-        ORDER BY id DESC LIMIT 50 OFFSET '.$releaseOffset,
+        ORDER BY id DESC LIMIT '.$releaseSize.' OFFSET '.$releaseOffset,
         [$releaseLike,$releaseLike,$releaseLike])->fetchAll();
     $releasePageLink=static fn(int $page): string =>
         'index.php?'.http_build_query(['view'=>'releases','release_q'=>$releaseQ,'release_page'=>$page]).'#release-history';
@@ -444,7 +446,7 @@ function release_admin_view(): void {
         <code class="public-key"><?=h($pub)?></code>
       <?php else: ?><p class="muted">首次发布后显示签名公钥。</p><?php endif ?>
     </div>
-    <div class="card" id="release-history"><div class="card-head"><h2>已发布版本</h2><span class="count"><?=$releaseCount?> 个版本；每页 50 条</span></div>
+    <div class="card" id="release-history"><div class="card-head"><h2>已发布版本</h2><span class="count"><?=$releaseCount?> 个版本；每页 10 条</span></div>
       <form class="device-search-form" method="get" action="index.php">
         <input type="hidden" name="view" value="releases">
         <label for="release-history-filter">目标、渠道或版本号</label>
