@@ -41,7 +41,7 @@ if (!in_array('opening_plan_code',$metaColumns,true))
     throw new RuntimeException('opening plan migration missing');
 $planTable=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_plan_templates'")->fetchColumn();
 if($planTable!==1) throw new RuntimeException('plan migration table missing');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==17)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==18)
     throw new RuntimeException('performance sample migration version incorrect');
 $defaultScrcpy=$pdo->query("SELECT download_url FROM phonehub_download_settings WHERE resource='scrcpy'")->fetchColumn();
 if($defaultScrcpy!==SCRCPY_DEFAULT_DOWNLOAD_URL)
@@ -60,7 +60,7 @@ if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resou
     throw new RuntimeException('scrcpy migration seeded duplicate rows');
 if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resource='main_program'")->fetchColumn()!==1)
     throw new RuntimeException('main program migration seeded duplicate rows');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==17)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==18)
     throw new RuntimeException('performance sample migration failed');
 $replacementColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_computer_replacement_events'")->fetchAll(PDO::FETCH_COLUMN);
@@ -107,6 +107,10 @@ foreach ([
 migrate($pdo);
 if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_admin_migrations WHERE version=17")->fetchColumn()!==1)
     throw new RuntimeException('resumable bulk migration is not idempotent');
+if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_registration_settings WHERE id=1 AND enabled=0 AND plan_code IS NULL")->fetchColumn()!==1)
+    throw new RuntimeException('registration must default closed');
+if(!phonehub_role_can_action('global','registration_save') || phonehub_role_can_action('admin','registration_save') || phonehub_role_can_action('viewer','registration_save'))
+    throw new RuntimeException('registration policy permissions incorrect');
 foreach (['https://example.com/PhoneHub.exe','https://example.com/PhoneHub.msi',
           MAIN_PROGRAM_DEFAULT_DOWNLOAD_URL] as $validMain) {
     if(main_program_validate_download_url($validMain)!==$validMain)

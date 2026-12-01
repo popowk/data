@@ -991,6 +991,24 @@ function feature_view(string $view,bool $embedded=false): void {
 // Opening quota templates for ordinary and global administrators. No billing or privileges.
 function plan_admin_action(string $action): never {
     phonehub_require_action($action);
+    if ($action==='registration_save') {
+        require_global_admin();
+        $enabled=isset($_POST['enabled'])?1:0;
+        $code=$_POST['plan_code']??'';
+        if (!is_string($code) || ($code!=='' && !preg_match('/^[A-Za-z0-9_-]{1,24}$/D',$code)))
+            throw new RuntimeException('请选择有效套餐');
+        if ($enabled && $code==='') throw new RuntimeException('开启注册前请选择默认套餐');
+        db()->beginTransaction();
+        try {
+            sql('SELECT id FROM phonehub_registration_settings WHERE id=1 FOR UPDATE')->fetch();
+            if ($code!=='' && !sql('SELECT id FROM phonehub_plan_templates WHERE plan_code=? AND enabled=1 FOR UPDATE',[$code])->fetch())
+                throw new RuntimeException('默认套餐不存在或已停用');
+            sql('UPDATE phonehub_registration_settings SET enabled=?,plan_code=? WHERE id=1',[$enabled,$code!==''?$code:null]);
+            audit('registration_save','enabled='.$enabled.',plan='.$code);
+            db()->commit();
+        } catch(Throwable $e) {if(db()->inTransaction())db()->rollBack();throw $e;}
+        json_response(['ok'=>true,'message'=>'注册设置已保存']);
+    }
     if ($action==='plan_save') {
         $id=(int)($_POST['id']??0);
         $name=trim((string)($_POST['name']??''));
@@ -1025,10 +1043,16 @@ function plan_admin_action(string $action): never {
         if ($id<1) throw new RuntimeException('套餐不存在');
         db()->beginTransaction();
         try {
-            $row=sql('SELECT enabled FROM phonehub_plan_templates WHERE id=? FOR UPDATE',[$id])->fetch();
+            // Same lock order as self-registration: policy then template.
+            sql('SELECT id FROM phonehub_registration_settings WHERE id=1 FOR UPDATE')->fetch();
+            $row=sql('SELECT enabled,plan_code FROM phonehub_plan_templates WHERE id=? FOR UPDATE',[$id])->fetch();
             if (!$row) throw new RuntimeException('套餐不存在');
             $enabled=(int)$row['enabled']?0:1;
             sql('UPDATE phonehub_plan_templates SET enabled=? WHERE id=?',[$enabled,$id]);
+            if (!$enabled) {
+                $closed=sql('UPDATE phonehub_registration_settings SET enabled=0,plan_code=NULL WHERE id=1 AND plan_code=?',[$row['plan_code']])->rowCount();
+                if ($closed) audit('registration_auto_close','plan='.$row['plan_code']);
+            }
             audit('plan_toggle','plan_id='.$id.',enabled='.$enabled);
             db()->commit();
         } catch(Throwable $e) {if(db()->inTransaction())db()->rollBack();throw $e;}
@@ -1057,6 +1081,24 @@ function plan_admin_view(): void {
     $assignedAccounts=array_sum(array_map(static fn($p)=>(int)$p['users'],$plans));
     ?>
     <div class="page-title"><div><h1>套餐管理</h1><p>用于新客户开户的电脑与手机额度；不包含价格、订单或支付</p></div><button class="btn primary" type="button" data-action="new-plan">+ 新增套餐</button></div>
+    <?php if(phonehub_role_can_action(admin_role(),'registration_save')):
+        $registration=sql('SELECT enabled,plan_code FROM phonehub_registration_settings WHERE id=1')->fetch();
+    ?>
+    <div class="card" id="client-registration">
+      <div class="card-head"><h2>客户端注册</h2><span class="pill <?=!empty($registration['enabled'])?'ok':'off'?>"><?=!empty($registration['enabled'])?'已开启':'已关闭'?></span></div>
+      <form data-ajax="registration_save"><input type="hidden" name="action" value="registration_save">
+        <div class="form-grid">
+          <div class="field"><label><input type="checkbox" name="enabled" value="1" <?=!empty($registration['enabled'])?'checked':''?>> 允许客户端注册</label></div>
+          <div class="field"><label>默认注册套餐</label><select name="plan_code"><option value="">请选择套餐</option>
+          <?php foreach($plans as $p): if(!(int)$p['enabled']) continue; ?>
+          <option value="<?=h($p['plan_code'])?>" <?=($registration['plan_code']??null)===$p['plan_code']?'selected':''?>><?=h($p['name'])?> · <?=$p['device_limit']?> 台电脑 / <?=$p['mobile_limit']?> 部手机</option>
+          <?php endforeach ?></select></div>
+        </div>
+        <p class="footnote">仅影响新注册客户；不自动开放平台、AI 或高级权限。停用默认套餐时自动关闭注册。</p>
+        <button class="btn primary" type="submit">保存设置</button>
+      </form>
+    </div>
+    <?php endif ?>
     <div class="stats plan-stats">
       <div class="stat"><span>已启用模板</span><strong><?=$activePlans?></strong><small>共 <?=count($plans)?> 个模板</small></div>
       <div class="stat"><span>模板开户客户</span><strong><?=$assignedAccounts?></strong><small>仅统计目前仍可识别的模板代码</small></div>
