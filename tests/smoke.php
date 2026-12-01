@@ -545,7 +545,7 @@ sql('DELETE FROM phonehub_packages WHERE package_id IN (?,?)',['ci-clean-main','
 // metadata must never silently override the actual target.
 $metadata=json_encode(['package_id'=>'ci-floor','version'=>5],JSON_THROW_ON_ERROR);
 if(operation_package_identity($metadata,[])!==['package_id'=>'ci-floor','version'=>5] ||
-   operation_package_identity('{}',['package_id'=>'ci-legacy','version'=>'1'])!==['package_id'=>'ci-legacy','version'=>1])
+   operation_package_identity('{"envelope":{}}',['package_id'=>'ci-legacy','version'=>'1'])!==['package_id'=>'ci-legacy','version'=>1])
     throw new RuntimeException('operation package metadata inference failed');
 try {
     operation_package_identity($metadata,['package_id'=>'ci-wrong','version'=>'5']);
