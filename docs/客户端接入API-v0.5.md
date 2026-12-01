@@ -1,8 +1,8 @@
-# PhoneHub 客户端 API 接入说明（v0.5.54 / API 1）
+# PhoneHub 客户端 API 接入说明（API 1）
 
 > **现行接入规则：已移除 IMEI 和手机号的采集、补报、后台查看和新建黑名单功能。** 本文下方涉及 v0.5.2/v0.5.16 原号上报的段落属于历史协议记录，不再作为当前接入要求。旧版客户端发送这些额外字段时服务器会忽略，不保存、不参与新身份识别，也不向客户端返回相关保存状态。现行身份只使用手机指纹 phone_id（64 位小写 SHA-256）。历史已保存的摘要/密文和安全禁令不会自动删除或解除。
 
-本文对应仓库版本 v0.5.54（不代表生产站点已升级）；接口仍使用 `api=1` 协议号。测试期只支持当前 PhoneHub 客户端接口，手机以 `phone_id` 进行绑定及授权校验，IMEI 与手机号采集已经下线。
+本文描述仓库中的客户端接口。公开 `health` 返回的 `api=1` 是协议号。服务端版本请在授权后台核对。当前以 `phone_id` 进行手机绑定及授权校验。
 
 ## 一、地址与认证
 
@@ -22,7 +22,7 @@
 ### 登录请求
 
 ~~~json
-{"username":"customer_001","password":"客户密码","device_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"username":"customer_001","password":"Example-Password-123","device_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 ~~~
 
 POST ?action=login，返回：
@@ -62,6 +62,7 @@ Authorization: Bearer <登录令牌>
 | session | 无 | 现有登录状态，原 API 1 保持不变 |
 | logout | 无 | 注销当前登录令牌 |
 | password | old_password, new_password | 修改密码，保留当前会话，撤销其他会话 |
+| public_announcements | 可选 before_id 或 sort=pinned + cursor，无需登录 | 已发布的公开公告 |
 | announcements | 可选 before_id 或 sort=pinned + cursor | announcements、next_before_id、next_cursor |
 | feedback_submit | content | HTTP 201，反馈 ID |
 | license_status | 无 | 授权/平台权限/设备额度/能力开关/心跳参数 |
@@ -515,12 +516,12 @@ HTTP 200 返回示例：
 ```json
 {
   "ok": true,
-  "download_url": "https://down.tmd.pet/scrcpy/scrcpy-win64-v5.0.1.zip",
+  "download_url": "https://down.tmd.pet/phonehub/PhoneHub.exe",
   "cache_ttl_seconds": 300
 }
 ```
 
-- **当前 URL 仅为用户指定的临时占位地址（scrcpy ZIP），不是已验证的官网主程序安装包。** 正式安装包发布后，请在后台替换为真正的主程序下载地址。
+- 示例是当前配置的官网主程序下载地址，运行时以接口返回值为准。
 - 后台入口：**版本发布与操作包 → 官网主程序下载地址**。仅全局管理员与受保护的主账号可修改，和「scrcpy 下载地址」互不影响。
 - 同样支持 `ETag`、`If-None-Match` / HTTP 304 和 `Cache-Control: public, max-age=300, must-revalidate`。客户端可缓存 300 秒。每个资源有独立的 ETag，后台保存的新地址会在新的 GET 请求中立即返回。
 - 官网主程序地址接受 HTTPS 公开域名的 `.zip` / `.exe` / `.msi` 文件 URL，禁止用户名、密码、fragment、IP、本地域名和非标准端口；接口只返回字符串，不重定向或代理下载，下载与文件验签由客户端自行完成。
@@ -740,11 +741,18 @@ client_heartbeat 继续沿用原请求和响应字段，新增 last_active_at（
 
 `password` 使用有效 Bearer 与当前 device_id，old_password/new_password 必须为字符串；新密码 12–128 字节，不含 NUL。没有 Argon2id 的 PHP 环境使用兼容哈希算法，新密码最多 72 字节。成功响应仍为 `{"ok":true}`。服务端在同一事务中更新密码并撤销其他会话，保留当前有效会话；并发重置或授权失效时拒绝操作（401），原密码错误 403，格式错误 400。401 后重新登录，不自动重复提交改密请求。登录返回事务内读取的授权信息；API 1 及数据库结构不变。
 
-## v0.5.55 未登录公告与客户密码
+
+## v0.5.56 登录耗时优化与诊断
+
+登录不再全表删除其他客户的历史尝试记录，只使用已有 `(bucket, attempted_at)` 索引清理当前分桶的过期记录（最多 200 条）；15 分钟 10 次的现有限流规则、密码哈希成本、电脑黑名单、账号行锁、换机顺序及会话有效期不变。需全站清理时，使用系统维护 → 历史记录清理 → 过期登录尝试，至少保留 1 天，每次最多 500 条；迁移 26 新建日期索引。正常登录不依赖新索引；升级后进入后台触发迁移。多设备撤销改为每批最多 100 台的 SQL，保留旧电脑撤销逻辑。开启 PHONEHUB_PERF_SAMPLE_PERCENT=100 并重启 PHP-FPM 可暂时采样登录，后台显示 login 的 PHP 总耗时、数据库耗时和查询次数；PHP 错误日志另有 password_ms 和 transaction_ms，前者包含原安全密码验证耗时，后者包含账号锁及会话事务耗时。采样默认关闭，排查后恢复原配置。PHP 耗时不包括客户端 DNS、TLS、网络、代理排队和登录后资源加载。此次优化尚无生产实测加速数据。
+
+## v0.5.57 未登录公告与客户密码
 
 未登录客户端可调用 `POST action=public_announcements`，首请求发送 `{}`，无需 Bearer Token 或 `device_id`。分页和响应字段与 `announcements` 一致，只返回后台选择「公开（未登录可见）」且在发布有效期内的公告。登录后的 `announcements` 同时返回公开公告、全局公告和当前客户匹配的分组公告。
 
 客户账号沿用英文字母、数字、下划线或短横线规则。客户端注册、登录、设置新密码和后台创建客户时拒绝含汉字的密码。已有中文密码的客户可以请管理员重置，持有有效会话时也可用原密码验证并换成新密码。
+
+`scrcpy_download` 和 `main_program_download` 接受原样回传的弱 ETag（`W/"…"`）。地址未改变时返回 HTTP 304，地址变更后返回 HTTP 200 和新 ETag。
 
 
 ## v0.5.43 心跳活跃时间

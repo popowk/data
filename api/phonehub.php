@@ -9,14 +9,14 @@ header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 date_default_timezone_set('UTC');
 /**
- * Optional sanitized heartbeat performance sampling.
+ * Optional sanitized login and authorization performance sampling.
  * Sampling is disabled unless PHONEHUB_PERF_SAMPLE_PERCENT is set to 1..100.
  * The counters measure PHP-only phases, NOT client DNS/TLS or network delivery.
  */
 $GLOBALS['phonehub_perf']=[
     'sample'=>false,'started_ns'=>hrtime(true),'connect_ms'=>0.0,
     'auth_ms'=>0.0,'db_ms'=>0.0,'package_ms'=>0.0,
-    'response_ms'=>0.0,'queries'=>0,'action'=>''
+    'response_ms'=>0.0,'password_ms'=>0.0,'transaction_ms'=>0.0,'queries'=>0,'action'=>''
 ];
 function api_perf_phase(string $phase,int $startedNs): void {
     if (empty($GLOBALS['phonehub_perf']['sample'])) return;
@@ -30,9 +30,9 @@ function api_perf_report(int $status): void {
     $total=(hrtime(true)-$p['started_ns'])/1000000;
     // No account names, phone IDs, IPs, URLs, payload, tokens or secrets.
     error_log(sprintf(
-        'PhoneHub heartbeat_perf status=%d action=%s total_ms=%.2f connect_ms=%.2f auth_ms=%.2f db_ms=%.2f package_ms=%.2f response_ms=%.2f queries=%d',
+        'PhoneHub heartbeat_perf status=%d action=%s total_ms=%.2f connect_ms=%.2f auth_ms=%.2f db_ms=%.2f package_ms=%.2f response_ms=%.2f queries=%d password_ms=%.2f transaction_ms=%.2f',
         $status,(string)($p['action']??''),$total,$p['connect_ms'],$p['auth_ms'],$p['db_ms'],
-        $p['package_ms'],$p['response_ms'],$p['queries']
+        $p['package_ms'],$p['response_ms'],$p['queries'],$p['password_ms'],$p['transaction_ms']
     ));
     // Only when explicitly sampled. Never affect license/heartbeat response
     // on telemetry storage failure, and do not insert identity or tokens.
@@ -155,7 +155,9 @@ try {
         // Re-read current database value before issuing 304: stale client ETags
         // are not considered valid once an administrator changes the URL.
         $ifNoneMatch=trim((string)($_SERVER['HTTP_IF_NONE_MATCH']??''));
-        if ($ifNoneMatch!=='' && in_array($etag,array_map('trim',explode(',',$ifNoneMatch)),true)) {
+        // If-None-Match uses weak comparison. An edge proxy may add W/ to the response tag.
+        $validators=array_map(static fn(string $tag): string => preg_replace('~^W/~','',trim($tag)),explode(',',$ifNoneMatch));
+        if ($ifNoneMatch==='*' || in_array($etag,$validators,true)) {
             http_response_code(304);
             exit;
         }
@@ -166,7 +168,7 @@ try {
     // Sanitized performance telemetry for authorization checks. When an
     // operator opts in, one optional low-cost sample insert is performed
     // after the response has been constructed; disabled by default.
-    if (in_array($action,['client_heartbeat','license_status','capabilities','client_config'],true)
+    if (in_array($action,['login','client_heartbeat','license_status','capabilities','client_config'],true)
         && $sampleRate>0 && random_int(1,100)<=$sampleRate) {
         $GLOBALS['phonehub_perf']['sample']=true;
         $GLOBALS['phonehub_perf']['action']=$action;
@@ -311,19 +313,29 @@ try {
             api_error('登录信息格式不正确');
         if (preg_match('/\p{Han}/u',$password)) api_error('密码不能包含中文。如需重置旧密码，请联系管理员。');
         $bucket=hash('sha256',strtolower($name).'|'.($_SERVER['REMOTE_ADDR']??''));
-        client_sql('DELETE FROM phonehub_login_attempts WHERE attempted_at < DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)');
+        $loginAuthStarted=hrtime(true);
+        // Only prune this bucket on the latency-sensitive login path. The
+        // existing (bucket,attempted_at) index bounds the range and avoids
+        // a global table scan/lock. Other expired buckets are maintained
+        // independently via the existing history-cleanup screen.
+        client_sql('DELETE FROM phonehub_login_attempts WHERE bucket=? AND attempted_at < DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR) LIMIT 200',[$bucket]);
         $attempts=(int)client_sql('SELECT COUNT(*) FROM phonehub_login_attempts WHERE bucket=? AND attempted_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)',[$bucket])->fetchColumn();
         if ($attempts>=10) api_error('登录尝试过多，请十五分钟后再试',429);
         client_sql('INSERT INTO phonehub_login_attempts(bucket,attempted_at) VALUES(?,UTC_TIMESTAMP())',[$bucket]);
-        $account=client_sql('SELECT * FROM phonehub_users WHERE username=?',[$name])->fetch();
+        $account=client_sql('SELECT id,password_hash,enabled,license_until FROM phonehub_users WHERE username=?',[$name])->fetch();
         $dummy='$2y$12$Opl.I2mSCM0yvkJqMD4I1eTUpr3Z1dPRqaY51Jcz9OqJRDCqTWX7i';
-        if (!password_verify($password,$account['password_hash']??$dummy) || !$account || !(int)$account['enabled'])
+        $passwordStarted=hrtime(true);
+        $verified=password_verify($password,$account['password_hash']??$dummy);
+        api_perf_phase('password',$passwordStarted);
+        if (!$verified || !$account || !(int)$account['enabled'])
             api_error('账号或密码错误，或账号已停用',401);
         if ($account['license_until'] && strtotime($account['license_until'].' UTC')<=time()) api_error('账号授权已到期',403);
         // Only authenticated customers may learn that this computer ID is blocked.
         // Keep login throttling and password verification ahead of the blacklist check.
         if (device_blacklisted_computer($pdo,$device))
             api_error('此电脑已被管理员禁止访问',403);
+        api_perf_phase('auth',$loginAuthStarted);
+        $transactionStarted=hrtime(true);
         $pdo->beginTransaction();
         // Lock the account before counting devices. All login requests for
         // this customer serialize here, so concurrent replacements cannot
@@ -368,19 +380,19 @@ try {
                 array_unshift($candidates,$explicit);
             }
         }
-        $replacedDevices=0;
-        foreach ($candidates as $oldDevice) {
-            if ($replacedDevices >= $toEvict) break;
-            // Revoke all tokens for that computer, not merely one session.
-            client_sql('DELETE FROM phonehub_sessions WHERE user_id=? AND device_id=?',
-                [$account['id'],$oldDevice]);
-            $replacedDevices++;
-        }
+        $evicted=array_slice($candidates,0,$toEvict);
+        $replacedDevices=count($evicted);
         if ($replacedDevices<$toEvict) {
             $pdo->rollBack();
             api_error('无法释放足够的授权电脑名额',409);
         }
-        client_sql('DELETE FROM phonehub_sessions WHERE user_id=? AND device_id=?',[$account['id'],$device]);
+        // Revoke every token on selected computers plus the current device
+        // in bounded batches, not one round trip per computer.
+        foreach (array_chunk(array_merge($evicted,[$device]),100) as $batch) {
+            $slots=implode(',',array_fill(0,count($batch),'?'));
+            client_sql('DELETE FROM phonehub_sessions WHERE user_id=? AND device_id IN ('.$slots.')',
+                array_merge([$account['id']],$batch));
+        }
         $token=bin2hex(random_bytes(32));$expires=time()+28800;
         client_sql('INSERT INTO phonehub_sessions(user_id,device_id,token_hash,expires_at,last_seen) VALUES(?,?,?,?,UTC_TIMESTAMP())',
             [$account['id'],$device,hash('sha256',$token),gmdate('Y-m-d H:i:s',$expires)]);
@@ -397,6 +409,7 @@ try {
             $frequentReplacement=$recentReplacements>=5;
         }
         $pdo->commit();
+        api_perf_phase('transaction',$transactionStarted);
         client_sql('DELETE FROM phonehub_login_attempts WHERE bucket=?',[$bucket]);
         api_out(['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$locked['username'],
             'license_until'=>$locked['license_until'],'entitlements'=>json_decode($locked['entitlements'],true),

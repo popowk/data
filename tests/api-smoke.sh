@@ -23,6 +23,8 @@ etag=$(awk 'tolower($1)=="etag:" {gsub(/\\r/,"",$2);print $2}' "$scrcpyHeaders")
 test -n "$etag"
 unchanged=$(curl -sS -H "If-None-Match: $etag" -o "$scrcpyBody" -w '%{http_code}' "$scrcpyPath")
 test "$unchanged" = 304 || { echo "scrcpy conditional GET did not return 304 ($unchanged)" >&2;exit 1; }
+weakScrcpy=$(curl -sS -H "If-None-Match: W/$etag" -o "$scrcpyBody" -w '%{http_code}' "$scrcpyPath")
+test "$weakScrcpy" = 304
 methodRejected=$(curl -sS -X POST -o "$scrcpyBody" -w '%{http_code}' "$scrcpyPath")
 test "$methodRejected" = 405 || { echo "scrcpy POST unexpectedly allowed" >&2;exit 1; }
 rm -f "$scrcpyBody" "$scrcpyHeaders"
@@ -37,6 +39,10 @@ mainEtag=$(awk 'tolower($1)=="etag:" {gsub(/\r/,"",$2);print $2}' "$mainHeaders"
 test -n "$mainEtag"
 unchangedMain=$(curl -sS -H "If-None-Match: $mainEtag" -o "$mainBody" -w '%{http_code}' "$mainPath")
 test "$unchangedMain" = 304 || { echo "main program conditional GET returned $unchangedMain" >&2;exit 1; }
+weakMain=$(curl -sS -H "If-None-Match: \"different-tag\", W/$mainEtag" -o "$mainBody" -w '%{http_code}' "$mainPath")
+test "$weakMain" = 304
+existingMain=$(curl -sS -H 'If-None-Match: *' -o "$mainBody" -w '%{http_code}' "$mainPath")
+test "$existingMain" = 304
 wrongMainMethod=$(curl -sS -X POST -o "$mainBody" -w '%{http_code}' "$mainPath")
 test "$wrongMainMethod" = 405 || { echo "main program POST unexpectedly allowed" >&2;exit 1; }
 rm -f "$mainBody" "$mainHeaders"
@@ -1070,7 +1076,21 @@ quota_session() {
   curl -sS -X POST "${BASE}session" -H 'Content-Type: application/json' -H "Authorization: Bearer $token" \
     --data "{\"device_id\":\"$computer\"}"
 }
+# Login must not perform a global DELETE of other customers' expired
+# throttle history, nor ignore this bucket's recent attempts.
+php -r '
+require "app/core.php";
+sql("INSERT INTO phonehub_login_attempts(bucket,attempted_at) VALUES(?,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 2 DAY))",[hash("sha256","unrelated-ci-expired-login")]);
+$bucket=hash("sha256","ci_autoreplace_user|127.0.0.1");
+sql("INSERT INTO phonehub_login_attempts(bucket,attempted_at) VALUES(?,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 2 HOUR))",[$bucket]);
+'
 quotaA=$(quota_login "$PC_A")
+php -r '
+require "app/core.php";
+if((int)sql("SELECT COUNT(*) FROM phonehub_login_attempts WHERE bucket=?",[hash("sha256","unrelated-ci-expired-login")])->fetchColumn()!==1)exit(19);
+if((int)sql("SELECT COUNT(*) FROM phonehub_login_attempts WHERE bucket=?",[hash("sha256","ci_autoreplace_user|127.0.0.1")])->fetchColumn()!==0)exit(20);
+sql("DELETE FROM phonehub_login_attempts WHERE bucket=?",[hash("sha256","unrelated-ci-expired-login")]);
+'
 TOKEN_A=$(TEST_RESPONSE="$quotaA" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["replaced_devices"]==0,j;print(j["token"])')
 quotaB=$(quota_login "$PC_B")
 TOKEN_B=$(TEST_RESPONSE="$quotaB" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["replaced_devices"]==0,j;print(j["token"])')
@@ -1507,12 +1527,13 @@ grep -q 'PhoneHub heartbeat_perf status=200 ' /tmp/phonehub-ci-server.log
 grep -q 'connect_ms=.*auth_ms=.*db_ms=.*package_ms=.*response_ms=' /tmp/phonehub-ci-server.log
 grep -q 'PhoneHub heartbeat_perf status=200 action=license_status ' /tmp/phonehub-ci-server.log
 grep -q 'PhoneHub heartbeat_perf status=200 action=client_heartbeat ' /tmp/phonehub-ci-server.log
+grep -q 'PhoneHub heartbeat_perf status=200 action=login .*password_ms=.*transaction_ms=' /tmp/phonehub-ci-server.log
 echo 'CI HTTP smoke: stored anonymized telemetry and global performance dashboard'
 php -r '
 require "app/core.php";
 $rows=sql("SELECT action,http_status,total_ms,db_ms,query_count FROM phonehub_api_perf_samples")->fetchAll();
 $types=array_column($rows,"action");
-if(count($rows)<2 || !in_array("license_status",$types,true) || !in_array("client_heartbeat",$types,true))exit(10);
+if(count($rows)<2 || !in_array("license_status",$types,true) || !in_array("client_heartbeat",$types,true) || !in_array("login",$types,true))exit(10);
 '
 perfCookies=$(mktemp);perfHtml=$(mktemp)
 curl -fsS -c "$perfCookies" 'http://127.0.0.1:18765/index.php' -o "$perfHtml"
