@@ -445,7 +445,7 @@ $nav=[
 </div></div>
 <div class="card"><div class="card-head"><h2>最近客户</h2><a href="?view=accounts">查看全部</a></div><div class="table-scroll"><table><thead><tr><th>客户账号</th><th>分组</th><th>电脑名额</th><th>最后活跃</th><th>授权期限</th><th>状态</th></tr></thead><tbody><?php foreach (array_slice($accounts,0,8) as $a): ?><tr><td><b><?=h($a['username'])?></b></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td></tr><?php endforeach ?></tbody></table></div></div>
 <?php elseif ($view==='accounts'): ?>
-<div class="page-title"><div><h1>客户授权</h1><p>创建和管理客户授权</p></div><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><button class="btn primary" data-action="new-account">+ 创建客户</button><?php else: ?><span class="muted">只读查看，不允许修改授权</span><?php endif ?></div>
+<div class="page-title"><div><h1>客户授权</h1></div><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><button class="btn primary" data-action="new-account">+ 创建客户</button><?php else: ?><span class="muted">只读查看，不允许修改授权</span><?php endif ?></div>
 <?php if(phonehub_role_can_action($adminRole,'account_save')): ?>
 <div class="card editor" id="account-editor" hidden><div class="card-head"><h2 id="editor-title">创建客户</h2><button class="text-button" data-action="close-editor">关闭</button></div>
 <form data-ajax="account_save"><input name="action" type="hidden" value="account_save"><input name="id" type="hidden" value="0">
@@ -646,12 +646,11 @@ $historyLabels=phonehub_account_history_fields();
 </div>
 <?php elseif($view==='audit'):
 $before=max(0,(int)($_GET['before']??0));
-$auditQ=trim((string)($_GET['audit_q']??''));
-if(utf8_length($auditQ)>80) $auditQ=utf8_limit($auditQ,80);
+$auditQ=phonehub_admin_search_text($_GET['audit_q']??null,80);
 $auditWhere=[];$auditParams=[];
 if($auditQ!=='') {
-    $auditLike='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$auditQ).'%';
-    $auditWhere[]='(a.target LIKE ? OR a.action LIKE ?)';
+    $auditLike=phonehub_admin_like($auditQ);
+    $auditWhere[]="(a.target LIKE ? ESCAPE '!' OR a.action LIKE ? ESCAPE '!')";
     $auditParams[]=$auditLike;$auditParams[]=$auditLike;
 }
 if($before>0) {$auditWhere[]='a.id < ?';$auditParams[]=$before;}
@@ -664,7 +663,7 @@ $nextBefore=$audits?(int)$audits[count($audits)-1]['id']:0;
 $auditPageLink=static fn(int $id):string=>'index.php?'.http_build_query([
     'view'=>'audit','audit_q'=>$auditQ,'before'=>$id]);
 ?>
-<div class="page-title"><div><h1>操作记录</h1><p>按时间倒序查看或搜索</p></div><?php if($before>0): ?><a class="btn" href="<?=h($auditPageLink(0))?>">返回最新记录</a><?php endif ?></div>
+<div class="page-title"><div><h1>操作记录</h1></div><?php if($before>0): ?><a class="btn" href="<?=h($auditPageLink(0))?>">返回最新记录</a><?php endif ?></div>
 <div class="card">
 <form class="device-search-form" method="get" action="index.php"><input type="hidden" name="view" value="audit">
 <label for="admin-audit-q">客户账号、操作名称或目标摘要</label>

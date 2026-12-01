@@ -320,6 +320,20 @@ $activityNever=phonehub_account_filters(['activity'=>'never']);
 if($activity7['activity']!=='active7' || !str_contains($activity7['where'],'u.last_active_at>=DATE_SUB') ||
    $activityNever['activity']!=='never' || !str_contains($activityNever['where'],'u.last_active_at IS NULL'))
     throw new RuntimeException('customer activity filters are not wired');
+// Shared admin search helpers: scalar GET handling and explicit LIKE escaping.
+if (phonehub_admin_search_text(['bad'],80)!=='' ||
+    phonehub_admin_search_text("  中文测试  ",2)!=='中文' ||
+    phonehub_admin_search_text("\xff",80)!=='' ||
+    phonehub_admin_like('a!%_')!=='%a!!!%!_%' ||
+    phonehub_admin_page(['1'])!==1 || phonehub_admin_page('999999999')!==1 ||
+    phonehub_admin_page('999999')!==100000 || phonehub_admin_page(21)!==21)
+    throw new RuntimeException('shared admin search helpers regression');
+// Exercise the explicit escape against MySQL instead of checking only strings.
+$stmt=$pdo->prepare("SELECT ? LIKE ? ESCAPE '!'");
+foreach ([['a!%_','a!%_',1],['a!xx','a!%_',0],['a\\b','a\\b',1]] as [$value,$query,$expected]) {
+    $stmt->execute([$value,phonehub_admin_like($query)]);
+    if ((int)$stmt->fetchColumn()!==$expected) throw new RuntimeException('literal admin LIKE mismatch');
+}
 // Client log filtering must stay parameterized, bounded and literal for '%'
 // and '_' in usernames / error messages. Only level=error is text-searched.
 $logs=phonehub_client_log_filters([

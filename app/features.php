@@ -12,19 +12,15 @@ if (is_file(__DIR__.'/devices.php') && is_file(__DIR__.'/device_admin.php'))
  * "all" means username OR error-level event/message, not arbitrary info logs.
  */
 function phonehub_client_log_filters(array $query): array {
-    $rawQ=is_string($query['q']??null)?trim($query['q']):'';
-    $q=preg_match('//u',$rawQ)===1?utf8_limit($rawQ,160):'';
+    $q=phonehub_admin_search_text($query['q']??null,160);
     $mode=is_string($query['search_by']??null)?$query['search_by']:'all';
     if (!in_array($mode,['all','username','error'],true)) $mode='all';
-    $rawPage=$query['page']??'1';
-    $page=is_string($rawPage)||is_int($rawPage)?(string)$rawPage:'1';
-    $page=(ctype_digit($page) && strlen($page)<=6 && (int)$page>=1)
-        ?min((int)$page,100000):1;
+    $page=phonehub_admin_page($query['page']??null);
 
     $conditions=[];$params=[];
     if ($mode==='error') $conditions[]="l.level='error'";
     if ($q!=='') {
-        $like='%'.str_replace(['!','%','_'],['!!','!%','!_'],$q).'%';
+        $like=phonehub_admin_like($q);
         if ($mode==='username') {
             $conditions[]="u.username LIKE ? ESCAPE '!'";
             $params[]=$like;
@@ -757,7 +753,7 @@ function feature_view(string $view,bool $embedded=false): void {
         require_global_admin();
         $canManageAdmins=admin_role()==='owner';
         $admins=sql('SELECT id,username,role,enabled,created_at FROM phonehub_admins ORDER BY CASE WHEN role=\'owner\' THEN 0 ELSE 1 END,id')->fetchAll();
-        ?><div class="page-title"><div><h1>管理员管理</h1><p>角色与账号权限</p></div></div>
+        ?><div class="page-title"><div><h1>管理员管理</h1></div></div>
         <?php if($canManageAdmins): ?>
         <div class="card"><div class="card-head"><h2>创建管理员</h2></div>
         <form data-ajax="admin_create" class="inline-form admin-create-form"><input name="action" type="hidden" value="admin_create"><input name="username" placeholder="管理员登录名（3–64 位英文字符）" required minlength="3"><select name="role" aria-label="管理员角色" required><option value="admin">普通管理员</option><option value="global">全局管理员</option></select><button class="btn primary">创建并生成密码</button></form>
@@ -881,7 +877,7 @@ function feature_view(string $view,bool $embedded=false): void {
         $flags=[];foreach($rows as $row)$flags[$row['setting_key']]=$row['setting_value']==='1';
         $mcp=!empty($flags['mcp_enabled']);$skill=!empty($flags['skill_enabled']);
         $codex=!empty($flags['mcp_codex_enabled']);$harness=!empty($flags['mcp_harness_enabled']);
-        ?><div class="page-title"><div><h1>客户端能力与 AI</h1><p>设置 MCP、Skill 和 AI 权限。</p></div></div>
+        ?><div class="page-title"><div><h1>客户端能力与 AI</h1></div></div>
         <form data-ajax="cloud_features_save" class="cloud-feature-form"><input type="hidden" name="action" value="cloud_features_save">
           <div class="cloud-feature-grid">
             <section class="cloud-feature-card <?=$mcp?'is-enabled':'is-disabled'?>">
@@ -940,7 +936,7 @@ function feature_view(string $view,bool $embedded=false): void {
                 'page'=>$number
             ],'','&',PHP_QUERY_RFC3986);
         };
-        ?><div class="page-title"><div><h1>客户端运行日志</h1><p>按时间倒序展示客户端上传的运行日志，每页 50 条</p></div></div>
+        ?><div class="page-title"><div><h1>客户端运行日志</h1></div></div>
         <div class="card">
           <form method="get" action="index.php" class="client-log-filter-form" aria-label="搜索客户端运行日志">
             <input type="hidden" name="view" value="client_logs">
@@ -1102,7 +1098,7 @@ function plan_admin_view(): void {
     $activePlans=count(array_filter($plans,static fn($p)=>(int)$p['enabled']===1));
     $assignedAccounts=array_sum(array_map(static fn($p)=>(int)$p['users'],$plans));
     ?>
-    <div class="page-title"><div><h1>套餐管理</h1><p>用于新客户开户的电脑与手机额度；不包含价格、订单或支付</p></div><button class="btn primary" type="button" data-action="new-plan">+ 新增套餐</button></div>
+    <div class="page-title"><div><h1>套餐管理</h1><p>新客户开户额度</p></div><button class="btn primary" type="button" data-action="new-plan">+ 新增套餐</button></div>
     <?php if(phonehub_role_can_action(admin_role(),'registration_save')):
         $registration=sql('SELECT * FROM phonehub_registration_settings WHERE id=1')->fetch();
         $registrationGroups=sql('SELECT id,name FROM phonehub_groups ORDER BY name,id')->fetchAll();
@@ -1443,7 +1439,7 @@ function phonehub_communications_view(): void {
     }
     $pages=max(1,(int)ceil($total/20));$page=min($page,$pages);$offset=($page-1)*20;
     ?>
-    <div class="page-title"><div><h1>公告与反馈</h1><p>公告支持多分组、置顶与有效期；反馈支持搜索和处理备注</p></div></div>
+    <div class="page-title"><div><h1>公告与反馈</h1></div></div>
     <div class="update-actions"><a class="btn <?=$tab==='announcements'?'primary':''?>" href="?view=communications">公告管理</a>
     <a class="btn <?=$tab==='feedback'?'primary':''?>" href="?view=communications&amp;tab=feedback">客户反馈（<?=$pending?> 待处理）</a></div>
     <?php if($tab==='announcements'):

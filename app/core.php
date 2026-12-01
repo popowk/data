@@ -705,6 +705,20 @@ function phonehub_admin_page_ids(string $id,string $from,int $size,int $offset):
     if ($size<1 || $size>100 || $offset<0) throw new InvalidArgumentException('Invalid admin pagination bounds');
     return '(SELECT '.$id.' AS page_id'.$from.' ORDER BY '.$id.' DESC LIMIT '.$size.' OFFSET '.$offset.') AS page_ids';
 }
+/** Read a scalar UTF-8 admin search field; never cast GET arrays to strings. */
+function phonehub_admin_search_text(mixed $raw,int $limit): string {
+    if (!is_string($raw) || preg_match('//u',$raw)!==1) return '';
+    return utf8_limit(trim($raw),$limit);
+}
+/** Pair with SQL LIKE ? ESCAPE '!'; independent of MySQL backslash mode. */
+function phonehub_admin_like(string $text): string {
+    return '%'.str_replace(['!','%','_'],['!!','!%','!_'],$text).'%';
+}
+/** Preserve the strict bounded page convention used by customer and log lists. */
+function phonehub_admin_page(mixed $raw): int {
+    $page=is_string($raw)||is_int($raw)?(string)$raw:'';
+    return ctype_digit($page) && strlen($page)<=6 && (int)$page>0?min((int)$page,100000):1;
+}
 /**
  * Build bounded, parameterized customer list filters. No untrusted GET field
  * may enter SQL syntax or LIMIT/OFFSET.
@@ -727,14 +741,12 @@ function phonehub_account_filters(array $query): array {
     if ($plan!=='legacy' && !preg_match('/^[A-Za-z0-9_-]{1,24}$/D',$plan)) $plan='all';
     $activity=$field('activity');
     if (!in_array($activity,['active7','active30','inactive30','never'],true)) $activity='all';
-    $page=$field('page');
-    $page=(ctype_digit($page) && strlen($page)<=6 && (int)$page>0)?min((int)$page,100000):1;
+    $page=phonehub_admin_page($field('page'));
     $conditions=[];$params=[];
     if ($q!=='') {
         // '_' is permitted in account names; it must not become LIKE wildcard.
-        $literal=str_replace(['!','%','_'],['!!','!%','!_'],$q);
         $conditions[]="u.username LIKE ? ESCAPE '!'";
-        $params[]='%'.$literal.'%';
+        $params[]=phonehub_admin_like($q);
     }
     if ($group==='none') $conditions[]='m.group_id IS NULL';
     elseif ($group!=='all') {$conditions[]='m.group_id=?';$params[]=(int)$group;}
