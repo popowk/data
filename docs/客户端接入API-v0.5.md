@@ -731,3 +731,8 @@ PY
 ## v0.5.42 公告排序与有效期
 
 POST action=announcements 仍要求 Bearer Token 与 device_id。默认响应保留原 before_id/next_before_id ID 降序分页，新增 pinned（布尔）、starts_at 和 expires_at（Unix 秒或 null）字段。新客户端如需置顶优先排序，首请求传 sort="pinned"，后续使用 next_cursor 字符串作为 cursor；不要与 before_id 混用。服务端只返回已启用、已到开始时间且未超过结束时间的公告，并按账号当前所属分组匹配多分组定向公告。全局公告对所有授权账号可见。反馈 action=feedback_submit 保持纯文字与限流规则不变；后台处理备注仅内部可见，不通过客户端 API 返回。
+
+
+## v0.5.43 心跳活跃时间
+
+client_heartbeat 继续沿用原请求和响应字段，新增 last_active_at（Unix 秒）和 settings.client_heartbeat_seconds=120。服务器会记录电脑会话 last_seen 和客户 last_active_at，更新频率最多每5分钟一次。mobile_heartbeat 在设备绑定且未超额时同步更新客户 last_active_at；手机自身 last_seen 继续沿用原字段。客户端无需改变认证方式或必需请求字段。

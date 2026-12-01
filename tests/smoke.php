@@ -41,8 +41,12 @@ if (!in_array('opening_plan_code',$metaColumns,true))
     throw new RuntimeException('opening plan migration missing');
 $planTable=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_plan_templates'")->fetchColumn();
 if($planTable!==1) throw new RuntimeException('plan migration table missing');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==22)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==23)
     throw new RuntimeException('performance sample migration version incorrect');
+$activityUserColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_users'")->fetchAll(PDO::FETCH_COLUMN);
+if(!in_array('last_active_at',$activityUserColumns,true)) throw new RuntimeException('customer last activity column missing');
+$sessionColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_sessions'")->fetchAll(PDO::FETCH_COLUMN);
+if(!in_array('last_seen',$sessionColumns,true)) throw new RuntimeException('computer session last seen column missing');
 $defaultScrcpy=$pdo->query("SELECT download_url FROM phonehub_download_settings WHERE resource='scrcpy'")->fetchColumn();
 if($defaultScrcpy!==SCRCPY_DEFAULT_DOWNLOAD_URL)
     throw new RuntimeException('scrcpy download default is missing');
@@ -60,8 +64,8 @@ if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resou
     throw new RuntimeException('scrcpy migration seeded duplicate rows');
 if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resource='main_program'")->fetchColumn()!==1)
     throw new RuntimeException('main program migration seeded duplicate rows');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==22)
-    throw new RuntimeException('communications migration version incorrect');
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==23)
+    throw new RuntimeException('activity migration version incorrect');
 $announcementColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_announcements'")->fetchAll(PDO::FETCH_COLUMN);
 foreach(['pinned','starts_at','expires_at'] as $field) if(!in_array($field,$announcementColumns,true)) throw new RuntimeException('announcement column missing: '.$field);
 $feedbackColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_feedback'")->fetchAll(PDO::FETCH_COLUMN);
@@ -74,15 +78,15 @@ $legacyGroup=(int)$pdo->lastInsertId();
 $legacyInsert=$pdo->prepare("INSERT INTO phonehub_announcements(title,content,scope,group_id,enabled) VALUES('ci_legacy_announcement','legacy','group',?,1)");
 $legacyInsert->execute([$legacyGroup]);
 $legacyAnnouncement=(int)$pdo->lastInsertId();
-$pdo->exec("DELETE FROM phonehub_admin_migrations WHERE version=22");
+$pdo->exec("DELETE FROM phonehub_admin_migrations WHERE version>=22");
 migrate($pdo);
 $backfilled=(int)$pdo->query("SELECT COUNT(*) FROM phonehub_announcement_groups WHERE announcement_id=".$legacyAnnouncement." AND group_id=".$legacyGroup)->fetchColumn();
 if($backfilled!==1) throw new RuntimeException('legacy announcement group backfill failed');
 $pdo->exec("DELETE FROM phonehub_announcement_groups WHERE announcement_id=".$legacyAnnouncement);
 $pdo->exec("DELETE FROM phonehub_announcements WHERE id=".$legacyAnnouncement);
 $pdo->exec("DELETE FROM phonehub_groups WHERE id=".$legacyGroup);
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==22)
-    throw new RuntimeException('communications migration idempotence failed');
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==23)
+    throw new RuntimeException('activity migration idempotence failed');
 $replacementColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_computer_replacement_events'")->fetchAll(PDO::FETCH_COLUMN);
 foreach (['id','user_id','replaced_count','created_at'] as $needed)
