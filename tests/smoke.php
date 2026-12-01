@@ -496,6 +496,51 @@ if (!str_contains($groupedHtml,'douyin-notification') ||
     !str_contains($groupedHtml,'通知操作包'))
     throw new RuntimeException('Douyin notification package grouping UI missing');
 
+// Bulk cleanup: independent exact package IDs, semantic core version ordering,
+ // retain newer disabled version, current enabled and older compatibility fallback.
+foreach(['release_cleanup_preview','release_cleanup_apply'] as $action) {
+    if(!phonehub_role_can_action('owner',$action) || phonehub_role_can_action('global',$action) || phonehub_role_can_action('admin',$action))
+        throw new RuntimeException('cleanup permission policy failed');
+}
+$insertCleanupPackage=static function(string $id,int $version,int $enabled):int {
+    sql("INSERT INTO phonehub_packages(package_id,version,envelope,content_key,enabled) VALUES(?,?,?, ?,?)",
+        [$id,$version,'{}','fixture',$enabled]);
+    return (int)db()->lastInsertId();
+};
+$oldPkg=$insertCleanupPackage('ci-clean-main',1,1);
+$activePkg=$insertCleanupPackage('ci-clean-main',2,1);
+$disabledPkg=$insertCleanupPackage('ci-clean-main',3,0);
+$noticePkg=$insertCleanupPackage('ci-clean-notification',1,1);
+[$bulkOld,$bulkOldPath]=$testRelease('core','beta','4.1.0',true);
+[$bulkLatest,$bulkLatestPath]=$testRelease('core','beta','4.10.0',true);
+[$bulkDisabled,$bulkDisabledPath]=$testRelease('core','beta','5.0.0',false);
+[$fallback,$fallbackPath]=$testRelease('core','beta','4.2.0',true);
+sql('UPDATE phonehub_releases SET min_client=? WHERE id=?',['0.0.1',$fallback]);
+$preview=release_cleanup_plan('all');
+$packageIds=[];$coreIds=[];
+foreach($preview['candidates'] as $entry) {
+    if($entry['kind']==='package')$packageIds[]=$entry['id'];else $coreIds[]=$entry['id'];
+}
+if(!in_array($oldPkg,$packageIds,true) || array_intersect([$activePkg,$disabledPkg,$noticePkg],$packageIds) ||
+    !in_array($bulkOld,$coreIds,true) || array_intersect([$bulkLatest,$bulkDisabled,$fallback,$otherPackageId],$coreIds))
+    throw new RuntimeException('bulk cleanup family, active, disabled or compatibility protection failed');
+sql('UPDATE phonehub_packages SET enabled=0 WHERE id=?',[$activePkg]);
+try {
+    release_cleanup_apply('all',$preview['snapshot']);
+    throw new RuntimeException('stale cleanup preview accepted');
+} catch(RuntimeException $e) {if($e->getMessage()==='stale cleanup preview accepted')throw $e;}
+sql('UPDATE phonehub_packages SET enabled=1 WHERE id=?',[$activePkg]);
+$preview=release_cleanup_plan('all');
+$result=release_cleanup_apply('all',$preview['snapshot']);
+if($result['packages_deleted']<1 || $result['core_deleted']<1 || $result['file_cleanup_pending'] ||
+    is_file($bulkOldPath) || !is_file($bulkLatestPath) || !is_file($bulkDisabledPath) || !is_file($fallbackPath) ||
+    (int)sql('SELECT COUNT(*) FROM phonehub_packages WHERE id=?',[$oldPkg])->fetchColumn()!==0 ||
+    (int)sql('SELECT COUNT(*) FROM phonehub_packages WHERE id IN (?,?,?)',[$activePkg,$disabledPkg,$noticePkg])->fetchColumn()!==3)
+    throw new RuntimeException('bulk cleanup application did not preserve safe versions');
+foreach([$bulkLatest,$bulkDisabled,$fallback] as $fixture)sql('DELETE FROM phonehub_releases WHERE id=?',[$fixture]);
+foreach([$bulkLatestPath,$bulkDisabledPath,$fallbackPath] as $fixture)@unlink($fixture);
+sql('DELETE FROM phonehub_packages WHERE package_id IN (?,?)',['ci-clean-main','ci-clean-notification']);
+
 $diagnostics=update_diagnostics();
 if (($diagnostics['summary']['errors']??-1)!==0)
     throw new RuntimeException('runtime diagnostics returned errors in CI environment: '.json_encode($diagnostics,JSON_UNESCAPED_UNICODE));

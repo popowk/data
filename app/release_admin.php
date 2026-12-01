@@ -136,6 +136,9 @@ function release_admin_action(string $action): never {
         $result=release_toggle((int)($_POST['id']??0));
         json_response(['ok'=>true]+$result);
     }
+    if (in_array($action,['release_cleanup_preview','release_cleanup_apply'],true)) {
+        release_cleanup_action($action);
+    }
     if ($action==='release_delete') {
         $result=release_delete_obsolete_core((int)($_POST['id']??0));
         json_response(['ok'=>true]+$result);
@@ -337,6 +340,17 @@ function release_admin_view(): void {
     };
     ?>
     <div class="page-title"><div><h1>版本与操作包</h1><p>更新发布、操作包与下载地址</p></div></div>
+    <?php if(admin_role()==='owner'): ?>
+    <div class="card" id="release-cleanup">
+      <div class="card-head"><h2>旧版本清理</h2></div>
+      <form class="inline-form" data-ajax="release_cleanup_apply">
+        <input type="hidden" name="action" value="release_cleanup_apply">
+        <select name="scope" aria-label="清理范围"><option value="all">操作包 + 核心</option><option value="packages">仅操作包</option><option value="core">仅核心 ZIP</option></select>
+        <button class="btn primary" type="submit">一键清理旧版</button>
+      </form>
+      <p class="footnote">按独立包 ID / 核心渠道识别，保留最新版本、当前可用版本及必要兼容版本；先预览再确认。</p>
+    </div>
+    <?php endif ?>
     <div class="card" id="scrcpy-download-settings">
       <div class="card-head"><h2>scrcpy 下载地址</h2></div>
       <form data-ajax="scrcpy_url_save">
@@ -418,4 +432,154 @@ function release_admin_view(): void {
         // installs the new automation module.
         echo '<div class="card"><p>旧版更新器已更新基础程序，但自动化发布模块尚未补齐。请前往「系统更新」再次检查，执行「补齐缺失模块」。</p><a href="index.php?view=update">系统更新</a></div>';
     }
+}
+
+/**
+ * Plan from metadata only, never load operation package encryption keys/payloads.
+ * Applying holds row/range locks and recomputes the exact preview. Core ZIPs
+ * are quarantined before commit and restored on rollback.
+ */
+function release_cleanup_plan(string $scope,bool $lock=false): array {
+    require_owner();
+    if (!in_array($scope,['all','packages','core'],true)) throw new RuntimeException('清理范围无效');
+    if ($lock && !db()->inTransaction()) throw new RuntimeException('清理需要数据库事务');
+    $suffix=$lock?' FOR UPDATE':'';
+    $candidates=[];$kept=[];$protected=0;
+    if ($scope!=='core') {
+        $families=[];
+        foreach(sql('SELECT id,package_id,version,enabled FROM phonehub_packages ORDER BY package_id,version DESC,id'.$suffix)->fetchAll() as $row)
+            $families[$row['package_id']][]=$row;
+        foreach($families as $id=>$rows) {
+            $highest=$rows[0];
+            $active=null;
+            foreach($rows as $row) if((int)$row['enabled']===1) {$active=$row;break;}
+            $kept[]=['family'=>'操作包 '.$id,'latest'=>(string)$highest['version'],'active'=>$active?(string)$active['version']:null];
+            foreach($rows as $row) {
+                // All-disabled families have no safe active replacement.
+                if (!$active || (int)$row['version']>=(int)$active['version']) continue;
+                $candidates[]=['kind'=>'package','id'=>(int)$row['id'],'family'=>$id,'version'=>(string)$row['version'],
+                    'enabled'=>(int)$row['enabled'],'replacement'=>(string)$active['version']];
+            }
+        }
+    }
+    if ($scope!=='packages') {
+        // Automation takes its stage lock before touching a published release.
+        // Keep the same ordering and preserve all stage/audit records.
+        $stages=sql('SELECT id,platform,channel,version,status,storage_name,published_release_id FROM phonehub_automation_releases ORDER BY id'.$suffix)->fetchAll();
+        $rows=sql('SELECT id,platform,channel,version,min_client,enabled,storage_name,size_bytes,sha256 FROM phonehub_releases ORDER BY id'.$suffix)->fetchAll();
+        $files=[];$stageFiles=[];$stageIds=[];$families=[];
+        foreach($rows as $row) {
+            $files[$row['storage_name']]=($files[$row['storage_name']]??0)+1;
+            if($row['platform']==='core') $families[$row['channel']][]=$row;
+        }
+        foreach($stages as $stage) {
+            $stageFiles[$stage['storage_name']][]=$stage;
+            if($stage['published_release_id']!==null) $stageIds[(int)$stage['published_release_id']][]=$stage;
+        }
+        ksort($families);
+        foreach($families as $channel=>$family) {
+            usort($family,static fn($a,$b)=>version_compare((string)$b['version'],(string)$a['version'])?:((int)$b['id']<=>(int)$a['id']));
+            $highest=$family[0];$active=null;
+            foreach($family as $row) if((int)$row['enabled']===1) {$active=$row;break;}
+            $kept[]=['family'=>'core/'.$channel,'latest'=>(string)$highest['version'],'active'=>$active?(string)$active['version']:null];
+            if (!$active) continue;
+            $activeName=(string)$active['storage_name'];
+            $activePath=release_store().'/'.$activeName;
+            // Never delete an alternative if the current enabled ZIP is missing,
+            // symlinked, truncated or fails its recorded SHA-256.
+            $verified=preg_match('/^[0-9a-f]{40}\\.zip$/D',$activeName) &&
+                !is_link($activePath) && is_file($activePath) &&
+                (int)filesize($activePath)===(int)$active['size_bytes'] &&
+                hash_equals((string)$active['sha256'],(string)hash_file('sha256',$activePath));
+            foreach($family as $row) {
+                if (!version_compare((string)$active['version'],(string)$row['version'],'>')) continue;
+                $file=(string)$row['storage_name'];$path=release_store().'/'.$file;
+                if (!$verified || !valid_version((string)$row['version']) || !valid_version((string)$active['version']) ||
+                    !valid_version((string)$active['min_client']) || !valid_version((string)$row['min_client']) ||
+                    ((int)$row['enabled']===1 && version_compare((string)$row['min_client'],(string)$active['min_client'],'<')) ||
+                    !preg_match('/^[0-9a-f]{40}\\.zip$/D',$file) || ($files[$file]??0)!==1 ||
+                    is_link($path) || (file_exists($path) && !is_file($path))) {$protected++;continue;}
+                $refs=[];$unsafe=false;
+                foreach(array_merge($stageFiles[$file]??[],$stageIds[(int)$row['id']]??[]) as $stage) {
+                    // Only a matching already-published/disabled task can be retired.
+                    // Prepared or conflicting shared file references must survive.
+                    if ((int)$stage['published_release_id']!==(int)$row['id'] ||
+                        $stage['storage_name']!==$file || $stage['platform']!=='core' ||
+                        $stage['channel']!==$channel || $stage['version']!==$row['version'] ||
+                        !in_array($stage['status'],['published','disabled'],true)) {$unsafe=true;break;}
+                    $refs[(int)$stage['id']]=(int)$stage['id'];
+                }
+                if ($unsafe) {$protected++;continue;}
+                $candidates[]=['kind'=>'core','id'=>(int)$row['id'],'family'=>'core/'.$channel,'version'=>(string)$row['version'],
+                    'enabled'=>(int)$row['enabled'],'replacement'=>(string)$active['version'],
+                    'file'=>$file,'bytes'=>is_file($path)?(int)filesize($path):0,'stage_ids'=>array_values($refs),
+                    'replacement_id'=>(int)$active['id'],'replacement_hash'=>$active['sha256']];
+            }
+        }
+    }
+    $total=count($candidates);
+    // Bound transaction and confirmation size. Remaining eligible rows require
+    // a new preview, never a silent unbounded deletion.
+    $batch=array_slice($candidates,0,100);
+    $snapshot=hash_hmac('sha256',json_encode([$scope,$batch,$total,$kept,$protected],JSON_THROW_ON_ERROR),csrf());
+    return ['candidates'=>$batch,'total'=>$total,'protected'=>$protected,'kept'=>$kept,'snapshot'=>$snapshot];
+}
+function release_cleanup_apply(string $scope,string $snapshot): array {
+    require_owner();
+    if (!preg_match('/^[a-f0-9]{64}$/D',$snapshot)) throw new RuntimeException('请先预览清理范围');
+    $pdo=db();$pdo->beginTransaction();$moved=[];$packages=0;$cores=0;
+    try {
+        $plan=release_cleanup_plan($scope,true);
+        if (!hash_equals($plan['snapshot'],$snapshot)) throw new RuntimeException('版本状态已变化，请重新预览清理');
+        foreach($plan['candidates'] as $row) {
+            if ($row['kind']==='package') {
+                if(sql('DELETE FROM phonehub_packages WHERE id=?',[$row['id']])->rowCount()!==1)
+                    throw new RuntimeException('操作包状态已变化');
+                $packages++;
+                audit('package_cleanup',$row['family'].' v'.$row['version'].' #'.$row['id']);
+                continue;
+            }
+            $path=release_store().'/'.$row['file'];
+            if(is_file($path)) {
+                $retired=$path.'.retired-'.bin2hex(random_bytes(12));
+                if(!@rename($path,$retired)) throw new RuntimeException('旧核心 ZIP 无法移入回收位置');
+                $moved[]=[$path,$retired];
+            }
+            foreach($row['stage_ids'] as $stageId)
+                sql("UPDATE phonehub_automation_releases SET status='disabled' WHERE id=?",[$stageId]);
+            if(sql('DELETE FROM phonehub_releases WHERE id=?',[$row['id']])->rowCount()!==1)
+                throw new RuntimeException('核心版本状态已变化');
+            audit('release_delete',$row['family'].' v'.$row['version'].' #'.$row['id'].' batch');
+            $cores++;
+        }
+        if($packages+$cores>0) audit('release_cleanup','packages='.$packages.',core='.$cores);
+        $pdo->commit();
+    } catch(Throwable $e) {
+        if($pdo->inTransaction())$pdo->rollBack();
+        foreach(array_reverse($moved) as [$path,$retired]) {
+            if(!@rename($retired,$path)) error_log('PhoneHub cleanup rollback restore failed: '.basename($retired));
+        }
+        throw $e;
+    }
+    $pending=0;
+    foreach($moved as [$path,$retired]) {
+        if(!@unlink($retired)) {$pending++;error_log('PhoneHub retired ZIP cleanup pending: '.basename($retired));}
+    }
+    $remaining=max(0,$plan['total']-$packages-$cores);
+    return ['packages_deleted'=>$packages,'core_deleted'=>$cores,'remaining'=>$remaining,'file_cleanup_pending'=>$pending,
+        'message'=>'已清理操作包 '.$packages.' 个、核心 '.$cores.' 个'.($remaining?'；剩余 '.$remaining.' 个，请再次清理':'').($pending?'；'.$pending.' 个回收文件需检查权限':'')];
+}
+function release_cleanup_action(string $action): never {
+    require_owner();
+    $scope=$_POST['scope']??'';
+    if (!is_string($scope)) throw new RuntimeException('清理范围无效');
+    if ($action==='release_cleanup_preview') {
+        $plan=release_cleanup_plan($scope);
+        $items=array_map(static fn($r)=>['family'=>$r['family'],'version'=>$r['version'],'replacement'=>$r['replacement']],$plan['candidates']);
+        json_response(['ok'=>true,'items'=>$items,'total'=>$plan['total'],'protected'=>$plan['protected'],
+            'kept'=>$plan['kept'],'snapshot'=>$plan['snapshot']]);
+    }
+    $snapshot=$_POST['snapshot']??'';
+    if(!is_string($snapshot)) throw new RuntimeException('清理预览无效');
+    json_response(['ok'=>true]+release_cleanup_apply($scope,$snapshot));
 }

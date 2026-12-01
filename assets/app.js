@@ -118,6 +118,24 @@
     if(submit)submit.disabled=true;
     try {
       const fields=new FormData(form);
+      if(action==='release_cleanup_apply'){
+        const preview=await request('release_cleanup_preview',fields);
+        if(!Array.isArray(preview.items)||!Number.isInteger(preview.total)||typeof preview.snapshot!=='string')
+          throw new Error('服务器未返回有效的旧版本预览');
+        if(!preview.items.length){toast('没有可安全清理的旧版本'+(preview.protected?'；'+preview.protected+' 个核心版本受保护':''));return;}
+        const families=new Map();
+        preview.items.forEach(r=>{
+          const key=r.family+'（保留可用 v'+r.replacement+'）';
+          if(!families.has(key))families.set(key,[]);
+          families.get(key).push('v'+r.version);
+        });
+        const details=Array.from(families,([k,v])=>k+'：'+v.join('、')).join('\n');
+        if(!confirm('确认永久清理以下 '+preview.items.length+' 个旧版本？\n\n'+details+
+          (preview.total>preview.items.length?'\n剩余 '+(preview.total-preview.items.length)+' 个可再次清理。':'')+
+          (preview.protected?'\n另有 '+preview.protected+' 个核心版本因兼容性、文件完整性或引用受保护。':'')+
+          '\n\n不删除下载历史、客户授权或服务器自身更新文件。此操作不可撤销。'))return;
+        fields.set('snapshot',preview.snapshot);
+      }
       if(action==='history_cleanup_apply'){
         const preview=await request('history_cleanup_preview',fields);
         if(!Number.isInteger(preview.eligible)) throw new Error('服务器未返回有效的清理预览');
