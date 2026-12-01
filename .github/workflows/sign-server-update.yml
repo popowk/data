@@ -30,12 +30,13 @@ concurrency:
 
 jobs:
   sign-and-verify:
-    if: github.repository == 'popowk/data'
+    if: github.repository == 'popowk/data' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: true
+          fetch-depth: 0
       - name: Determine signing availability
         id: signing
         env:
@@ -79,7 +80,7 @@ jobs:
               throw new RuntimeException("V3-only release must authorize the signed gateway retirement");
             echo "Independent Ed25519 V3-only signature and approved removal verified for ".$ver."\n";
           ' "$secret_file"
-      - name: Commit signed manifest only
+      - name: Publish verified signed release
         if: steps.signing.outputs.enabled == 'true'
         run: |
           set -euo pipefail
@@ -90,5 +91,5 @@ jobs:
             echo "Signed manifest is unchanged"
           else
             git commit -m "chore: publish Ed25519 signed server update manifest [skip ci]"
-            git push origin HEAD:main
           fi
+          bash tools/publish-self-update.sh "$GITHUB_SHA"
