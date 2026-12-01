@@ -18,7 +18,7 @@ jobs:
         run: node --check assets/app.js
       - name: Check production code for debug leftovers
         run: |
-          if grep -R -nE 'var_dump[[:space:]]*\\(|print_r[[:space:]]*\\(|console\\.log[[:space:]]*\\(' api app index.php assets; then
+          if grep -R -nE 'var_dump[[:space:]]*\(|print_r[[:space:]]*\(|console\.log[[:space:]]*\(' api app index.php assets; then
             echo 'Unexpected debug statement in production code'
             exit 1
           fi
