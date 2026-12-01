@@ -1380,6 +1380,19 @@ numberBlocked=$(api mobile_check "{\"device_id\":\"$DEVICE\",\"phone_id\":\"$PHO
 TEST_RESPONSE="$numberBlocked" python3 -c 'import os,json; j=json.loads(os.environ["TEST_RESPONSE"]); assert not j["ok"] and j["error_code"]=="DEVICE_BLACKLISTED",j'
 batchBlocked=$(api client_heartbeat "{\"device_id\":\"$DEVICE\",\"batch\":{\"phones\":[{\"phone_id\":\"$PHONE\"}],\"package_versions\":{\"douyin\":0}}}")
 TEST_RESPONSE="$batchBlocked" python3 -c 'import os,json; j=json.loads(os.environ["TEST_RESPONSE"]); p=j["batch"]["phones"][0]; assert j["ok"] and not p["bound"] and p["status"]=="blacklisted",j'
+# A mixed eight-phone batch preserves input order and matches both legacy
+# stored hash bans and direct bans on unbound phones; unrelated identifier
+# types must not block a phone.
+php -r '
+require "app/core.php";
+$s=db()->prepare("INSERT INTO phonehub_mobile_blacklist(identifier_type,identifier_hash,reason,enabled,created_by) VALUES(?,?,?,1,0)");
+$s->execute(["phone_id",hash("sha256","ci-batch-direct-ban"),"CI mixed batch"]);
+$s->execute(["computer_id",hash("sha256","ci-batch-other-type"),"CI mixed batch"]);
+'
+mixedBatchBody=$(TEST_DEVICE="$DEVICE" TEST_PHONE="$PHONE" python3 -c 'import os,json,hashlib;h=lambda s:hashlib.sha256(s.encode()).hexdigest();ids=[os.environ["TEST_PHONE"],h("ci-batch-direct-ban"),h("ci-batch-other-type")]+[h("ci-batch-unbound-"+str(i)) for i in range(5)];print(json.dumps({"device_id":os.environ["TEST_DEVICE"],"batch":{"phones":[{"phone_id":p} for p in ids],"package_versions":{"douyin":0}}}))')
+mixedBatch=$(api client_heartbeat "$mixedBatchBody")
+TEST_RESPONSE="$mixedBatch" TEST_BODY="$mixedBatchBody" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);req=json.loads(os.environ["TEST_BODY"]);p=j["batch"]["phones"];assert j["ok"] and [x["phone_id"] for x in p]==[x["phone_id"] for x in req["batch"]["phones"]] and [x["status"] for x in p]==["blacklisted","blacklisted"]+["not_bound"]*6 and not any(x["bound"] for x in p) and not any(x["download_allowed"] for x in j["batch"]["packages"]),j'
+php -r 'require "app/core.php";sql("DELETE FROM phonehub_mobile_blacklist WHERE reason=?",["CI mixed batch"]);'
 php -r '
 $cfg=require "storage/config.php";
 $p=new PDO("mysql:host=".$cfg["db_host"].";port=".$cfg["db_port"].";dbname=".$cfg["db_name"].";charset=utf8mb4",$cfg["db_user"],$cfg["db_pass"]);
