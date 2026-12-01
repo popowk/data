@@ -1316,6 +1316,21 @@ TEST_HTML="$historyHtml" python3 -c 'import os,re;s=open(os.environ["TEST_HTML"]
 if grep -q 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$historyHtml"; then
   echo 'Downloads page displayed device fingerprint' >&2;exit 1
 fi
+# Release tasks are compact, prepared tasks first; historical tasks remain paginated.
+php -r '
+require "app/core.php";
+$ins=db()->prepare("INSERT INTO phonehub_automation_releases(token_id,idempotency_key,platform,channel,version,min_client,filename,storage_name,size_bytes,sha256,status) VALUES(0,?,\"core\",\"stable\",?,\"0.0.0\",\"fixture.zip\",?,1,?,?)");
+for($i=1;$i<=24;$i++){
+  $ins->execute(["ci-compact-stage-".$i,"99.58.".$i,"ci-compact-stage-".$i.".zip",str_repeat("a",64),$i<=12?"prepared":"published"]);
+}
+'
+curl -fsS -b "$historyCookies" 'http://127.0.0.1:18765/index.php?view=releases' -o "$historyHtml"
+TEST_HTML="$historyHtml" python3 -c 'import os,re;s=open(os.environ["TEST_HTML"]).read();m=re.search(r"<section[^>]+id=\"automation-release-tasks\"[^>]*>(.*?)</section>",s,re.S);assert m;section=m.group(1);assert len(re.findall(r"<tr><td>",section))==10;assert "99.58.12" in section and "99.58.24" not in section and "批准 stable" in section and "全部记录" in section'
+curl -fsS -b "$historyCookies" 'http://127.0.0.1:18765/index.php?view=releases&stage_status=all' -o "$historyHtml"
+TEST_HTML="$historyHtml" python3 -c 'import os,re;s=open(os.environ["TEST_HTML"]).read();m=re.search(r"<section[^>]+id=\"automation-release-tasks\"[^>]*>(.*?)</section>",s,re.S);assert m;section=m.group(1);assert len(re.findall(r"<tr><td>",section))==10 and "99.58.24" in section and "已发布" in section'
+curl -fsS -b "$historyCookies" 'http://127.0.0.1:18765/index.php?view=releases&stage_status=pending&stage_page=2' -o "$historyHtml"
+TEST_HTML="$historyHtml" python3 -c 'import os,re;s=open(os.environ["TEST_HTML"]).read();m=re.search(r"<section[^>]+id=\"automation-release-tasks\"[^>]*>(.*?)</section>",s,re.S);assert m and "99.58.1" in m.group(1) and "99.58.12" not in m.group(1)'
+php -r 'require "app/core.php";sql("DELETE FROM phonehub_automation_releases WHERE token_id=0 AND idempotency_key LIKE ?",["ci-compact-stage-%"]);'
 curl -fsS -b "$historyCookies" 'http://127.0.0.1:18765/index.php?view=audit&audit_q=ci_open_plan_user' -o "$historyHtml"
 grep -q '查询审计记录' "$historyHtml"
 grep -q 'account_plan_change' "$historyHtml"
