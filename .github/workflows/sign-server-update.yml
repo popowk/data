@@ -76,8 +76,9 @@ jobs:
               file_get_contents("deploy/self-update-manifest-v3.json"),
               file_get_contents("deploy/self-update-manifest-v3.sig"),$pub);
             update_v3_verify_files($files,$v3);
-            if ($v3["remove"]!==["app/gateway.php"])
-              throw new RuntimeException("V3-only release must authorize the signed gateway retirement");
+            $expectedRemove=array_values(array_diff(UPDATE_V3_REMOVABLE_FILES,UPDATE_FILES));
+            if ($v3["remove"]!==$expectedRemove)
+              throw new RuntimeException("V3 release removal set differs from explicit policy");
             echo "Independent Ed25519 V3-only signature and approved removal verified for ".$ver."\n";
           ' "$secret_file"
       - name: Publish verified signed release

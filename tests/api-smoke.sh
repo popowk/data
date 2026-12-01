@@ -236,11 +236,9 @@ curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=groups' -o "
 grep -q '<h1>客户分组</h1>' "$adminHtml"
 grep -q 'id="group-bulk-form"' "$adminHtml"
 grep -q 'id="group-list"' "$adminHtml"
-for retired_alias in 'group_bulk|groups#group-bulk' 'backup_keys|update#maintenance-backup'; do
-  alias_page="${retired_alias%%|*}"
-  target="${retired_alias#*|}"
-  redirect=$(curl -sS -b "$adminCookies" -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:18765/index.php?view=$alias_page")
-  [[ "$redirect" == 302*"$target"* ]] || { echo "Merged admin route $alias_page not redirected: $redirect" >&2;exit 1; }
+for retired_alias in group_bulk backup_keys ai mobiles sessions; do
+  retired_status=$(curl -sS -b "$adminCookies" -o /dev/null -w '%{http_code}' "http://127.0.0.1:18765/index.php?view=$retired_alias")
+  test "$retired_status" = 404 || { echo "Retired route $retired_alias still reachable" >&2;exit 1; }
 done
 retired_page_status=$(curl -sS -b "$adminCookies" -o "$adminHtml" -w '%{http_code}' 'http://127.0.0.1:18765/index.php?view=gateway')
 test "$retired_page_status" = 404 || { echo 'Retired gateway route still reachable' >&2;exit 1; }
@@ -248,9 +246,7 @@ retired_action_status=$(curl -sS -b "$adminCookies" -X POST 'http://127.0.0.1:18
     --data-urlencode "csrf=$CSRF" --data-urlencode 'action=gateway_install' -o "$adminHtml" -w '%{http_code}')
 test "$retired_action_status" = 403 || { echo 'Retired gateway action still callable' >&2;exit 1; }
 python3 -c 'import json,sys; j=json.load(open(sys.argv[1]));assert not j["ok"],j' "$adminHtml"
-# Consolidated pages: old owner links redirect, and the combined views render.
-aiRedirect=$(curl -sS -b "$adminCookies" -o /dev/null -w '%{http_code} %{redirect_url}' 'http://127.0.0.1:18765/index.php?view=ai')
-[[ "$aiRedirect" == 302*cloud_features* ]] || { echo 'AI view did not redirect to capability management' >&2; exit 1; }
+# Current combined views render; retained package read-only access stays compatible.
 packageRedirect=$(curl -sS -b "$adminCookies" -o /dev/null -w '%{http_code} %{redirect_url}' 'http://127.0.0.1:18765/index.php?view=packages')
 [[ "$packageRedirect" == 302*releases* ]] || { echo 'Legacy package owner view did not redirect' >&2; exit 1; }
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=cloud_features' -o "$adminHtml"
