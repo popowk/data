@@ -342,7 +342,8 @@ function phonehub_history_cleanup_targets(): array {
       'replacement_events'=>['label'=>'自动换机统计','table'=>'phonehub_computer_replacement_events','date'=>'created_at','min'=>30,'default'=>180],
       'package_downloads'=>['label'=>'操作包下载历史','table'=>'phonehub_package_downloads','date'=>'downloaded_at','min'=>90,'default'=>365],
       'admin_audit'=>['label'=>'管理员操作审计（仅主账号）','table'=>'phonehub_admin_audit','date'=>'created_at','min'=>365,'default'=>730],
-      'api_perf'=>['label'=>'接口性能采样','table'=>'phonehub_api_perf_samples','date'=>'created_at','min'=>7,'default'=>30]
+      'api_perf'=>['label'=>'接口性能采样','table'=>'phonehub_api_perf_samples','date'=>'created_at','min'=>7,'default'=>30],
+      'login_attempts'=>['label'=>'过期登录尝试','table'=>'phonehub_login_attempts','date'=>'attempted_at','min'=>1,'default'=>7]
     ];
 }
 function phonehub_history_cleanup_action(string $action): never {
@@ -716,15 +717,15 @@ function phonehub_performance_view(): void {
     $sampleCount=count($rows);
     $failed=count(array_filter($rows,static fn(array $row)=>(int)$row['http_status']>=400));
     ?>
-    <div class="page-title"><div><h1>接口性能监控</h1><p>授权查询的脱敏 PHP 服务端耗时，采样关闭时不会产生新记录</p></div></div>
+    <div class="page-title"><div><h1>接口性能监控</h1><p>登录及授权查询的脱敏 PHP 服务端耗时，采样关闭时不会产生新记录</p></div></div>
     <div class="device-summary">
       <div class="device-summary-card"><span>近 7 天已加载采样</span><strong><?=$sampleCount?></strong><small>只展示最近最多 3000 条</small></div>
       <div class="device-summary-card"><span>采样中 4xx/5xx 比例</span><strong><?=$sampleCount?number_format($failed/$sampleCount*100,1).'%' : '—'?></strong><small>非全量请求成功率</small></div>
       <div class="device-summary-card"><span>PHP 总耗时 P95</span><strong><?=$sampleCount?$percentile(array_column($rows,'total_ms'),0.95).' ms':'—'?></strong><small>不包括 DNS、TLS 与代理耗时</small></div>
     </div>
-    <div class="card"><div class="card-head"><h2>授权接口性能</h2><span class="count">最近 7 天，最多 3000 条</span></div>
+    <div class="card"><div class="card-head"><h2>登录与授权接口性能</h2><span class="count">最近 7 天，最多 3000 条</span></div>
       <p class="muted">启动采样：PHP-FPM 设置环境变量 <code>PHONEHUB_PERF_SAMPLE_PERCENT=10</code>，重启服务后生效；默认 0 为关闭。实际采样配置由 PHP-FPM 环境决定，后台页面不自动修改服务器配置。</p>
-      <?php if(!$sampleCount): ?><p class="footnote">尚无采样数据。启用采样后请求授权接口，即可显示 P50/P95 与数据库耗时。</p><?php endif ?>
+      <?php if(!$sampleCount): ?><p class="footnote">尚无采样数据。启用采样后登录或请求授权接口，即可显示 P50/P95 与数据库耗时。</p><?php endif ?>
       <div class="table-scroll"><table><thead><tr><th>接口</th><th>采样数</th><th>4xx/5xx</th><th>PHP P50</th><th>PHP P95</th><th>数据库 P95</th><th>平均 SQL 次数</th></tr></thead><tbody>
         <?php foreach($stats as $action=>$entry): ?>
         <tr><td><?=h($action)?></td><td><?=(int)$entry['count']?></td><td><?=(int)$entry['failed']?></td>
