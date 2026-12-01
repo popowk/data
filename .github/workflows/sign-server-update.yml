@@ -30,12 +30,13 @@ concurrency:
 
 jobs:
   sign-and-verify:
-    if: github.repository == 'popowk/data'
+    if: github.repository == 'popowk/data' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: true
+          fetch-depth: 0
       - name: Determine signing availability
         id: signing
         env:
@@ -79,7 +80,7 @@ jobs:
               throw new RuntimeException("V3-only release must authorize the signed gateway retirement");
             echo "Independent Ed25519 V3-only signature and approved removal verified for ".$ver."\n";
           ' "$secret_file"
-      - name: Commit signed manifest only
+      - name: Publish verified release to main and stable atomically
         if: steps.signing.outputs.enabled == 'true'
         run: |
           set -euo pipefail
@@ -90,5 +91,24 @@ jobs:
             echo "Signed manifest is unchanged"
           else
             git commit -m "chore: publish Ed25519 signed server update manifest [skip ci]"
-            git push origin HEAD:main
           fi
+          # stable is initialized from a verified signed release. Only advance
+          # it to a descendant; never force-push or publish a lower version.
+          git fetch --no-tags origin refs/heads/stable
+          stable_sha="$(git rev-parse FETCH_HEAD)"
+          git merge-base --is-ancestor "$stable_sha" HEAD
+          git show "$stable_sha:deploy/self-update-manifest-v3.json" > "$RUNNER_TEMP/phonehub-stable-manifest.json"
+          php -r '
+            $previous=file_get_contents($argv[1]);
+            $current=file_get_contents("deploy/self-update-manifest-v3.json");
+            $a=json_decode($previous,true,512,JSON_THROW_ON_ERROR);
+            $b=json_decode($current,true,512,JSON_THROW_ON_ERROR);
+            if (!is_string($a["version"]??null) || !is_string($b["version"]??null))
+                throw new RuntimeException("Invalid stable release version");
+            $cmp=version_compare($b["version"],$a["version"]);
+            if ($cmp<0 || ($cmp===0 && $previous!==$current))
+                throw new RuntimeException("Stable release must advance version when signed contents change");
+          ' "$RUNNER_TEMP/phonehub-stable-manifest.json"
+          # Keep main signed for installed pre-v0.5.55 updaters. If main
+          # advanced during signing, atomic non-force push rejects both refs.
+          git push --atomic origin HEAD:refs/heads/main HEAD:refs/heads/stable
