@@ -343,7 +343,11 @@ if ($view==='account_history' && ($_GET['export']??'')==='csv') {
 // Keep only internal administrative bookmarks: no legacy client API endpoint.
 if ($view==='group_bulk') {header('Location: index.php?view=groups#group-bulk',true,302);exit;}
 if ($view==='backup_keys') {header('Location: index.php?view=update#maintenance-backup',true,302);exit;}
-$groups=in_array($view,['dashboard','accounts','groups','group_bulk'],true) ? sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta m WHERE m.group_id=g.id) AS users FROM phonehub_groups g ORDER BY id DESC')->fetchAll() : [];
+$groups=match($view) {
+    'groups'=>sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta m WHERE m.group_id=g.id) AS users FROM phonehub_groups g ORDER BY id DESC')->fetchAll(),
+    'accounts'=>sql('SELECT id,name FROM phonehub_groups ORDER BY id DESC')->fetchAll(),
+    default=>[]
+};
 $accounts=[];
 $accountTotal=0;$accountPage=1;$accountPages=1;
 $accountFilters=['q'=>'','group'=>'all','status'=>'all','expiry'=>'all','usage'=>'all','plan'=>'all','activity'=>'all','page'=>1];
@@ -359,26 +363,24 @@ $accountSelect="SELECT u.id,u.username,u.enabled,u.device_limit,u.license_until,
     LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
     LEFT JOIN phonehub_groups g ON g.id=m.group_id";
 if ($view==='dashboard') {
-    $dashboardSummary=sql('SELECT COUNT(*) AS total,SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END) AS enabled FROM phonehub_users')->fetch();
-    $total=(int)($dashboardSummary['total']??0);
-    $enabled=(int)($dashboardSummary['enabled']??0);
-    $devices=(int)sql('SELECT COUNT(*) FROM (
-      SELECT user_id,device_id FROM phonehub_sessions WHERE expires_at>UTC_TIMESTAMP()
-      GROUP BY user_id,device_id
-    ) live')->fetchColumn();
-    $accounts=sql($accountSelect.' ORDER BY u.id DESC LIMIT 8')->fetchAll();
-    $expiryAlerts=sql("SELECT
+    // All customer-only counters share one aggregate scan and UTC snapshot.
+    $dashboardSummary=sql("SELECT COUNT(*) AS total,
+       COALESCE(SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END),0) AS enabled,
        COALESCE(SUM(CASE WHEN enabled=1 AND license_until>=UTC_TIMESTAMP()
          AND license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS due7,
        COALESCE(SUM(CASE WHEN enabled=1 AND license_until>=UTC_TIMESTAMP()
          AND license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS due30,
-       COALESCE(SUM(CASE WHEN enabled=1 AND license_until<UTC_TIMESTAMP() THEN 1 ELSE 0 END),0) AS expired
-       FROM phonehub_users")->fetch();
-    $activitySummary=sql("SELECT
+       COALESCE(SUM(CASE WHEN enabled=1 AND license_until<UTC_TIMESTAMP() THEN 1 ELSE 0 END),0) AS expired,
        COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS active7,
        COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at IS NOT NULL AND last_active_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS inactive30,
        COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at IS NULL THEN 1 ELSE 0 END),0) AS never_active
        FROM phonehub_users")->fetch();
+    $total=(int)$dashboardSummary['total'];
+    $enabled=(int)$dashboardSummary['enabled'];
+    $expiryAlerts=$activitySummary=$dashboardSummary;
+    $groupCount=(int)sql('SELECT COUNT(*) FROM phonehub_groups')->fetchColumn();
+    $devices=(int)sql('SELECT COUNT(DISTINCT user_id,device_id) FROM phonehub_sessions WHERE expires_at>UTC_TIMESTAMP()')->fetchColumn();
+    $accounts=sql($accountSelect.' ORDER BY u.id DESC LIMIT 8')->fetchAll();
     $quotaAlerts=sql("SELECT
        COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
          AND u.device_limit>0 AND COALESCE(s.used_pc,0)*5>=u.device_limit*4 THEN 1 ELSE 0 END),0) AS pc80,
@@ -394,8 +396,9 @@ if ($view==='dashboard') {
 if ($view==='accounts') {
     $accountFilters=phonehub_account_filters($_GET);
     $where=$accountFilters['where'];$params=$accountFilters['params'];
-    $accountTotal=(int)sql('SELECT COUNT(*) FROM phonehub_users u
-      LEFT JOIN phonehub_user_meta m ON m.user_id=u.id'.$where,$params)->fetchColumn();
+    $countFrom='SELECT COUNT(*) FROM phonehub_users u';
+    if ($accountFilters['needs_meta']) $countFrom.=' LEFT JOIN phonehub_user_meta m ON m.user_id=u.id';
+    $accountTotal=(int)sql($countFrom.$where,$params)->fetchColumn();
     $accountPages=max(1,(int)ceil($accountTotal/30));
     $accountPage=min($accountFilters['page'],$accountPages);
     $offset=($accountPage-1)*30;
@@ -424,7 +427,7 @@ $nav=[
 <main id="content" class="content">
 <?php if ($view==='dashboard'): ?>
 <div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts"><?=$adminRole==='viewer'?'查看客户':'+ 新增授权'?></a></div>
-<div class="stats"><div class="stat"><span>客户总数</span><strong><?=$total?></strong></div><div class="stat"><span>已启用账号</span><strong><?=$enabled?></strong></div><div class="stat"><span>在线电脑</span><strong><?=$devices?></strong></div><div class="stat"><span>客户分组</span><strong><?=count($groups)?></strong></div></div>
+<div class="stats"><div class="stat"><span>客户总数</span><strong><?=$total?></strong></div><div class="stat"><span>已启用账号</span><strong><?=$enabled?></strong></div><div class="stat"><span>在线电脑</span><strong><?=$devices?></strong></div><div class="stat"><span>客户分组</span><strong><?=$groupCount?></strong></div></div>
 <div class="card" id="license-usage-alerts">
 <div class="card-head"><h2>到期与名额提醒</h2><a href="?view=accounts">查看客户</a></div>
 <p class="muted">提醒仅供查看，不自动停用或解绑；名额使用率阈值为 80%。</p>

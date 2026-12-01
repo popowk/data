@@ -123,33 +123,7 @@ function signing_activate_trust(): array {
     if ($temp===false) throw new RuntimeException('无法建立签名验证缓存');
     try {
         update_download($temp);
-        $zip=new ZipArchive();
-        if ($zip->open($temp)!==true) throw new RuntimeException('国内镜像返回无效 ZIP');
-        try {
-            $prefix=null;
-            for($i=0;$i<$zip->numFiles;$i++) {
-                $name=$zip->getNameIndex($i);
-                if (is_string($name) && preg_match('~^[A-Za-z0-9_.-]+/version\.json$~D',$name)){
-                    $prefix=substr($name,0,-strlen('version.json'));break;
-                }
-            }
-            if ($prefix===null) throw new RuntimeException('镜像缺少版本文件');
-            // Verify the exact V3 manifest, using the pending public key.
-            // Never activate trust based on a V1/V2 legacy digest.
-            $versionBytes=$zip->getFromName($prefix.'version.json');
-            $number=is_string($versionBytes)?json_decode($versionBytes,true,512,JSON_THROW_ON_ERROR)['version']??null:null;
-            if (!is_string($number)) throw new RuntimeException('镜像版本号无效');
-            $v3=update_v3_verify_catalog($number,
-                $zip->getFromName($prefix.'deploy/self-update-manifest-v3.json')?:null,
-                $zip->getFromName($prefix.'deploy/self-update-manifest-v3.sig')?:null,$pub);
-            $files=[];
-            foreach (array_keys($v3['files']) as $path) {
-                $bytes=$zip->getFromName($prefix.$path);
-                if (!is_string($bytes)) throw new RuntimeException('镜像缺少程序文件：'.$path);
-                $files[$path]=$bytes;
-            }
-            update_v3_verify_files($files,$v3);
-        } finally {$zip->close();}
+        update_read_signed_zip($temp,$pub);
     } finally {@unlink($temp);}
     if (is_file(APP_STORE.'/self-update-trust.pub'))
         throw new RuntimeException('信任公钥已由其他管理员安装，请刷新页面');

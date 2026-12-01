@@ -269,7 +269,7 @@ $filter=phonehub_account_filters([
   'q'=>'ci_test_01','group'=>'none','status'=>'enabled',
   'expiry'=>'due7','plan'=>'personal','page'=>'999999999'
 ]);
-if ($filter['page']!==1 || $filter['group']!=='none' ||
+if (!$filter['needs_meta'] || $filter['page']!==1 || $filter['group']!=='none' ||
     $filter['params']!==['%ci!_test!_01%','personal'] ||
     !str_contains($filter['where'],"LIKE ? ESCAPE '!'") ||
     !str_contains($filter['where'],'m.group_id IS NULL') ||
@@ -280,8 +280,14 @@ $filter=phonehub_account_filters([
   'q'=>['bad'],'group'=>'0 OR 1=1','status'=>'bad',
   'expiry'=>'bad','plan'=>'untrusted!','page'=>'-1'
 ]);
-if ($filter['params']!==[] || $filter['where']!=='' || $filter['page']!==1)
+if ($filter['needs_meta'] || $filter['params']!==[] || $filter['where']!=='' || $filter['page']!==1)
     throw new RuntimeException('invalid account filter accepted');
+foreach ([['usage'=>'mobile80'],['group'=>'none'],['plan'=>'legacy']] as $metaFilter) {
+    if (!phonehub_account_filters($metaFilter)['needs_meta']) throw new RuntimeException('metadata filter missing join');
+}
+foreach ([[],['q'=>'ci_test'],['usage'=>'pc80'],['activity'=>'active7']] as $plainFilter) {
+    if (phonehub_account_filters($plainFilter)['needs_meta']) throw new RuntimeException('unnecessary account metadata join');
+}
 $activity7=phonehub_account_filters(['activity'=>'active7']);
 $activityNever=phonehub_account_filters(['activity'=>'never']);
 if($activity7['activity']!=='active7' || !str_contains($activity7['where'],'u.last_active_at>=DATE_SUB') ||

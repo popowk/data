@@ -753,7 +753,8 @@ function phonehub_account_filters(array $query): array {
     elseif ($activity==='never') $conditions[]='u.last_active_at IS NULL';
     return ['where'=>$conditions?' WHERE '.implode(' AND ',$conditions):'',
         'params'=>$params,'q'=>$q,'group'=>$group,'status'=>$status,
-        'expiry'=>$expiry,'usage'=>$usage,'plan'=>$plan,'activity'=>$activity,'page'=>$page];
+        'expiry'=>$expiry,'usage'=>$usage,'plan'=>$plan,'activity'=>$activity,'page'=>$page,
+        'needs_meta'=>$group!=='all' || $plan!=='all' || $usage==='mobile80'];
 }
 function phonehub_opening_plans(bool $activeOnly=true,?PDO $connection=null): array {
     // A supplied connection supports pre-install migration tests without

@@ -3,6 +3,7 @@ declare(strict_types=1);
 // GitHub 镜像更新器。仅由已登录管理员通过 index.php 调用。
 const UPDATE_ARCHIVE = 'https://git.wksite.cn/popowk/data/archive/refs/heads/main.zip';
 const UPDATE_MAX_BYTES = 16777216;
+const UPDATE_MAX_RUNTIME_BYTES = 16777216; // decompressed signed runtime
 const UPDATE_FILES = [
     'index.php','install.php','version.json','.htaccess',
     'app/core.php','app/accounts.php','app/updater.php','app/features.php',
@@ -49,8 +50,7 @@ function update_validate_files(array $files,?array $requiredPaths=null): void {
 /**
  * Owner-provisioned pinned trust root for signed server updates.
  * Private signing key must remain OFF the web server and out of GitHub.
- * Legacy installations may update without a pin; once installed, signatures
- * are mandatory. This is not trust-on-first-use.
+ * V3 requires a previously pinned public key. This is not trust-on-first-use.
  */
 function update_trust_public_key(string $store): ?string {
     $path=rtrim($store,'/').'/self-update-trust.pub';
@@ -158,61 +158,78 @@ function update_download(string $destination): void {
     throw new RuntimeException('更新下载重定向次数过多');
 }
 
+/** Read only indexed regular ZIP entries with bounded allocation.
+ * Check declared size before decompressing even unsigned metadata. */
+function update_zip_read(ZipArchive $zip,array $indices,string $name,int $limit): string {
+    if (!isset($indices[$name])) throw new RuntimeException('更新包缺少文件：'.$name);
+    $index=$indices[$name];
+    $stat=$zip->statIndex($index);
+    $size=is_array($stat)?($stat['size']??null):null;
+    if (!is_int($size) || $size<1 || $size>$limit)
+        throw new RuntimeException('更新文件大小异常：'.$name);
+    if ($zip->getExternalAttributesIndex($index,$opsys,$attrs) && $opsys===ZipArchive::OPSYS_UNIX) {
+        $type=(($attrs>>16)&0170000);
+        if ($type!==0 && $type!==0100000)
+            throw new RuntimeException('更新包含非常规文件，已拒绝：'.$name);
+    }
+    $bytes=$zip->getFromIndex($index,$size+1);
+    if (!is_string($bytes) || strlen($bytes)!==$size)
+        throw new RuntimeException('ZIP 文件读取或长度校验失败：'.$name);
+    return $bytes;
+}
+/** Shared verifier for installation, browser trust activation and CLI bootstrap. */
+function update_read_signed_zip(string $file,string $publicKey): array {
+    $zip=new ZipArchive();
+    if ($zip->open($file,ZipArchive::CHECKCONS)!==true)
+        throw new RuntimeException('镜像下载内容并非有效或结构一致的 ZIP 文件');
+    try {
+        if ($zip->numFiles<1 || $zip->numFiles>500) throw new RuntimeException('ZIP 文件条目过多或为空');
+        $indices=[];$prefix=null;
+        for ($i=0;$i<$zip->numFiles;$i++) {
+            $name=$zip->getNameIndex($i);
+            if (!is_string($name) || $name==='' || isset($indices[$name]))
+                throw new RuntimeException('ZIP 包含无效或重复的条目');
+            $indices[$name]=$i;
+            if (preg_match('~^[A-Za-z0-9_.-]+/version\.json$~D',$name)) {
+                if ($prefix!==null) throw new RuntimeException('更新包存在多个版本根目录');
+                $prefix=substr($name,0,-strlen('version.json'));
+                if (in_array(rtrim($prefix,'/'),['.','..'],true))
+                    throw new RuntimeException('更新根目录无效');
+            }
+        }
+        if ($prefix===null) throw new RuntimeException('更新包缺少 version.json');
+        $versionBytes=update_zip_read($zip,$indices,$prefix.'version.json',4096);
+        $version=json_decode($versionBytes,true);
+        $number=is_array($version)?($version['version']??null):null;
+        if (!is_string($number) || strlen($number)>48 ||
+            !preg_match('/^\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.]+)?$/D',$number))
+            throw new RuntimeException('远端版本号格式不正确');
+        $manifest=update_zip_read($zip,$indices,$prefix.'deploy/self-update-manifest-v3.json',65536);
+        $signature=update_zip_read($zip,$indices,$prefix.'deploy/self-update-manifest-v3.sig',512);
+        $catalog=update_v3_verify_catalog($number,$manifest,$signature,$publicKey);
+        $files=[];$total=0;
+        foreach (array_keys($catalog['files']) as $path) {
+            $limit=min(2097152,UPDATE_MAX_RUNTIME_BYTES-$total);
+            $bytes=$path==='version.json'?$versionBytes:update_zip_read($zip,$indices,$prefix.$path,$limit);
+            $total+=strlen($bytes);
+            if ($total>UPDATE_MAX_RUNTIME_BYTES) throw new RuntimeException('签名运行文件总量超过 16MiB');
+            $files[$path]=$bytes;
+        }
+        update_v3_verify_files($files,$catalog);
+        return ['version'=>$number,'files'=>$files,'remove'=>$catalog['remove'],
+            'signed'=>true,'signature_required'=>true,'signature_format'=>3];
+    } finally {$zip->close();}
+}
 function update_archive(): array {
+    $trusted=update_trust_public_key(APP_STORE);
+    if ($trusted===null)
+        throw new RuntimeException('V3 更新要求固定 Ed25519 公钥；请先安全配置 storage/self-update-trust.pub');
     if (!is_dir(APP_STORE) && !mkdir(APP_STORE,0700,true)) throw new RuntimeException('storage 目录不可写');
     $file=tempnam(APP_STORE,'update-');
     if ($file===false) throw new RuntimeException('无法创建更新缓存文件');
     try {
         update_download($file);
-        $zip=new ZipArchive();
-        if ($zip->open($file)!==true) throw new RuntimeException('镜像下载内容并非有效 ZIP 文件');
-        try {
-            if ($zip->numFiles>500) throw new RuntimeException('ZIP 文件条目过多');
-            $prefix=null;
-            for ($i=0;$i<$zip->numFiles;$i++) {
-                $name=$zip->getNameIndex($i);
-                if (is_string($name) && preg_match('~^[A-Za-z0-9_.-]+/version\.json$~D',$name)) { $prefix=substr($name,0,-strlen('version.json')); break; }
-            }
-            if ($prefix===null) throw new RuntimeException('更新包缺少 version.json');
-            // Read a small, untrusted version string only to match it against
-            // the V3 signature. File paths and removals are trusted only after
-            // independent Ed25519 verification with the pinned public key.
-            $versionBytes=$zip->getFromName($prefix.'version.json');
-            if (!is_string($versionBytes) || strlen($versionBytes)>4096)
-                throw new RuntimeException('更新版本文件不可读取或过大');
-            $version=json_decode($versionBytes,true);
-            $number=is_array($version)?($version['version']??null):null;
-            if (!is_string($number) ||
-                !preg_match('/^\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.]+)?$/D',$number))
-                throw new RuntimeException('远端版本号格式不正确');
-            $trusted=update_trust_public_key(APP_STORE);
-            if ($trusted===null)
-                throw new RuntimeException('V3 更新要求固定 Ed25519 公钥；请先安全配置 storage/self-update-trust.pub');
-            $manifest=$zip->getFromName($prefix.'deploy/self-update-manifest-v3.json');
-            $signature=$zip->getFromName($prefix.'deploy/self-update-manifest-v3.sig');
-            $catalog=update_v3_verify_catalog($number,
-                is_string($manifest)?$manifest:null,
-                is_string($signature)?$signature:null,$trusted);
-            $paths=array_keys($catalog['files']);
-            $files=[];
-            foreach ($paths as $path) {
-                $index=$zip->locateName($prefix.$path);
-                if ($index===false) throw new RuntimeException('V3 清单文件缺失：'.$path);
-                $stat=$zip->statIndex($index);
-                if (($stat['size']??0)>2097152) throw new RuntimeException('更新文件大小异常');
-                if ($zip->getExternalAttributesIndex($index,$opsys,$attrs) && $opsys===ZipArchive::OPSYS_UNIX) {
-                    $type=(($attrs >> 16) & 0170000);
-                    if ($type!==0 && $type!==0100000)
-                        throw new RuntimeException('更新包含非常规文件，已拒绝');
-                }
-                $bytes=$zip->getFromIndex($index);
-                if (!is_string($bytes)) throw new RuntimeException('ZIP 文件读取失败');
-                $files[$path]=$bytes;
-            }
-            update_v3_verify_files($files,$catalog);
-            return ['version'=>$number,'files'=>$files,'remove'=>$catalog['remove'],
-                'signed'=>true,'signature_required'=>true,'signature_format'=>3];
-        } finally {$zip->close();}
+        return update_read_signed_zip($file,$trusted);
     } finally {@unlink($file);}
 }
 function missing_runtime_modules(): array {
@@ -221,21 +238,44 @@ function missing_runtime_modules(): array {
         'api/phonehub.php','api/extensions.php','tools/backup-crypto.php','tools/backup-server.php','tools/sign-self-update.php','tools/bootstrap-self-update.php'];
     return array_values(array_filter($required,static fn($name)=>!is_file(APP_ROOT.'/'.$name)));
 }
+/** Compare only verified candidates. A stale mirror never enables repair. */
+function update_candidate_state(array $archive,string $current,string $root): array {
+    $comparison=version_compare($archive['version'],$current);
+    $missing=[];$repairFiles=[];
+    if ($comparison===0) {
+        foreach ($archive['files'] as $path=>$bytes) {
+            $dest=$root.'/'.$path;
+            $parent=$root;$unsafe=is_link($root);
+            foreach (explode('/',dirname($path)) as $part) {
+                if ($part==='.') continue;
+                $parent.='/'.$part;
+                if (is_link($parent)) {$unsafe=true;break;}
+            }
+            if ($unsafe || is_link($dest)) {$repairFiles[]=$path;continue;}
+            if (!is_file($dest)) {$missing[]=$path;$repairFiles[]=$path;continue;}
+            clearstatcache(true,$dest);
+            if (filesize($dest)!==strlen($bytes) ||
+                !hash_equals(hash('sha256',$bytes),(string)@hash_file('sha256',$dest)))
+                $repairFiles[]=$path;
+        }
+        foreach ($archive['remove']??[] as $path) {
+            if (file_exists($root.'/'.$path) || is_link($root.'/'.$path)) $repairFiles[]=$path;
+        }
+    }
+    return ['available'=>$comparison>0 || ($comparison===0 && count($repairFiles)>0),
+        'repair'=>$comparison===0 && count($repairFiles)>0,'mirror_older'=>$comparison<0,
+        'missing_modules'=>$missing,'repair_files'=>$repairFiles];
+}
 function check_update(): array {
     $archive=update_archive();
     $current=app_version();
-    $missing=missing_runtime_modules();
-    $newer=version_compare($archive['version'],$current,'>');
     return [
         'current'=>$current, 'latest'=>$archive['version'],
-        'available'=>$newer || count($missing)>0,
-        'repair'=>!$newer && count($missing)>0,
-        'missing_modules'=>$missing,
         'signature_verified'=>$archive['signed'],
         'signature_required'=>$archive['signature_required'],
         'signature_format'=>$archive['signature_format']??null,
         'source'=>UPDATE_ARCHIVE
-    ];
+    ]+update_candidate_state($archive,$current,APP_ROOT);
 }
 /**
  * Owner-only runtime preflight. Intentionally returns no credentials, absolute
@@ -274,7 +314,7 @@ function update_diagnostics(): array {
     }
     if (!array_filter($checks,static fn($x)=>$x['name']==='服务端更新签名')) {
         $checks[]=['name'=>'服务端更新签名','status'=>$signatureReady?'ok':'warning',
-            'detail'=>$signatureReady?'已配置固定 Ed25519 公钥，更新必须验签':'尚未配置独立信任公钥，仍为兼容模式的 HTTPS 镜像更新'];
+            'detail'=>$signatureReady?'已配置固定 Ed25519 公钥，更新必须验签':'尚未配置固定信任公钥，V3 更新将被拒绝'];
     }
     $checks[]=['name'=>'更新清单迁移准备','status'=>'ok',
         'detail'=>'仅支持 V3 固定公钥签名更新；允许签名清理历史 app/gateway.php 占位文件'];
@@ -496,11 +536,11 @@ function apply_update(): array {
     try {
         $archive=update_archive();
         $latest=$archive['version'];$current=app_version();
-        $missing=missing_runtime_modules();
-        if (!version_compare($latest,$current,'>') && !$missing)
-            return ['message'=>'当前已经是最新版本','version'=>$current];
-        if (version_compare($latest,$current,'<'))
+        $state=update_candidate_state($archive,$current,APP_ROOT);
+        if ($state['mirror_older'])
             throw new RuntimeException('远端更新版本低于当前版本，已拒绝降级');
+        if (!$state['available'])
+            return ['message'=>'当前已经是最新版本，签名文件完整','version'=>$current];
         $result=update_install_files($archive['files'],APP_ROOT,APP_STORE,null,$archive['remove']??[]);
         $cacheReset=update_reset_opcache();
         $message=$cacheReset===false

@@ -52,6 +52,43 @@ $modified['remove']=['app/gateway.php','app/gateway.php'];
 $modifiedManifest=json_encode($modified,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
 $modifiedSig=base64_encode(sodium_crypto_sign_detached($modifiedManifest,$secret));
 must_deny(static fn()=>update_v3_verify_catalog($version,$modifiedManifest,$modifiedSig,$pub),'duplicate signed retirement tombstone');
+// Exercise the reader shared by installation and both trust entry points.
+$zipFixture=tempnam(sys_get_temp_dir(),'phub-signed-zip-');
+if ($zipFixture===false) throw new RuntimeException('cannot create ZIP fixture');
+$build=static function(array $overrides=[],array $extra=[]) use ($zipFixture,$files,$v3,$v3Sig): void {
+    $zip=new ZipArchive();
+    if ($zip->open($zipFixture,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)
+        throw new RuntimeException('cannot build signed ZIP fixture');
+    foreach (array_merge($files,['deploy/self-update-manifest-v3.json'=>$v3,'deploy/self-update-manifest-v3.sig'=>$v3Sig],$overrides) as $path=>$bytes) {
+        if (!$zip->addFromString('data-main/'.$path,$bytes)) throw new RuntimeException('cannot add ZIP fixture entry');
+    }
+    foreach ($extra as $path=>$bytes) $zip->addFromString($path,$bytes);
+    if (!$zip->close()) throw new RuntimeException('cannot close ZIP fixture');
+};
+try {
+    $build();
+    $archive=update_read_signed_zip($zipFixture,$pub);
+    if ($archive['files']!= $files || $archive['version']!==$version || !$archive['signed'])
+        throw new RuntimeException('signed ZIP roundtrip mismatch');
+    $build(['version.json'=>str_repeat('x',4097)]);
+    must_deny(static fn()=>update_read_signed_zip($zipFixture,$pub),'oversized version metadata');
+    $build(['deploy/self-update-manifest-v3.json'=>str_repeat('x',65537)]);
+    must_deny(static fn()=>update_read_signed_zip($zipFixture,$pub),'oversized unsigned manifest');
+    $build(['deploy/self-update-manifest-v3.sig'=>str_repeat('x',513)]);
+    must_deny(static fn()=>update_read_signed_zip($zipFixture,$pub),'oversized signature');
+    $build(['assets/app.js'=>str_repeat('x',2097153)]);
+    must_deny(static fn()=>update_read_signed_zip($zipFixture,$pub),'oversized runtime entry');
+    $build([],['other-root/version.json'=>$files['version.json']]);
+    must_deny(static fn()=>update_read_signed_zip($zipFixture,$pub),'ambiguous ZIP roots');
+    $build(['assets/app.js'=>$files['assets/app.js'].'tamper']);
+    must_deny(static fn()=>update_read_signed_zip($zipFixture,$pub),'tampered ZIP entry');
+    $build();
+    $zip=new ZipArchive();
+    if ($zip->open($zipFixture)!==true ||
+        !$zip->setExternalAttributesName('data-main/app/core.php',ZipArchive::OPSYS_UNIX,0120777<<16) || !$zip->close())
+        throw new RuntimeException('cannot mark ZIP symlink fixture');
+    must_deny(static fn()=>update_read_signed_zip($zipFixture,$pub),'non-regular signed entry');
+} finally {@unlink($zipFixture);}
 $dir=sys_get_temp_dir().'/phonehub-pub-'.bin2hex(random_bytes(8));
 mkdir($dir,0700);
 try {
