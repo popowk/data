@@ -481,7 +481,6 @@ try {
         $limit=(int)client_sql('SELECT COALESCE(m.mobile_limit,0) FROM phonehub_user_meta m WHERE m.user_id=?',[$userId])->fetchColumn();
         api_out(['ok'=>true,'mobile_limit'=>$limit,'active_count'=>count($devices),'devices'=>$devices]);
     }
-    require_once __DIR__.'/extensions.php';
     api_extra($action,$input,$session,$userId);
     if ($action==='package') {
         $id=(string)($input['package_id']??'douyin');
