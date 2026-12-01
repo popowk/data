@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=25) return;
+        if ($ready>=26) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -573,6 +573,15 @@ function migrate(PDO $conn): void {
         if (!$hasIndex('phonehub_package_downloads','idx_downloaded_at_id'))
             $conn->exec("ALTER TABLE phonehub_package_downloads ADD INDEX idx_downloaded_at_id(downloaded_at,id), ALGORITHM=INPLACE, LOCK=NONE");
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(25,UTC_TIMESTAMP())");
+    }
+    if ($version < 26) {
+        // Date-first index for offline/manual bounded retention of login
+        // throttle history; login itself uses the existing bucket index.
+        $index=$conn->prepare("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_login_attempts' AND INDEX_NAME='idx_login_attempted_at'");
+        $index->execute();
+        if (!(int)$index->fetchColumn())
+            $conn->exec("ALTER TABLE phonehub_login_attempts ADD INDEX idx_login_attempted_at(attempted_at,id), ALGORITHM=INPLACE, LOCK=NONE");
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(26,UTC_TIMESTAMP())");
     }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");
