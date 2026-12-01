@@ -303,6 +303,12 @@
     if(button)button.disabled=true; updateAvailable=false;
     try {
       const info=await request('update_check');
+      if(info.recovery_pending){
+        updateAvailable=true;
+        if(button){button.disabled=false;button.textContent='恢复中断升级';}
+        el.textContent='检测到未完成的升级。请先恢复升级前程序，再重新检查更新。';
+        return;
+      }
       updateAvailable=!!info.available && !!info.signature_verified;
       if(button)button.disabled=!updateAvailable;
       if (button) button.textContent=info.repair ? '修复程序文件' : '下载并安装更新';
@@ -368,7 +374,7 @@
       return;
     }
     if (action==='apply-update'){
-      if(!updateAvailable || !confirm('更新将备份并替换管理后台代码，确认继续？'))return;
+      if(!updateAvailable || !confirm(trigger.textContent==='恢复中断升级'?'确认恢复升级前的程序文件？':'更新将备份并替换管理后台代码，确认继续？'))return;
       trigger.disabled=true;$('#update-status').textContent='正在下载、备份并安装更新…';
       try{
         const result=await request('update_apply');
