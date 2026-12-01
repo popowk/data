@@ -7,7 +7,7 @@ permissions:
 jobs:
   stage:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 8
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -17,7 +17,13 @@ jobs:
         run: |
           set -euo pipefail
           package="$RUNNER_TEMP/phonehub-public.zip"
-          curl -fLsS --retry 4 --connect-timeout 15 --max-time 180 'https://data.tmd.pet/phonehub-release-stage-4b90fd67c1da4b23ae498ed97686b3ef/public-0.17.32.zip' -o "$package"
+          parts="$RUNNER_TEMP/phonehub-release-parts"
+          mkdir -p "$parts"
+          export PARTS_URL='https://data.tmd.pet/phonehub-release-stage-4b90fd67c1da4b23ae498ed97686b3ef' PARTS_DIRECTORY="$parts"
+          curl -fLsS --retry 2 --max-time 25 "$PARTS_URL/parts.sha256" -o "$parts/parts.sha256"
+          seq -w 0 27 | xargs -P 7 -I % bash -ec 'name="release-part-$1"; curl -fLsS --retry 2 --max-time 65 "$PARTS_URL/$name" -o "$PARTS_DIRECTORY/$name"' _ %
+          (cd "$parts" && sha256sum -c parts.sha256)
+          cat "$parts"/release-part-[0-9][0-9] > "$package"
           echo '0fb182d00d2f5818ee45a973960274b8c76f8abadb2ca06283da376f1a16ef5a  '"$package" | sha256sum -c -
           out="$RUNNER_TEMP/phonehub-public"
           unzip -q "$package" -d "$out"
@@ -40,7 +46,7 @@ jobs:
             assets=$(asset_list "$tag")
             if ! has_exact "$assets" "$name" "$digest" "$size"; then
               jq -e --arg filename "$name" 'all(.[]; .name != $filename)' <<< "$assets" >/dev/null
-              gh release upload "$tag" "$path"
+              gh release upload "$tag" "$path" || true
               assets=$(asset_list "$tag")
               has_exact "$assets" "$name" "$digest" "$size"
             fi
@@ -49,7 +55,7 @@ jobs:
             upload_immutable "$components" "$item"
           done
           if ! gh release view "$launcher" >/dev/null 2>&1; then
-            gh release create "$launcher" --target f51e637427a89d130985e6cf2e20b12c0989b809 --prerelease --title "PhoneHub V0.17.32" --notes "PhoneHub public launcher V0.17.32."
+            gh release create "$launcher" --target f51e637427a89d130985e6cf2e20b12c0989b809 --prerelease --title "PhoneHub V0.17.32" --notes "PhoneHub public launcher V0.17.32." || gh release view "$launcher" > /dev/null
           fi
           upload_immutable "$launcher" "$out/PhoneHub.exe"
           all=$(asset_list "$components")
