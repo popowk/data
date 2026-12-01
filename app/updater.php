@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 // GitHub 镜像更新器。仅由已登录管理员通过 index.php 调用。
-// v0.5.60 is the signed migration bridge from main to the release channel.
+// v0.5.61 is the signed migration bridge from main to the release channel.
 const UPDATE_ARCHIVE = 'https://git.wksite.cn/popowk/data/archive/refs/heads/stable.zip';
 const UPDATE_MAX_BYTES = 16777216;
 const UPDATE_MAX_RUNTIME_BYTES = 16777216; // decompressed signed runtime

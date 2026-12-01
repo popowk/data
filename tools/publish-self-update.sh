@@ -35,9 +35,9 @@ mode="$(php -r '
   $cmp=version_compare($b["version"],$a["version"]);
   if ($cmp<0 || ($cmp===0 && $before!==$after))
     throw new RuntimeException("Stable release must advance version when catalog changes");
-  if (version_compare($b["version"],"0.5.60","<"))
-    throw new RuntimeException("Protected-main publisher requires bridge v0.5.60 or newer");
-  echo $b["version"]==="0.5.60"?"bridge":($cmp===0?"unchanged":"stable");
+  if (version_compare($b["version"],"0.5.61","<"))
+    throw new RuntimeException("Protected-main publisher requires bridge v0.5.61 or newer");
+  echo $b["version"]==="0.5.61"?"bridge":($cmp===0?"unchanged":"stable");
 ' "$tmp")"
 case "$mode" in
   bridge)

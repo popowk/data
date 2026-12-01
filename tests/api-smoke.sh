@@ -115,6 +115,19 @@ comApi() {
   local action="$1";shift
   curl -sS -X POST "${regBase}$action" -H 'Content-Type: application/json' -H "Authorization: Bearer $comToken" -d "$*"
 }
+# The logged-in client gets the current display label in every policy response.
+regPlanName=$(PLAN_CODE="$regPlan" php -r 'require "app/core.php"; echo sql("SELECT name FROM phonehub_plan_templates WHERE plan_code=?",[getenv("PLAN_CODE")])->fetchColumn();')
+for action in license_status capabilities client_config client_heartbeat; do
+  planResponse=$(comApi "$action" "{\"device_id\":\"$regDevice\"}")
+  TEST_RESPONSE="$planResponse" EXPECTED_PLAN="$regPlanName" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["plan_name"]==os.environ["EXPECTED_PLAN"],j'
+done
+php -r 'require "app/core.php";sql("INSERT INTO phonehub_plan_templates(plan_code,name,device_limit,mobile_limit,enabled) VALUES(?,?,?,?,0)",["ci_plan_response","已停用的测试套餐",1,1]);'
+for planCase in 'ci_plan_response:已停用的测试套餐' 'custom:自定义' ':原有授权' 'ci_missing_plan:已停用或未知套餐'; do
+  PLAN_CODE="${planCase%%:*}" php -r 'require "app/core.php";$code=getenv("PLAN_CODE");sql("UPDATE phonehub_user_meta SET opening_plan_code=? WHERE user_id=(SELECT id FROM phonehub_users WHERE username=?)",[$code===""?null:$code,"ci_self_registered"]);'
+  planResponse=$(comApi client_heartbeat "{\"device_id\":\"$regDevice\"}")
+  TEST_RESPONSE="$planResponse" EXPECTED_PLAN="${planCase#*:}" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["plan_name"]==os.environ["EXPECTED_PLAN"],j'
+done
+PLAN_CODE="$regPlan" php -r 'require "app/core.php";sql("UPDATE phonehub_user_meta SET opening_plan_code=? WHERE user_id=(SELECT id FROM phonehub_users WHERE username=?)",[getenv("PLAN_CODE"),"ci_self_registered"]);sql("DELETE FROM phonehub_plan_templates WHERE plan_code=?",["ci_plan_response"]);'
 comHeartbeat=$(comApi client_heartbeat "{\"device_id\":\"$regDevice\"}")
 TEST_RESPONSE="$comHeartbeat" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["last_active_at"]>0 and j["settings"]["client_heartbeat_seconds"]==120,j'
 COM_USER="ci_self_registered" php -r 'require "app/core.php";$u=sql("SELECT last_active_at FROM phonehub_users WHERE username=?",[getenv("COM_USER")])->fetchColumn();$s=sql("SELECT MAX(last_seen) FROM phonehub_sessions WHERE user_id=(SELECT id FROM phonehub_users WHERE username=?)",[getenv("COM_USER")])->fetchColumn();if(!$u || !$s)exit(1);'

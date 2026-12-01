@@ -18,20 +18,20 @@ catalog() {
 }
 commit() { git add .; git commit --quiet -m "$1"; }
 ref() { git --git-dir="$tmp/origin.git" rev-parse "refs/heads/$1"; }
-version 0.5.59; catalog 0.5.59 old; commit baseline
+version 0.5.60; catalog 0.5.60 old; commit baseline
 git push --quiet origin HEAD:main HEAD:stable
-version 0.5.60; commit bridge-source
+version 0.5.61; commit bridge-source
 git push --quiet origin HEAD:main
 bridge_source="$(git rev-parse HEAD)"
-catalog 0.5.60 bridge; commit bridge-signature
+catalog 0.5.61 bridge; commit bridge-signature
 bash "$publisher" "$bridge_source"
 bridge="$(git rev-parse HEAD)"
 [[ "$(ref main)" == "$bridge" && "$(ref stable)" == "$bridge" ]]
 # A later trusted merge has a new version but not a signed manifest on main.
-version 0.5.61; commit next-source
+version 0.5.62; commit next-source
 git push --quiet origin HEAD:main
 source="$(git rev-parse HEAD)"
-catalog 0.5.61 next; commit next-signature
+catalog 0.5.62 next; commit next-signature
 signed_tree="$(git rev-parse 'HEAD^{tree}')"
 bash "$publisher" "$source"
 stable="$(ref stable)"
@@ -40,27 +40,27 @@ git merge-base --is-ancestor "$bridge" "$stable"
 bash "$publisher" "$source"
 [[ "$(ref stable)" == "$stable" ]]
 # Re-signing changed contents without a version bump must fail.
-catalog 0.5.61 altered; commit changed-catalog
+catalog 0.5.62 altered; commit changed-catalog
 if bash "$publisher" "$source"; then
   echo "Changed same-version catalog was published" >&2; exit 1
 fi
 [[ "$(ref stable)" == "$stable" && "$(ref main)" == "$source" ]]
 # Stale or downgraded candidates may not replace the stable release.
 git reset --quiet --hard "$source"
-version 0.5.62; commit advanced-main
+version 0.5.63; commit advanced-main
 git push --quiet origin HEAD:main
 advanced="$(git rev-parse HEAD)"
 git reset --quiet --hard "$source"
-catalog 0.5.61 next; commit stale
+catalog 0.5.62 next; commit stale
 if bash "$publisher" "$source"; then
   echo "Stale source published" >&2; exit 1
 fi
 [[ "$(ref stable)" == "$stable" && "$(ref main)" == "$advanced" ]]
 git reset --quiet --hard "$advanced"
-version 0.5.60; commit lower-source
+version 0.5.61; commit lower-source
 git push --quiet origin HEAD:main
 lower="$(git rev-parse HEAD)"
-catalog 0.5.60 lower; commit lower-signature
+catalog 0.5.61 lower; commit lower-signature
 if bash "$publisher" "$lower"; then
   echo "Downgrade was published" >&2; exit 1
 fi
