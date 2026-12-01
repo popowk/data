@@ -458,7 +458,7 @@ TEST_RESPONSE="$globalMain" python3 -c 'import os,json;j=json.loads(os.environ["
 globalScrcpy=$(curl -sS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=scrcpy_url_save' --data-urlencode 'download_url=https://down.tmd.pet/scrcpy/scrcpy-win64-v5.0.1.zip')
 TEST_RESPONSE="$globalScrcpy" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j'
 # Sensitive owner functions must remain inaccessible even to global admins.
-for action in admin_create admin_role_change backup_key_generate update_apply signing_generate automation_token_create release_delete; do
+for action in admin_create admin_role_change backup_key_generate update_apply signing_generate automation_token_create automation_token_revoke automation_token_rotate automation_release_approve automation_release_reject release_delete release_cleanup_preview release_cleanup_apply; do
   status=$(curl -sS -b "$globalCookies" -o "$globalHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode "action=$action")
   test "$status" = 403 || { echo "global POST allowed $action ($status)" >&2; exit 1; }
 done
@@ -472,7 +472,7 @@ for page in dashboard groups group_bulk packages releases cloud_features update 
 done
 ordinaryExport=$(curl -sS -b "$normalCookies" -o "$normalHtml" -w '%{http_code}'  'http://127.0.0.1:18765/index.php?view=account_history&user_id=1&export=csv')
 test "$ordinaryExport" = 403
-for action in group_create group_bulk_preview group_bulk_job_status group_bulk_job_step group_bulk_job_cancel release_publish release_delete package_publish scrcpy_url_save main_program_url_save history_cleanup_preview history_cleanup_apply admin_create backup_key_generate update_apply cloud_features_save; do
+for action in group_create group_bulk_preview group_bulk_job_status group_bulk_job_step group_bulk_job_cancel release_publish release_toggle package_publish package_toggle logs_purge release_delete release_cleanup_preview release_cleanup_apply scrcpy_url_save main_program_url_save history_cleanup_preview history_cleanup_apply admin_create backup_key_generate update_apply cloud_features_save; do
   status=$(curl -sS -b "$normalCookies" -o "$normalHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$normalCsrf" --data-urlencode "action=$action")
   test "$status" = 403 || { echo "ordinary POST allowed $action ($status)" >&2; exit 1; }
 done

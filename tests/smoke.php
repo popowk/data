@@ -220,7 +220,8 @@ foreach (['owner','global','admin','viewer','not_a_role'] as $role)
         phonehub_role_can_action($role,'unregistered_action'))
         throw new RuntimeException('unknown backend permission was granted');
 foreach (['admin','viewer','not_a_role'] as $role)
-    foreach (['group_create','group_bulk_preview','release_publish','backup_key_generate',
+    foreach (['group_create','group_bulk_preview','release_publish','release_toggle','package_publish','package_toggle','logs_purge',
+        'release_delete','release_cleanup_preview','release_cleanup_apply','backup_key_generate',
         'update_apply','admin_create','admin_role_change','automation_token_create',
         'cloud_features_save','main_program_url_save','group_bulk_job_step',
         'group_bulk_job_status','group_bulk_job_cancel'] as $action)
@@ -236,8 +237,8 @@ foreach (['account_save','plan_save','plan_toggle','mobile_revoke',
     'device_blacklist_add','mobile_blacklist','mobile_unblacklist'] as $action)
     if (!phonehub_role_can_action('admin',$action))
         throw new RuntimeException('ordinary admin missing '.$action);
-foreach (['release_publish','cloud_features_save','update_check','update_diagnostics',
-    'group_bulk','ai_settings_save','main_program_url_save'] as $action)
+foreach (['release_publish','release_toggle','package_publish','package_toggle','logs_purge',
+    'cloud_features_save','update_check','update_diagnostics','group_bulk','ai_settings_save','main_program_url_save'] as $action)
     if (!phonehub_role_can_action('global',$action))
         throw new RuntimeException('global admin missing '.$action);
 if (!phonehub_role_can_action('viewer','logout') ||
@@ -498,6 +499,42 @@ if (phonehub_operation_package_scope('douyin-notification')!=='douyin' ||
 // Build client ZIP fixtures in a separate beta channel, without altering
 // stable release availability or touching the self-updater trust chain.
 $store=release_store();
+// Client release ZIP validation: safe Windows paths pass; traversal, path
+// aliases, file/directory conflicts, reserved device names and symlinks fail.
+$zipFixture=tempnam(sys_get_temp_dir(),'phonehub-release-zip-');
+if (!is_string($zipFixture)) throw new RuntimeException('could not create release ZIP fixture');
+$buildReleaseZip=static function(array $entries,bool $symlink=false) use ($zipFixture): void {
+    $archive=new ZipArchive();
+    if ($archive->open($zipFixture,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)
+        throw new RuntimeException('could not create release ZIP');
+    foreach ($entries as $name=>$bytes) {
+        if (!$archive->addFromString($name,$bytes)) throw new RuntimeException('could not add ZIP fixture entry');
+    }
+    if ($symlink && !$archive->setExternalAttributesName('link',ZipArchive::OPSYS_UNIX,0120777<<16))
+        throw new RuntimeException('could not mark ZIP symlink fixture');
+    $archive->close();
+};
+$buildReleaseZip(['bin/PhoneHub.exe'=>'binary','assets/'=>'','assets/logo.png'=>'png']);
+inspect_release_zip($zipFixture);
+foreach ([
+    '../escape.txt','/absolute.txt','folder/../../escape.txt',
+    'folder\\\\..\\\\escape.txt','C:/Windows/system.ini',
+    'folder//empty.txt','folder/CON.txt','folder/trailing./file.txt'
+] as $unsafeName) {
+    $buildReleaseZip([$unsafeName=>'unsafe']);
+    try {inspect_release_zip($zipFixture);throw new RuntimeException('unsafe ZIP path accepted: '.$unsafeName);}
+    catch(RuntimeException $e) {if($e->getMessage()==='unsafe ZIP path accepted: '.$unsafeName)throw $e;}
+}
+$buildReleaseZip(['Payload.dll'=>'one','payload.dll'=>'two']);
+try {inspect_release_zip($zipFixture);throw new RuntimeException('case-insensitive ZIP duplicate accepted');}
+catch(RuntimeException $e) {if($e->getMessage()==='case-insensitive ZIP duplicate accepted')throw $e;}
+$buildReleaseZip(['assets'=>'file','assets/child.txt'=>'child']);
+try {inspect_release_zip($zipFixture);throw new RuntimeException('ZIP file/directory collision accepted');}
+catch(RuntimeException $e) {if($e->getMessage()==='ZIP file/directory collision accepted')throw $e;}
+$buildReleaseZip(['link'=>'target'],true);
+try {inspect_release_zip($zipFixture);throw new RuntimeException('ZIP symlink accepted');}
+catch(RuntimeException $e) {if($e->getMessage()==='ZIP symlink accepted')throw $e;}
+@unlink($zipFixture);
 $testRelease=static function(string $platform,string $channel,string $version,bool $enabled)
     use ($store): array {
     $storage=bin2hex(random_bytes(20)).'.zip';
@@ -613,6 +650,33 @@ $newFloor=operation_package_publish_record('ci-floor',6,json_encode($floorJson,J
 if(release_version_floor('package','ci-floor')!=='6') throw new RuntimeException('version floor was not advanced');
 sql('DELETE FROM phonehub_packages WHERE id=?',[$newFloor['id']]);
 sql('DELETE FROM phonehub_release_floors WHERE family=?',['package:ci-floor']);
+// ZIP and operation-package publications share one tested monotonic policy;
+// the high-water mark survives deletion and rolled-back publications.
+db()->beginTransaction();
+$initialZipFloor=release_version_assert_newer('zip','skill','beta','1.2.3');
+if ($initialZipFloor!=='') throw new RuntimeException('unexpected pre-existing ZIP version floor');
+release_version_advance('zip','skill','beta','1.2.3');
+db()->commit();
+if (release_version_floor('zip','skill','beta')!=='1.2.3')
+    throw new RuntimeException('ZIP version floor was not advanced');
+foreach (['1.2.3','1.2.2'] as $rejectedZipVersion) {
+    db()->beginTransaction();
+    try {
+        release_version_assert_newer('zip','skill','beta',$rejectedZipVersion);
+        throw new RuntimeException('duplicate or downgraded ZIP version accepted');
+    } catch(RuntimeException $e) {
+        if ($e->getMessage()==='duplicate or downgraded ZIP version accepted') throw $e;
+        if (db()->inTransaction()) db()->rollBack();
+    }
+}
+db()->beginTransaction();
+if (release_version_assert_newer('zip','skill','beta','1.2.4')!=='1.2.3')
+    throw new RuntimeException('ZIP version assertion returned incorrect floor');
+release_version_advance('zip','skill','beta','1.2.4');
+db()->rollBack();
+if (release_version_floor('zip','skill','beta')!=='1.2.3')
+    throw new RuntimeException('rolled-back ZIP publication advanced version floor');
+sql('DELETE FROM phonehub_release_floors WHERE family=?',['zip:skill:beta']);
 [$badOld,$badOldPath]=$testRelease('core','beta','6.1.0',false);
 [$badLatest,$badLatestPath]=$testRelease('core','beta','6.2.0',true);
 file_put_contents($badLatestPath,'corrupted');
