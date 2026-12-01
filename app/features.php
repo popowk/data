@@ -773,7 +773,7 @@ function feature_view(string $view,bool $embedded=false): void {
         <?php else: ?><span class="muted">仅主账号可管理</span>
         <?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
         <?php if($canManageAdmins): ?><div class="card"><div class="card-head"><h2>修改自己的主管理员密码</h2></div>
-        <form data-ajax="owner_password" class="inline-form"><input name="action" type="hidden" value="owner_password"><input type="password" name="old_password" required placeholder="当前密码"><input type="password" name="new_password" required minlength="12" placeholder="新密码（至少12字节）"><button class="btn primary">修改密码</button></form></div><?php endif; ?>
+        <form data-ajax="owner_password" class="inline-form"><input name="action" type="hidden" value="owner_password"><input type="password" name="old_password" required placeholder="当前密码"><input type="password" name="new_password" required minlength="9" placeholder="新密码（至少9位）"><button class="btn primary">修改密码</button></form></div><?php endif; ?>
         <?php
     } elseif ($view==='group_bulk') {
         $groups=sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=g.id) AS cnt FROM phonehub_groups g ORDER BY name')->fetchAll();
