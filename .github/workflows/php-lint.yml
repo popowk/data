@@ -6,17 +6,41 @@ on:
   pull_request:
 
 jobs:
+  change-scope:
+    runs-on: ubuntu-latest
+    outputs:
+      readme_only: ${{ steps.classify.outputs.readme_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify safe non-runtime change
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: bash tests/ci-change-scope.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
   php-lint:
+    needs: change-scope
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check README-only change
+        if: needs.change-scope.outputs.readme_only == 'true'
+        run: test -f README.md && test ! -L README.md && test -s README.md
       - name: PHP version
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: php -v
       - name: Syntax check all PHP files
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: find . -type f -name '*.php' -not -path './storage/*' -print0 | xargs -0 -n1 php -l
       - name: JavaScript syntax check
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: node --check assets/app.js
       - name: Check production code for debug leftovers
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: |
           if grep -R -nE 'var_dump[[:space:]]*\(|print_r[[:space:]]*\(|console\.log[[:space:]]*\(' api app index.php assets; then
             echo 'Unexpected debug statement in production code'
@@ -27,35 +51,52 @@ jobs:
             exit 1
           fi
       - name: Test CLI backup creation and isolated recovery
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: bash tests/backup-cli-smoke.sh
       - name: Verify one-time recipient key generation
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: php tests/backup-admin-smoke.php
       - name: Test encrypted backup roundtrip and offline restore
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: php tests/backup-crypto-smoke.php
       - name: Verify self-update key bootstrap and reuse
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: bash tests/bootstrap-signing-smoke.sh
       - name: Exercise offline server update signer
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: bash tests/update-signer-smoke.sh
       - name: Verify pinned server update signatures and tamper rejection
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: php tests/update-signature-smoke.php
       - name: Simulate complete update, forced failure and rollback
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: php tests/updater-install-smoke.php
+      - name: Test CI change classifier
+        if: needs.change-scope.outputs.readme_only != 'true'
+        run: bash tests/ci-change-scope-smoke.sh
       - name: Validate version manifest
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: php -r '$d=json_decode(file_get_contents("version.json"),true,512,JSON_THROW_ON_ERROR); if (!preg_match("/^\d+\.\d+\.\d+$/", $d["version"])) exit(1);'
       - name: Ed25519 release-signing and ZIP smoke test
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: php tests/release-smoke.php
       - name: Verify updater's strict mirror download
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: |
           php -r 'require "app/core.php"; require "app/updater.php"; $f=tempnam("storage","ci-"); try {update_download($f); $z=new ZipArchive; if ($z->open($f)!==true) exit(1); echo "PHP updater download: ".$z->numFiles." files\n";$z->close();} finally {@unlink($f);}'
       - name: Validate self-update archive contents
+        if: needs.change-scope.outputs.readme_only != 'true'
         run: php tests/updater-smoke.php
       - name: Probe China mirror ZIP endpoint (informational)
+        if: needs.change-scope.outputs.readme_only != 'true'
         continue-on-error: true
         run: |
           curl -fLsS --max-time 35 'https://git.wksite.cn/popowk/data/archive/refs/heads/stable.zip' -o /tmp/phonehub-proxy.zip
           php -r '$z=new ZipArchive; if ($z->open("/tmp/phonehub-proxy.zip")!==true) exit(1); echo "Mirror archive: ".$z->numFiles." entries\n"; $z->close();'
 
   mysql57-smoke:
+    needs: change-scope
+    if: ${{ !cancelled() && needs.change-scope.outputs.readme_only != 'true' }}
     runs-on: ubuntu-latest
     services:
       mysql:
