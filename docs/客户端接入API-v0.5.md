@@ -726,3 +726,8 @@ PY
 ## v0.5.41 自助注册策略
 
 后台套餐管理中的客户端注册设置新增默认分组、授权天数（0 永久，1–3650 天，自注册时起算）、默认平台与扩展权限、AI 开关/每日额度（0–5000）以及自带 Key 权限。新字段仅由全局管理员设置，客户端仍只需 username、password、device_id；客户端传入的分组、有效期、权限、AI、额度均忽略。注册成功响应新增 license_until（UTC 字符串或 null），原字段不变。MCP 子权限依赖 MCP 父权限；高级能力和 BYOK 仍受已有全局开关限制。升级保留原注册开关及套餐，新增权限默认关闭、未分组、永久；已有客户不追改。删除空的默认注册分组或停用默认套餐自动关闭注册，需重新配置开启。无需客户端变更即可继续使用旧注册协议。
+
+
+## v0.5.42 公告排序与有效期
+
+POST action=announcements 仍要求 Bearer Token 与 device_id。默认响应保留原 before_id/next_before_id ID 降序分页，新增 pinned（布尔）、starts_at 和 expires_at（Unix 秒或 null）字段。新客户端如需置顶优先排序，首请求传 sort="pinned"，后续使用 next_cursor 字符串作为 cursor；不要与 before_id 混用。服务端只返回已启用、已到开始时间且未超过结束时间的公告，并按账号当前所属分组匹配多分组定向公告。全局公告对所有授权账号可见。反馈 action=feedback_submit 保持纯文字与限流规则不变；后台处理备注仅内部可见，不通过客户端 API 返回。

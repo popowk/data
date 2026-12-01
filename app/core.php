@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=21) return;
+        if ($ready>=22) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -508,6 +508,27 @@ function migrate(PDO $conn): void {
         }
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(21,UTC_TIMESTAMP())");
     }
+    if ($version < 22) {
+        $conn->exec("CREATE TABLE IF NOT EXISTS phonehub_announcement_groups (
+          announcement_id BIGINT UNSIGNED NOT NULL,
+          group_id BIGINT UNSIGNED NOT NULL,
+          PRIMARY KEY(announcement_id,group_id),
+          INDEX idx_announcement_group(group_id,announcement_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $column=$conn->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?");
+        foreach([
+            ['phonehub_announcements','pinned','TINYINT NOT NULL DEFAULT 0'],
+            ['phonehub_announcements','starts_at','DATETIME NULL'],
+            ['phonehub_announcements','expires_at','DATETIME NULL'],
+            ['phonehub_feedback','handled_note','TEXT NULL']
+        ] as [$table,$name,$definition]) {
+            $column->execute([$table,$name]);
+            if (!(int)$column->fetchColumn()) $conn->exec("ALTER TABLE ".$table." ADD COLUMN ".$name." ".$definition);
+        }
+        $conn->exec("INSERT IGNORE INTO phonehub_announcement_groups(announcement_id,group_id)
+            SELECT id,group_id FROM phonehub_announcements WHERE scope='group' AND group_id IS NOT NULL");
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(22,UTC_TIMESTAMP())");
+    }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");
     }
@@ -581,7 +602,7 @@ function phonehub_role_can_action(string $role,string $action): bool {
         'group_bulk_job_step','group_bulk_job_status','group_bulk_job_cancel',
         'release_publish','release_toggle','package_publish','package_toggle',
         'scrcpy_url_save','main_program_url_save','ai_settings_save','cloud_features_save','logs_purge',
-        'history_cleanup_preview','history_cleanup_apply','registration_save','announcement_save','announcement_toggle','feedback_handle',
+        'history_cleanup_preview','history_cleanup_apply','registration_save','announcement_save','announcement_toggle','feedback_handle','feedback_reopen',
         'update_check','update_diagnostics'
     ]);
     // Only the protected original owner may change trust, runtime installation,
