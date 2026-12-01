@@ -207,7 +207,7 @@ function api_heartbeat_batch(array $batch,array $session,int $userId,array $quot
                     $params[]=$record[$field];
                 }
             }
-            $checks[]='SELECT ? AS phone_id WHERE EXISTS (SELECT 1 FROM phonehub_mobile_blacklist
+            $checks[]='SELECT ? AS phone_id FROM DUAL WHERE EXISTS (SELECT 1 FROM phonehub_mobile_blacklist
                 WHERE enabled=1 AND ('.implode(' OR ',$conditions).'))';
         }
         foreach (client_sql(implode(' UNION ALL ',$checks),$params)->fetchAll(PDO::FETCH_COLUMN) as $blockedId)
