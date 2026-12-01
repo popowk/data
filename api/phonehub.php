@@ -353,7 +353,9 @@ try {
     $userId=(int)$session['user_id'];
     if ($action==='announcements') {
         // Scope comes only from the currently authenticated account, never the request.
-        $sortPinned=($input['sort']??'')==='pinned';
+        $sort=$input['sort']??'id';
+        if (!in_array($sort,['id','pinned'],true)) api_error('公告排序参数无效');
+        $sortPinned=$sort==='pinned';
         $cursor=$input['cursor']??null;$legacyCursor=$input['before_id']??null;
         if ($cursor!==null && $legacyCursor!==null) api_error('分页参数不能混用');
         if ($sortPinned && $legacyCursor!==null) api_error('置顶排序请使用 cursor 分页');
