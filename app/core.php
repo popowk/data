@@ -635,7 +635,7 @@ function phonehub_role_can_view(string $role,string $view): bool {
     $viewer=['dashboard','accounts','groups','packages'];
     $staff=['accounts','devices','plans','client_logs'];
     $global=['dashboard','accounts','groups','group_bulk','devices','packages',
-        'plans','backup_keys','client_logs','releases','ai','cloud_features',
+        'plans','client_logs','releases','cloud_features',
         'update','admins','audit','performance','account_history','communications'];
     return match($role) {
         'owner','global'=>in_array($view,$global,true),

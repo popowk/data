@@ -276,12 +276,11 @@ if (!admin_id()) {
 <?php exit; }
 $adminRole=admin_role();
 $view=(string)($_GET['view'] ?? ($adminRole==='admin'?'accounts':'dashboard'));
-if (in_array($view,['mobiles','sessions'],true)) {header('Location: index.php?view=devices',true,302);exit;}
-if ($view==='gateway') {http_response_code(404);exit('旧客户端接口接管功能已移除；请使用新版授权 API');}
-if (!in_array($view,['dashboard','accounts','groups','group_bulk','devices','packages','plans','backup_keys','client_logs','releases','ai','update','admins','audit','cloud_features','performance','account_history','communications'],true))
+if (in_array($view,['mobiles','sessions','gateway','group_bulk','backup_keys','ai'],true)) {
+    http_response_code(404);exit('页面已合并，请使用当前后台菜单');
+}
+if (!in_array($view,['dashboard','accounts','groups','devices','packages','plans','client_logs','releases','update','admins','audit','cloud_features','performance','account_history','communications'],true))
     $view=$adminRole==='admin'?'accounts':'dashboard';
-// Keep old saved links working while removing duplicate sidebar entries.
-if ($view==='ai') { header('Location: index.php?view=cloud_features#ai-management',true,302);exit; }
 if ($view==='packages' && in_array($adminRole,['owner','global'],true)) { header('Location: index.php?view=releases#legacy-operation-packages',true,302);exit; }
 if (!phonehub_role_can_view($adminRole,$view)) { http_response_code(403); exit('当前管理员无权访问此页面'); }
 // Stream a customer-scoped CSV only after role and customer-ID validation.
@@ -342,9 +341,6 @@ if ($view==='account_history' && ($_GET['export']??'')==='csv') {
     fclose($output);
     exit;
 }
-// Keep only internal administrative bookmarks: no legacy client API endpoint.
-if ($view==='group_bulk') {header('Location: index.php?view=groups#group-bulk',true,302);exit;}
-if ($view==='backup_keys') {header('Location: index.php?view=update#maintenance-backup',true,302);exit;}
 $groups=match($view) {
     'groups'=>sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta m WHERE m.group_id=g.id) AS users FROM phonehub_groups g ORDER BY id DESC')->fetchAll(),
     'accounts'=>sql('SELECT id,name FROM phonehub_groups ORDER BY id DESC')->fetchAll(),
