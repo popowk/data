@@ -353,25 +353,50 @@ try {
     $userId=(int)$session['user_id'];
     if ($action==='announcements') {
         // Scope comes only from the currently authenticated account, never the request.
-        $cursor=$input['before_id']??null;
-        if ($cursor!==null && (!is_int($cursor) || $cursor<1)) api_error('分页参数无效');
+        $sortPinned=($input['sort']??'')==='pinned';
+        $cursor=$input['cursor']??null;$legacyCursor=$input['before_id']??null;
+        if ($cursor!==null && $legacyCursor!==null) api_error('分页参数不能混用');
+        if ($sortPinned && $legacyCursor!==null) api_error('置顶排序请使用 cursor 分页');
         $params=[$userId];
-        $query="SELECT a.id,a.title,a.content,a.revision,a.created_at,a.updated_at
+        $query="SELECT a.id,a.title,a.content,a.revision,a.pinned,a.starts_at,a.expires_at,a.created_at,a.updated_at
             FROM phonehub_announcements a
             LEFT JOIN phonehub_user_meta m ON m.user_id=?
             LEFT JOIN phonehub_groups g ON g.id=m.group_id
-            WHERE a.enabled=1 AND (a.scope='global' OR (a.scope='group' AND a.group_id=g.id))";
-        if ($cursor!==null) {$query.=' AND a.id<?';$params[]=$cursor;}
-        $rows=client_sql($query.' ORDER BY a.id DESC LIMIT 51',$params)->fetchAll();
+            WHERE a.enabled=1 AND (a.starts_at IS NULL OR a.starts_at<=UTC_TIMESTAMP())
+              AND (a.expires_at IS NULL OR a.expires_at>UTC_TIMESTAMP())
+              AND (a.scope='global' OR (a.scope='group' AND (
+                EXISTS(SELECT 1 FROM phonehub_announcement_groups ag WHERE ag.announcement_id=a.id AND ag.group_id=m.group_id)
+                OR (NOT EXISTS(SELECT 1 FROM phonehub_announcement_groups ag0 WHERE ag0.announcement_id=a.id) AND a.group_id=g.id)
+              )))";
+        if ($sortPinned) {
+            if ($cursor!==null) {
+                if (!is_string($cursor) || strlen($cursor)>80) api_error('分页参数无效');
+                $decoded=base64_decode(strtr($cursor,'-_','+/').str_repeat('=',(4-strlen($cursor)%4)%4),true);
+                if (!is_string($decoded) || !preg_match('/^([01]):([1-9][0-9]{0,18})$/D',$decoded,$mCursor))
+                    api_error('分页参数无效');
+                $cursorId=filter_var($mCursor[2],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                if ($cursorId===false) api_error('分页参数无效');
+                $pin=(int)$mCursor[1];$query.=' AND (a.pinned<? OR (a.pinned=? AND a.id<?))';
+                array_push($params,$pin,$pin,$cursorId);
+            }
+        } elseif ($legacyCursor!==null) {
+            if (!is_int($legacyCursor) || $legacyCursor<1) api_error('分页参数无效');
+            $query.=' AND a.id<?';$params[]=$legacyCursor;
+        } elseif ($cursor!==null) api_error('请使用置顶排序分页模式');
+        $order=$sortPinned?'a.pinned DESC,a.id DESC':'a.id DESC';
+        $rows=client_sql($query.' ORDER BY '.$order.' LIMIT 51',$params)->fetchAll();
         $more=count($rows)>50;
         if ($more) array_pop($rows);
         foreach ($rows as &$row) {
-            $row['id']=(int)$row['id'];$row['revision']=(int)$row['revision'];
-            $row['created_at']=strtotime($row['created_at'].' UTC');
-            $row['updated_at']=strtotime($row['updated_at'].' UTC');
+            $row['id']=(int)$row['id'];$row['revision']=(int)$row['revision'];$row['pinned']=(bool)$row['pinned'];
+            $row['starts_at']=$row['starts_at']?strtotime($row['starts_at'].' UTC'):null;
+            $row['expires_at']=$row['expires_at']?strtotime($row['expires_at'].' UTC'):null;
+            $row['created_at']=strtotime($row['created_at'].' UTC');$row['updated_at']=strtotime($row['updated_at'].' UTC');
         }
         unset($row);
-        api_out(['ok'=>true,'announcements'=>$rows,'next_before_id'=>$more?$rows[count($rows)-1]['id']:null]);
+        $last=$more?$rows[count($rows)-1]:null;
+        $nextCursor=$sortPinned && $last?rtrim(strtr(base64_encode(((int)$last['pinned']).':'.(int)$last['id']),'+/','-_'),'='):null;
+        api_out(['ok'=>true,'announcements'=>$rows,'next_before_id'=>$more?$last['id']:null,'next_cursor'=>$nextCursor]);
     }
     if ($action==='feedback_submit') {
         $raw=$input['content']??null;

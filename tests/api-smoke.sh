@@ -86,11 +86,15 @@ comAdmin() {
   curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" "$@"
 }
 comGroup=$(php -r 'require "app/core.php";sql("INSERT INTO phonehub_groups(name) VALUES(?)",["ci_announcement_group"]);echo db()->lastInsertId();')
+comGroup2=$(php -r 'require "app/core.php";sql("INSERT INTO phonehub_groups(name) VALUES(?)",["ci_announcement_group_2"]);echo db()->lastInsertId();')
 comGlobal=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI global' --data-urlencode 'content=Global plain text' --data-urlencode 'scope=global' --data-urlencode 'enabled=1')
 comGlobalId=$(TEST_RESPONSE="$comGlobal" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"];print(j["id"])')
-comGroupResult=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI group' --data-urlencode 'content=Group only' --data-urlencode 'scope=group' --data-urlencode "group_id=$comGroup" --data-urlencode 'enabled=1')
+comGroupResult=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI group' --data-urlencode 'content=Group only' --data-urlencode 'scope=group' --data-urlencode "group_ids[]=$comGroup" --data-urlencode "group_ids[]=$comGroup2" --data-urlencode 'pinned=1' --data-urlencode 'starts_at=2020-01-01T00:00' --data-urlencode 'expires_at=2099-01-01T00:00' --data-urlencode 'enabled=1')
 comGroupId=$(TEST_RESPONSE="$comGroupResult" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"];print(j["id"])')
 comDraft=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI draft' --data-urlencode 'content=Not published' --data-urlencode 'scope=global')
+comExpired=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI expired' --data-urlencode 'content=Expired' --data-urlencode 'scope=global' --data-urlencode 'expires_at=2020-01-01T00:00' --data-urlencode 'enabled=1')
+comFuture=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI future' --data-urlencode 'content=Not yet visible' --data-urlencode 'scope=global' --data-urlencode 'starts_at=2099-01-01T00:00' --data-urlencode 'enabled=1')
+comNewest=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI newest global' --data-urlencode 'content=Newest global' --data-urlencode 'scope=global' --data-urlencode 'enabled=1')
 TEST_RESPONSE="$comDraft" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 comLogin=$(curl -fsS -X POST "${regBase}login" -H 'Content-Type: application/json' -d "$regBody")
 comToken=$(TEST_RESPONSE="$comLogin" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"];print(j["token"])')
@@ -98,11 +102,17 @@ comApi() {
   local action="$1";shift
   curl -sS -X POST "${regBase}$action" -H 'Content-Type: application/json' -H "Authorization: Bearer $comToken" -d "$*"
 }
-comList=$(comApi announcements "{\"device_id\":\"$regDevice\",\"group_id\":$comGroup}")
+comList=$(comApi announcements "{\\"device_id\\":\\"$regDevice\\"}")
 TEST_RESPONSE="$comList" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and [x["title"] for x in j["announcements"]]==["CI global"],j'
-COM_GROUP="$comGroup" php -r 'require "app/core.php";sql("UPDATE phonehub_user_meta m JOIN phonehub_users u ON u.id=m.user_id SET m.group_id=? WHERE u.username=?",[(int)getenv("COM_GROUP"),"ci_self_registered"]);'
+COM_GROUP="$comGroup" COM_GROUP2="$comGroup2" php -r 'require "app/core.php";$id=sql("SELECT id FROM phonehub_users WHERE username=?",["ci_self_registered"])->fetchColumn();sql("DELETE FROM phonehub_feedback WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_announcement_groups WHERE announcement_id IN (SELECT id FROM phonehub_announcements WHERE title LIKE ?)",["CI %"]);sql("DELETE FROM phonehub_announcements WHERE title LIKE ?",["CI %"]);sql("UPDATE phonehub_user_meta SET group_id=NULL WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_groups WHERE id IN (?,?)",[(int)getenv("COM_GROUP"),(int)getenv("COM_GROUP2")]);sql("DELETE FROM phonehub_sessions WHERE user_id=?",[$id]);'
 comList=$(comApi announcements "{\"device_id\":\"$regDevice\"}")
-TEST_RESPONSE="$comList" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and [x["title"] for x in j["announcements"]]==["CI group","CI global"],j'
+TEST_RESPONSE="$comList" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and [x["title"] for x in j["announcements"]]==["CI newest global","CI group","CI global"],j'
+comPinList=$(comApi announcements "{\\"device_id\\":\\"$regDevice\\",\\"sort\\":\\"pinned\\"}")
+TEST_RESPONSE="$comPinList" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["announcements"][0]["title"]=="CI group" and j["announcements"][0]["pinned"] and j["announcements"][0]["expires_at"]>0 and all(x["title"] not in ["CI expired","CI future"] for x in j["announcements"]),j'
+COM_GROUP="$comGroup2" php -r 'require "app/core.php";sql("UPDATE phonehub_user_meta m JOIN phonehub_users u ON u.id=m.user_id SET m.group_id=? WHERE u.username=?",[(int)getenv("COM_GROUP"),"ci_self_registered"]);'
+comList2=$(comApi announcements "{\\"device_id\\":\\"$regDevice\\"}")
+TEST_RESPONSE="$comList2" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert any(x["title"]=="CI group" for x in j["announcements"]),j'
+COM_GROUP="$comGroup" php -r 'require "app/core.php";sql("UPDATE phonehub_user_meta m JOIN phonehub_users u ON u.id=m.user_id SET m.group_id=? WHERE u.username=?",[(int)getenv("COM_GROUP"),"ci_self_registered"]);'
 comEdit=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode "id=$comGlobalId" --data-urlencode 'title=CI edited' --data-urlencode 'content=Edited' --data-urlencode 'scope=global' --data-urlencode 'enabled=1')
 TEST_RESPONSE="$comEdit" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 comList=$(comApi announcements "{\"device_id\":\"$regDevice\"}")
@@ -121,9 +131,17 @@ curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=communicatio
 grep -q 'ci_self_registered' "$comHtml"
 grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "$comHtml"
 if grep -q '<script>alert(1)</script>' "$comHtml"; then exit 1;fi
-comHandled=$(comAdmin --data-urlencode 'action=feedback_handle' --data-urlencode "id=$comFeedbackId")
+comHandled=$(comAdmin --data-urlencode 'action=feedback_handle' --data-urlencode "id=$comFeedbackId" --data-urlencode 'handled_note=已联系客户，确认修复方案')
 TEST_RESPONSE="$comHandled" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
-COM_ID="$comFeedbackId" php -r 'require "app/core.php";$f=sql("SELECT username,handled_at FROM phonehub_feedback WHERE id=?",[(int)getenv("COM_ID")])->fetch();if(!$f || $f["username"]!=="ci_self_registered" || !$f["handled_at"]) exit(1);'
+COM_ID="$comFeedbackId" php -r 'require "app/core.php";$f=sql("SELECT username,handled_at,handled_note FROM phonehub_feedback WHERE id=?",[(int)getenv("COM_ID")])->fetch();if(!$f || $f["username"]!=="ci_self_registered" || !$f["handled_at"] || $f["handled_note"]!=="已联系客户，确认修复方案") exit(1);'
+comSearchHtml=$(mktemp)
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=communications&tab=feedback&q=CI%20%3Cscript%3Ealert' -o "$comSearchHtml"
+grep -q '处理备注' "$comSearchHtml"
+grep -q 'CI &lt;script&gt;alert(1)&lt;/script&gt; feedback' "$comSearchHtml"
+comReopen=$(comAdmin --data-urlencode 'action=feedback_reopen' --data-urlencode "id=$comFeedbackId")
+TEST_RESPONSE="$comReopen" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+COM_ID="$comFeedbackId" php -r 'require "app/core.php";$f=sql("SELECT handled_at,handled_note FROM phonehub_feedback WHERE id=?",[(int)getenv("COM_ID")])->fetch();if($f["handled_at"]!==null || $f["handled_note"]!=="已联系客户，确认修复方案")exit(1);'
+rm -f "$comSearchHtml"
 for i in 1 2 3 4; do
   comFeedback=$(comApi feedback_submit "$comBody")
   TEST_RESPONSE="$comFeedback" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
