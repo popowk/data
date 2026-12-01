@@ -72,17 +72,15 @@ function device_admin_view(): void {
     // hid valid customers on large deployments.
     $mobileCustomerQ=trim((string)($_GET['mobile_customer_q']??''));
     if (utf8_length($mobileCustomerQ)>64) $mobileCustomerQ=utf8_limit($mobileCustomerQ,64);
-    $computerCount=(int)sql("SELECT COUNT(*) FROM (
-        SELECT s.user_id,s.device_id FROM phonehub_sessions s WHERE s.expires_at>UTC_TIMESTAMP()
-        GROUP BY s.user_id,s.device_id) c")->fetchColumn();
+    $computerCount=(int)sql("SELECT COUNT(DISTINCT s.user_id,s.device_id)
+        FROM phonehub_sessions s WHERE s.expires_at>UTC_TIMESTAMP()")->fetchColumn();
     $mobileCount=(int)sql('SELECT COUNT(*) FROM phonehub_mobile_devices')->fetchColumn();
     $blacklistCount=(int)sql("SELECT COUNT(*) FROM phonehub_mobile_blacklist
         WHERE enabled=1 AND identifier_type IN ('computer_id','phone_id')")->fetchColumn();
     if ($tab==='computers') {
         $from=" FROM phonehub_sessions s JOIN phonehub_users u ON u.id=s.user_id
             WHERE s.expires_at>UTC_TIMESTAMP()".$where;
-        $total=(int)sql("SELECT COUNT(*) FROM (SELECT s.user_id,s.device_id".$from.
-            " GROUP BY s.user_id,s.device_id) counted",$params)->fetchColumn();
+        $total=(int)sql("SELECT COUNT(DISTINCT s.user_id,s.device_id)".$from,$params)->fetchColumn();
         $page=min($page,max(1,(int)ceil($total/$size)));
         $offset=($page-1)*$size;
         $computers=sql("SELECT MIN(s.id) AS id,s.user_id,u.username,s.device_id,
@@ -126,9 +124,11 @@ function device_admin_view(): void {
             $from." ORDER BY b.id DESC LIMIT ".$size." OFFSET ".$offset,$params)->fetchAll();
     }
     $pages=max(1,(int)ceil($total/$size));
-    $pageLink=static fn(int $target): string =>
-        'index.php?'.http_build_query(['view'=>'devices','device_tab'=>$tab,
-            'device_q'=>$search,'device_page'=>$target]);
+    $pageLink=static function(int $target) use ($tab,$search,$mobileCustomerQ): string {
+        $query=['view'=>'devices','device_tab'=>$tab,'device_q'=>$search,'device_page'=>$target];
+        if ($tab==='mobiles' && $mobileCustomerQ!=='') $query['mobile_customer_q']=$mobileCustomerQ;
+        return 'index.php?'.http_build_query($query);
+    };
     ?>
     <div class="page-title"><div><h1>设备管理</h1>
       <p>电脑、手机和黑名单</p></div></div>
