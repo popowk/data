@@ -51,6 +51,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <div class="two"><div class="field"><label>端口</label><input required name="db_port" type="number" value="3306"></div><div class="field"><label>数据库名</label><input required name="db_name" placeholder="data_tmd_pet"></div></div>
 <div class="two"><div class="field"><label>数据库用户</label><input required name="db_user"></div><div class="field"><label>数据库密码</label><input name="db_pass" type="password"></div></div>
 <hr><div class="field"><label>管理员账号</label><input required name="admin_user" value="admin"></div>
-<div class="field"><label>管理员密码（至少 12 字节）</label><input required name="admin_pass" type="password" minlength="12" autocomplete="new-password"></div>
+<div class="field"><label>管理员密码（至少 9 位）</label><input required name="admin_pass" type="password" minlength="9" autocomplete="new-password"></div>
 <button class="btn primary full" type="submit">连接数据库并完成安装</button></form>
 <p class="footnote">需要 PHP 8.2+、PDO MySQL、MySQL 5.7.8+；升级功能另需 cURL 与 ZipArchive。</p></main></body></html>
