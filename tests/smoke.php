@@ -100,7 +100,7 @@ $downloadInsert=$pdo->prepare("INSERT INTO phonehub_package_downloads(user_id,pa
 $downloadInsert->execute([$statsPackage,str_repeat('a',64),gmdate('Y-m-d H:i:s')]);
 $downloadInsert->execute([$statsPackage,str_repeat('b',64),gmdate('Y-m-d H:i:s',time()-40*86400)]);
 $downloadInsert->execute([$statsOther,str_repeat('c',64),gmdate('Y-m-d H:i:s')]);
-$stats=operation_package_download_stats([$statsPackage]);
+$stats=operation_package_download_stats([$statsPackage],$pdo);
 if(array_keys($stats)!==[$statsPackage] || (int)$stats[$statsPackage]['total']!==2 ||
     (int)$stats[$statsPackage]['last30']!==1 || !$stats[$statsPackage]['latest'])
     throw new RuntimeException('filtered package download aggregation failed');

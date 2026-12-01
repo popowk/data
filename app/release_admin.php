@@ -190,13 +190,19 @@ function release_admin_action(string $action): never {
  * package_id/downloaded_at index keeps historical statistics off a full-table
  * scan when the download log grows.
  */
-function operation_package_download_stats(array $packageIds): array {
+function operation_package_download_stats(array $packageIds,?PDO $connection=null): array {
     $ids=array_values(array_unique(array_filter($packageIds,static fn($id)=>
         is_string($id) && preg_match('/^[a-z0-9-]{1,32}$/D',$id))));
     $stats=[];
+    $query=static function(string $statement,array $params) use ($connection): PDOStatement {
+        if ($connection instanceof PDO) {
+            $prepared=$connection->prepare($statement);$prepared->execute($params);return $prepared;
+        }
+        return sql($statement,$params);
+    };
     foreach(array_chunk($ids,500) as $chunk) {
         $slots=implode(',',array_fill(0,count($chunk),'?'));
-        $rows=sql('SELECT package_id,COUNT(*) AS total,
+        $rows=$query('SELECT package_id,COUNT(*) AS total,
             SUM(downloaded_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY)) AS last30,
             MAX(downloaded_at) AS latest
             FROM phonehub_package_downloads WHERE package_id IN ('.$slots.')
