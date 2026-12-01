@@ -434,10 +434,22 @@ function automation_admin_view(): void {
     $canOperate=admin_role()==='owner';
     $tokens=sql('SELECT id,label,platforms,channels,permissions,source_ip,expires_at,revoked_at,last_used_at
         FROM phonehub_automation_tokens ORDER BY id DESC LIMIT 50')->fetchAll();
-    $stages=sql('SELECT a.id,a.platform,a.channel,a.version,a.status,a.sha256,a.size_bytes,
-        a.approved_at,a.created_at,a.commit_sha,a.build_run_id,t.label AS token_label
-        FROM phonehub_automation_releases a LEFT JOIN phonehub_automation_tokens t ON t.id=a.token_id
-        ORDER BY a.id DESC LIMIT 60')->fetchAll();
+    // Default to actionable/prepared tasks; older history remains accessible
+    // without loading a long table of completed rows on the release page.
+    $stageFilter=($_GET['stage_status']??'')==='all'?'all':'pending';
+    $pendingCount=(int)sql("SELECT COUNT(*) FROM phonehub_automation_releases WHERE status='prepared'")->fetchColumn();
+    $stageTotal=$stageFilter==='all'?(int)sql('SELECT COUNT(*) FROM phonehub_automation_releases')->fetchColumn():$pendingCount;
+    $stageSize=10;
+    $stagePages=max(1,(int)ceil($stageTotal/$stageSize));
+    $stagePage=min($stagePages,phonehub_admin_page($_GET['stage_page']??1));
+    $stageOffset=($stagePage-1)*$stageSize;
+    $stageWhere=$stageFilter==='pending'?" WHERE a.status='prepared'":'';
+    $stageIds=phonehub_admin_page_ids('a.id',' FROM phonehub_automation_releases a'.$stageWhere,$stageSize,$stageOffset);
+    $stages=sql('SELECT a.id,a.platform,a.channel,a.version,a.status,a.approved_at,a.created_at,t.label AS token_label
+        FROM '.$stageIds.' JOIN phonehub_automation_releases a ON a.id=page_ids.page_id
+        LEFT JOIN phonehub_automation_tokens t ON t.id=a.token_id ORDER BY a.id DESC')->fetchAll();
+    $stageLink=static fn(string $filter,int $page): string=>'index.php?'.http_build_query([
+        'view'=>'releases','stage_status'=>$filter,'stage_page'=>$page]).'#automation-release-tasks';
     ?>
     <div class="card"><div class="card-head"><h2>AI / CI 专用发布令牌</h2></div>
       <p class="muted">令牌仅显示一次，正式版发布需主账号审批。</p>
@@ -472,22 +484,28 @@ function automation_admin_view(): void {
       <?php endif ?></td></tr>
       <?php endforeach ?></tbody></table></div>
     </div>
-    <div class="card"><div class="card-head"><h2>待发布任务与稳定版审批</h2><span class="count">最近 60 条</span></div>
-      <p class="muted">测试版可自动发布，正式版需主账号审批；审批不等于客户端安装验证。</p>
-      <div class="table-scroll"><table><thead><tr><th>任务 / 来源</th><th>发布目标</th><th>提交摘要</th><th>状态 / 审批</th><th>操作</th></tr></thead><tbody>
+    <section class="card" id="automation-release-tasks"><div class="card-head"><h2>待发布任务与稳定版审批</h2><span class="count"><?=$pendingCount?> 个待发布</span></div>
+      <div class="update-actions"><a class="btn <?=$stageFilter==='pending'?'primary':''?>" href="<?=h($stageLink('pending',1))?>">待发布</a><a class="btn <?=$stageFilter==='all'?'primary':''?>" href="<?=h($stageLink('all',1))?>">全部记录</a></div>
+      <div class="table-scroll"><table><thead><tr><th>任务 / 来源</th><th>发布目标</th><th>状态 / 审批</th><th>操作</th></tr></thead><tbody>
       <?php foreach($stages as $r): ?>
       <tr><td>#<?=(int)$r['id']?> <?=h($r['token_label']??'已删除令牌')?> <small><?=h($r['created_at'])?> UTC</small></td>
       <td><?=h($r['platform'].' / '.$r['channel'].' / '.$r['version'])?></td>
-      <td><code><?=h(substr($r['sha256'],0,16))?>…</code> <small><?=h($r['commit_sha']??'')?></small></td>
-      <td><?=h($r['status'])?> <?=$r['approved_at']?'· 已批准':''?></td>
+      <td><?=h(match($r['status']) {'prepared'=>'待发布','published'=>'已发布','rejected'=>'已拒绝','disabled'=>'已停用',default=>$r['status']})?> <?=$r['approved_at']?'· 已批准':''?></td>
       <td><?php if($canOperate && $r['status']==='prepared' && $r['channel']==='stable' && !$r['approved_at']): ?>
          <button class="small-link" data-action="automation-release-approve" data-id="<?=(int)$r['id']?>">批准 stable</button>
       <?php endif ?>
       <?php if($canOperate && $r['status']==='prepared'): ?>
          <button class="small-link" data-action="automation-release-reject" data-id="<?=(int)$r['id']?>">拒绝</button>
       <?php endif ?></td></tr>
-      <?php endforeach ?></tbody></table></div>
-      <details class="help-details"><summary>自动发布接口说明</summary><p>配置方法见 <code>docs/自动化核心更新API-v0.5.12.md</code>。Nginx 未设置路由时，可使用 <code>automation/v1/index.php?route=releases/...</code>。</p></details>
-    </div>
+      <?php endforeach ?>
+      <?php if(!$stages): ?><tr><td colspan="4"><?=$stageFilter==='pending'?'暂无待发布任务':'暂无发布记录'?></td></tr><?php endif ?>
+      </tbody></table></div>
+      <?php if($stagePages>1): ?><nav class="device-pager" aria-label="发布任务分页">
+        <?php if($stagePage>1): ?><a class="btn" href="<?=h($stageLink($stageFilter,$stagePage-1))?>">上一页</a><?php endif ?>
+        <span>第 <?=$stagePage?> / <?=$stagePages?> 页</span>
+        <?php if($stagePage<$stagePages): ?><a class="btn" href="<?=h($stageLink($stageFilter,$stagePage+1))?>">下一页</a><?php endif ?>
+      </nav><?php endif ?>
+      <details class="help-details"><summary>自动发布接口说明</summary><p>测试版可自动发布，正式版需主账号审批；审批不等于客户端安装验证。配置方法见 <code>docs/自动化核心更新API-v0.5.12.md</code>。Nginx 未设置路由时，可使用 <code>automation/v1/index.php?route=releases/...</code>。</p></details>
+    </section>
     <?php
 }
