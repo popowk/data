@@ -930,8 +930,10 @@ function feature_view(string $view,bool $embedded=false): void {
         $pages=max(1,(int)ceil($total/50));
         $page=min($filters['page'],$pages);
         $offset=($page-1)*50;
-        $logs=sql('SELECT l.level,l.event,l.message,l.created_at,u.username'.
-            $from.$where.' ORDER BY l.id DESC LIMIT 50 OFFSET '.$offset,$params)->fetchAll();
+        $ids=phonehub_admin_page_ids('l.id',$from.$where,50,$offset);
+        $logs=sql('SELECT l.level,l.event,l.message,l.created_at,u.username FROM '.$ids.
+            ' JOIN phonehub_client_logs l ON l.id=page_ids.page_id
+              JOIN phonehub_users u ON u.id=l.user_id ORDER BY l.id DESC',$params)->fetchAll();
         $pageLink=static function(int $number) use ($filters): string {
             return 'index.php?'.http_build_query([
                 'view'=>'client_logs','q'=>$filters['q'],'search_by'=>$filters['search_by'],
