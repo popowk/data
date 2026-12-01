@@ -255,6 +255,11 @@ $filter=phonehub_account_filters([
 ]);
 if ($filter['params']!==[] || $filter['where']!=='' || $filter['page']!==1)
     throw new RuntimeException('invalid account filter accepted');
+$activity7=phonehub_account_filters(['activity'=>'active7']);
+$activityNever=phonehub_account_filters(['activity'=>'never']);
+if($activity7['activity']!=='active7' || !str_contains($activity7['where'],'u.last_active_at>=DATE_SUB') ||
+   $activityNever['activity']!=='never' || !str_contains($activityNever['where'],'u.last_active_at IS NULL'))
+    throw new RuntimeException('customer activity filters are not wired');
 // Client log filtering must stay parameterized, bounded and literal for '%'
 // and '_' in usernames / error messages. Only level=error is text-searched.
 $logs=phonehub_client_log_filters([

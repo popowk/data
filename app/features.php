@@ -719,7 +719,6 @@ function phonehub_performance_view(): void {
     };
     $sampleCount=count($rows);
     $failed=count(array_filter($rows,static fn(array $row)=>(int)$row['http_status']>=400));
-    $sampling=(int)(getenv('PHONEHUB_PERF_SAMPLE_PERCENT')?:0);
     ?>
     <div class="page-title"><div><h1>接口性能监控</h1><p>授权查询的脱敏 PHP 服务端耗时，采样关闭时不会产生新记录</p></div></div>
     <div class="device-summary">

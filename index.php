@@ -347,7 +347,7 @@ $groups=in_array($view,['dashboard','accounts','groups','group_bulk'],true) ? sq
 $accounts=[];
 $accountTotal=0;$accountPage=1;$accountPages=1;
 $accountFilters=['q'=>'','group'=>'all','status'=>'all','expiry'=>'all','usage'=>'all','plan'=>'all','activity'=>'all','page'=>1];
-$accountSelect="SELECT u.id,u.username,u.enabled,u.device_limit,u.license_until,u.entitlements,u.created_at,
+$accountSelect="SELECT u.id,u.username,u.enabled,u.device_limit,u.license_until,u.entitlements,
     u.ai_enabled,u.allow_client_ai_key,u.ai_daily_limit,m.group_id,COALESCE(m.mobile_limit,0) AS mobile_limit,
     m.opening_plan_code,COALESCE(m.notes,'') AS notes,g.name AS group_name,u.last_active_at,
     (SELECT COUNT(DISTINCT s.device_id) FROM phonehub_sessions s
@@ -375,7 +375,6 @@ if ($view==='dashboard') {
        FROM phonehub_users")->fetch();
     $activitySummary=sql("SELECT
        COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS active7,
-       COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS active30,
        COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at IS NOT NULL AND last_active_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS inactive30,
        COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at IS NULL THEN 1 ELSE 0 END),0) AS never_active
        FROM phonehub_users")->fetch();
