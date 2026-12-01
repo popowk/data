@@ -15,10 +15,11 @@ const UPDATE_FILES = [
 
 /**
  * V3-only signed inventory since v0.5.20. Its signed tombstone permits
- * deleting only the retired gateway stub; never arbitrary paths, storage
+ * deleting explicitly approved retired files; never arbitrary paths, storage
  * configuration, private keys or other business files.
+ * The old device guide remains in this bridge release's signed inventory.
  */
-const UPDATE_V3_REMOVABLE_FILES = ['app/gateway.php'];
+const UPDATE_V3_REMOVABLE_FILES = ['app/gateway.php','docs/设备管理与签名-v0.5.2.md'];
 
 /**
  * Fail before touching live files. The update catalog is an exact runtime
@@ -323,7 +324,7 @@ function update_diagnostics(): array {
             'detail'=>$signatureReady?'已配置固定 Ed25519 公钥，更新必须验签':'尚未配置固定信任公钥，V3 更新将被拒绝'];
     }
     $checks[]=['name'=>'更新清单迁移准备','status'=>'ok',
-        'detail'=>'仅支持 V3 固定公钥签名更新；允许签名清理历史 app/gateway.php 占位文件'];
+        'detail'=>'仅支持 V3 固定公钥签名更新；仅允许签名白名单内的废弃文件清理'];
     $checks[]=['name'=>'Nginx 存储目录访问限制','status'=>'warning',
         'detail'=>'需在宝塔确认 /license/storage/ 被拒绝访问；本地文件检查无法证明公网访问控制'];
     $recipient=APP_STORE.'/backup-recipient.pub';

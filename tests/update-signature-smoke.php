@@ -37,6 +37,18 @@ must_deny(static fn()=>update_v3_verify_files($changed,$catalog),'tampered V3 fi
 $withRetired=$files;
 $withRetired['app/gateway.php']="<?php // old retired gateway";
 must_deny(static fn()=>update_v3_verify_files($withRetired,$catalog),'unexpected retired gateway in signed file inventory');
+// This bridge authorizes exactly one additional document retirement on future
+// signed releases. It must continue accepting the current full inventory.
+$futureFiles=$files;
+$obsoleteDoc='docs/设备管理与签名-v0.5.2.md';
+unset($futureFiles[$obsoleteDoc]);
+$futureManifest=update_v3_manifest($futureFiles,$version,['app/gateway.php',$obsoleteDoc]);
+$futureSignature=base64_encode(sodium_crypto_sign_detached($futureManifest,$secret));
+$futureCatalog=update_v3_verify_catalog($version,$futureManifest,$futureSignature,$pub);
+update_v3_verify_files($futureFiles,$futureCatalog);
+if (isset($futureCatalog['files'][$obsoleteDoc]) || !in_array($obsoleteDoc,$futureCatalog['remove'],true))
+    throw new RuntimeException('document retirement bridge inventory invalid');
+must_deny(static fn()=>update_v3_manifest($futureFiles,$version,['app/gateway.php']),'missing signed document deletion');
 $withRemoved=$files;
 must_deny(static fn()=>update_v3_manifest($withRemoved,$version,['app/core.php']),'removing core PHP');
 must_deny(static fn()=>update_v3_manifest($withRemoved,$version,['storage/config.php']),'removing storage');

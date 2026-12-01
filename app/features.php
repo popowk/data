@@ -747,7 +747,7 @@ function phonehub_performance_view(): void {
     <?php
 }
 function feature_view(string $view,bool $embedded=false): void {
-    phonehub_require_view($view==='mobiles'?'devices':$view);
+    phonehub_require_view($view);
     if ($view==='performance') { phonehub_performance_view(); return; }
     if ($view==='communications') { phonehub_communications_view(); return; }
     if ($view==='admins') {
@@ -864,7 +864,7 @@ function feature_view(string $view,bool $embedded=false): void {
           </tbody></table></div>
         </section>
     <?php
-    } elseif ($view==='mobiles' || $view==='devices') {
+    } elseif ($view==='devices') {
         if (!function_exists('device_admin_view')) {
             ?><div class="card"><h2>设备管理模块尚未补齐</h2>
             <p class="muted">缺少 app/devices.php 或 app/device_admin.php。旧版升级器未包含新模块时会出现这种情况。请进入「系统更新」检查并补齐缺失模块，不要清空客户数据。</p>

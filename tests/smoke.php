@@ -242,10 +242,10 @@ if (count($openingPlans)!==3 || $openingPlans['personal']['device_limit']!==1 ||
 // Legacy viewer accounts retain readonly permissions until explicitly reassigned.
 $allowedViews=[
     'owner'=>['dashboard','accounts','groups','group_bulk','devices','packages',
-      'plans','backup_keys','client_logs','releases','ai','update',
+      'plans','client_logs','releases','update',
       'admins','audit','cloud_features','account_history','communications'],
     'global'=>['dashboard','accounts','groups','group_bulk','devices','packages',
-      'plans','backup_keys','client_logs','releases','ai','update',
+      'plans','client_logs','releases','update',
       'admins','audit','cloud_features','account_history','communications'],
     'admin'=>['accounts','devices','plans','client_logs'],
     'viewer'=>['dashboard','accounts','groups','packages']
@@ -783,11 +783,11 @@ foreach (['form.dataset.confirmSubmit','submittingForms.has(form)','submittingFo
     if (!str_contains($adminJs,$guard)) throw new RuntimeException('admin form guard missing: '.$guard);
 // Device lists now load only the selected category; check each page separately.
 $_GET['device_tab']='computers';
-ob_start();feature_view('mobiles');$computerHtml=ob_get_clean();
+ob_start();feature_view('devices');$computerHtml=ob_get_clean();
 $_GET['device_tab']='mobiles';
-ob_start();feature_view('mobiles');$mobileHtml=ob_get_clean();
+ob_start();feature_view('devices');$mobileHtml=ob_get_clean();
 $_GET['device_tab']='blacklist';
-ob_start();feature_view('mobiles');$blacklistHtml=ob_get_clean();
+ob_start();feature_view('devices');$blacklistHtml=ob_get_clean();
 unset($_GET['device_tab']);
 if (strpos($computerHtml,'设备管理')===false || strpos($computerHtml,'电脑设备')===false ||
     strpos($computerHtml,'安卓手机')===false || strpos($computerHtml,'禁止访问')===false ||
