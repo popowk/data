@@ -61,11 +61,7 @@ function operation_package_publish_record(string $packageId,int $version,string 
     $record=operation_package_decode($payload,$packageId,$version);
     db()->beginTransaction();
     try {
-        $floor=release_version_floor('package',$packageId,'',true);
-        if ($floor!=='' && $version===(int)$floor)
-            throw new RuntimeException('此操作包版本已存在或曾发布，请使用更高的版本号');
-        if ($floor!=='' && $version<(int)$floor)
-            throw new RuntimeException('操作包版本必须高于历史最高版本 '.$floor);
+        release_version_assert_newer('package',$packageId,'',(string)$version);
         sql('INSERT INTO phonehub_packages(package_id,version,envelope,content_key,enabled) VALUES(?,?,?,?,1)',
             [$packageId,$version,$record['envelope'],$record['content_key']]);
         $id=(int)db()->lastInsertId();

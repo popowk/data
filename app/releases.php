@@ -126,23 +126,87 @@ function release_channel(string $channel): string {
 function inspect_release_zip(string $path): void {
     if (!extension_loaded('zip')) throw new RuntimeException('PHP ZipArchive 扩展未启用');
     $zip=new ZipArchive();
-    if ($zip->open($path)!==true) throw new RuntimeException('更新包不是有效 ZIP');
+    if ($zip->open($path,ZipArchive::CHECKCONS)!==true) throw new RuntimeException('更新包不是有效或结构不一致的 ZIP');
     try {
         if ($zip->numFiles<1 || $zip->numFiles>2000) throw new RuntimeException('更新包文件数量异常');
-        $sum=0;
+        $declaredTotal=0;$entries=[];$files=[];
         for ($i=0;$i<$zip->numFiles;$i++) {
             $name=$zip->getNameIndex($i);
             $stat=$zip->statIndex($i);
-            if (!is_string($name) || strlen($name)>512 || str_contains($name,"\0") ||
-                str_contains($name,'\\') || str_starts_with($name,'/') || preg_match('~(^|/)\.\.?(/|$)~',$name) ||
-                preg_match('/^[A-Za-z]:/',$name)) throw new RuntimeException('ZIP 包存在不安全的文件路径');
+            if (!is_string($name) || $name==='' || strlen($name)>512 ||
+                preg_match('/[\\x00-\\x1F\\x7F]/',$name) ||
+                str_contains($name,'\\\\') || str_starts_with($name,'/'))
+                throw new RuntimeException('ZIP 包存在不安全的文件路径');
+            $trailingSlash=str_ends_with($name,'/');
+            $relative=$trailingSlash?substr($name,0,-1):$name;
+            $parts=explode('/',$relative);
+            if ($relative==='' || count($parts)>32)
+                throw new RuntimeException('ZIP 包存在无效或过深的目录路径');
+            foreach ($parts as $part) {
+                if ($part==='' || $part==='.' || $part==='..' || strlen($part)>255 ||
+                    preg_match('/[<>:"|?*]/',$part) || preg_match('/[. ]$/',$part) ||
+                    preg_match('/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$/iD',$part))
+                    throw new RuntimeException('ZIP 包包含 Windows 不兼容或不安全的路径组件');
+            }
             if (!is_array($stat)) throw new RuntimeException('ZIP 条目无法读取');
-            $sum+=(int)($stat['size']??0);
-            if ($sum>262144000) throw new RuntimeException('ZIP 解压后体积超过 250MB');
+            $isDirectory=$trailingSlash;
+            $os=0;$attr=0;
             if ($zip->getExternalAttributesIndex($i,$os,$attr) && $os===ZipArchive::OPSYS_UNIX) {
                 $type=(($attr>>16)&0170000);
-                if ($type!==0 && $type!==0100000 && $type!==0040000) throw new RuntimeException('ZIP 不允许符号链接或设备节点');
+                if ($type!==0 && $type!==0100000 && $type!==0040000)
+                    throw new RuntimeException('ZIP 不允许符号链接或设备节点');
+                if ($type===0100000 && $trailingSlash)
+                    throw new RuntimeException('ZIP 文件与目录标记不一致');
+                if ($type===0040000) $isDirectory=true;
             }
+            $normalized=strtolower($relative);
+            if (isset($entries[$normalized]))
+                throw new RuntimeException('ZIP 包包含重复或大小写冲突的路径');
+            for ($depth=1;$depth<count($parts);$depth++) {
+                $parent=strtolower(implode('/',array_slice($parts,0,$depth)));
+                if (($entries[$parent]??null)==='file')
+                    throw new RuntimeException('ZIP 包存在文件与子目录路径冲突');
+            }
+            if (!$isDirectory) {
+                $prefix=$normalized.'/';
+                foreach ($entries as $existing=>$existingType) {
+                    if (str_starts_with($existing,$prefix))
+                        throw new RuntimeException('ZIP 包存在文件与子目录路径冲突');
+                }
+            }
+            $entries[$normalized]=$isDirectory?'dir':'file';
+            $declared=(int)($stat['size']??-1);
+            $compressed=(int)($stat['comp_size']??-1);
+            if ($declared<0 || $compressed<0 || ($declared>0 && $compressed===0))
+                throw new RuntimeException('ZIP 条目大小信息异常');
+            $declaredTotal+=$declared;
+            if ($declaredTotal>262144000)
+                throw new RuntimeException('ZIP 解压后体积超过 250MB');
+            if ($isDirectory) {
+                if ($declared!==0) throw new RuntimeException('ZIP 目录条目不应包含文件数据');
+            } else {
+                $files[]=[$name,$declared];
+            }
+        }
+        // Stream every file without extracting it. This verifies the actual
+        // decompressed length/CRC while keeping memory bounded to one chunk.
+        $actualTotal=0;
+        foreach ($files as [$name,$declared]) {
+            $stream=$zip->getStream($name);
+            if (!is_resource($stream)) throw new RuntimeException('ZIP 文件无法安全读取：'.$name);
+            $actual=0;
+            try {
+                while (!feof($stream)) {
+                    $chunk=@fread($stream,65536);
+                    if ($chunk===false) throw new RuntimeException('ZIP 文件校验失败：'.$name);
+                    if ($chunk==='' && !feof($stream)) throw new RuntimeException('ZIP 文件读取异常：'.$name);
+                    $length=strlen($chunk);
+                    $actual+=$length;$actualTotal+=$length;
+                    if ($actual>$declared || $actualTotal>262144000)
+                        throw new RuntimeException('ZIP 实际解压数据超过声明大小或 250MB 限制');
+                }
+            } finally {fclose($stream);}
+            if ($actual!==$declared) throw new RuntimeException('ZIP 文件实际大小与目录记录不一致：'.$name);
         }
     } finally {$zip->close();}
 }
@@ -175,6 +239,26 @@ function release_version_floor(string $kind,string $target,string $channel='',bo
         if ($highest==='' || ($kind==='package'?(int)$v>(int)$highest:version_compare($v,$highest,'>'))) $highest=$v;
     }
     return $highest;
+}
+function release_version_assert_newer(string $kind,string $target,string $channel,string $version): string {
+    if ($kind==='package') {
+        if (!preg_match('/^[1-9][0-9]{0,9}$/D',$version) || (int)$version>2147483647)
+            throw new RuntimeException('操作包版本须为 1–2147483647 的整数');
+    } elseif ($kind==='zip') {
+        if (!valid_version($version)) throw new RuntimeException('版本号必须为 1.2.3 格式');
+    } else throw new RuntimeException('版本类型无效');
+    $floor=release_version_floor($kind,$target,$channel,true);
+    if ($floor!=='') {
+        if ($kind==='package') {
+            if ((int)$version===(int)$floor)
+                throw new RuntimeException('此操作包版本已存在或曾发布，请使用更高的版本号');
+            if ((int)$version<(int)$floor)
+                throw new RuntimeException('操作包版本必须高于历史最高版本 '.$floor);
+        } elseif (!version_compare($version,$floor,'>')) {
+            throw new RuntimeException('版本必须高于历史最高版本 '.$floor);
+        }
+    }
+    return $floor;
 }
 function release_version_advance(string $kind,string $target,string $channel,string $version): void {
     if(!db()->inTransaction()) throw new RuntimeException('版本记录需在事务中更新');
@@ -217,9 +301,7 @@ function release_publish(array $file,array $post): array {
         $raw=json_encode($manifest,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         $signature=base64_encode(sodium_crypto_sign_detached($raw,$secret));
         db()->beginTransaction();
-        $floor=release_version_floor('zip',$platform,$channel,true);
-        if ($floor!=='' && !version_compare($version,$floor,'>'))
-            throw new RuntimeException('版本必须高于历史最高版本 '.$floor);
+        release_version_assert_newer('zip',$platform,$channel,$version);
         sql('INSERT INTO phonehub_releases(platform,channel,version,min_client,notes,filename,storage_name,size_bytes,sha256,manifest,signature) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
             [$platform,$channel,$version,$min,$notes,$original,$random,filesize($path),$hash,$raw,$signature]);
         $id=(int)db()->lastInsertId();
