@@ -319,8 +319,11 @@ function release_download_history_view(): void {
     $pages=max(1,(int)ceil($total/50));
     $page=min($pages,max(1,(int)($_GET['download_page']??1)));
     $offset=($page-1)*50;
-    $rows=sql('SELECT d.id,d.package_id,d.downloaded_at,u.username'.$from.
-        ' ORDER BY d.id DESC LIMIT 50 OFFSET '.$offset,$params)->fetchAll();
+    $idFrom=$keyword===''?' FROM phonehub_package_downloads d':$from;
+    $ids=phonehub_admin_page_ids('d.id',$idFrom,50,$offset);
+    $rows=sql('SELECT d.id,d.package_id,d.downloaded_at,u.username FROM '.$ids.
+        ' JOIN phonehub_package_downloads d ON d.id=page_ids.page_id
+          LEFT JOIN phonehub_users u ON u.id=d.user_id ORDER BY d.id DESC',$params)->fetchAll();
     $pageLink=static fn(int $n): string=>'index.php?'.http_build_query([
         'view'=>'releases','download_q'=>$keyword,'download_page'=>$n]).'#operation-download-history';
     ?>
