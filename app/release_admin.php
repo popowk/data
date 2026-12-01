@@ -310,10 +310,17 @@ function release_download_history_view(): void {
     if (utf8_length($keyword)>64) $keyword=utf8_limit($keyword,64);
     $pattern='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$keyword).'%';
     $from=' FROM phonehub_package_downloads d
-      LEFT JOIN phonehub_users u ON u.id=d.user_id
-      WHERE d.package_id LIKE ? OR u.username LIKE ?';
-    $params=[$pattern,$pattern];
-    $total=(int)sql('SELECT COUNT(*)'.$from,$params)->fetchColumn();
+      LEFT JOIN phonehub_users u ON u.id=d.user_id';
+    $params=[];
+    if ($keyword==='') {
+        // Count directly from the event table; avoid joining every historical
+        // download just to render the unfiltered page total.
+        $total=(int)sql('SELECT COUNT(*) FROM phonehub_package_downloads')->fetchColumn();
+    } else {
+        $from.=' WHERE d.package_id LIKE ? OR u.username LIKE ?';
+        $params=[$pattern,$pattern];
+        $total=(int)sql('SELECT COUNT(*)'.$from,$params)->fetchColumn();
+    }
     $pages=max(1,(int)ceil($total/50));
     $page=min($pages,max(1,(int)($_GET['download_page']??1)));
     $offset=($page-1)*50;

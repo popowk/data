@@ -1425,9 +1425,20 @@ function phonehub_communications_view(): void {
         array_push($params,$q,$q,$q);
     }
     $whereSql=$where?' WHERE '.implode(' AND ',$where):'';
-    $total=$tab==='feedback'
-        ?(int)sql('SELECT COUNT(*) FROM phonehub_feedback f LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id LEFT JOIN phonehub_groups g ON g.id=m.group_id'.$whereSql,$params)->fetchColumn()
-        :(int)sql('SELECT COUNT(*) FROM phonehub_announcements')->fetchColumn();
+    if ($tab==='feedback') {
+        if ($q==='' && $filter==='pending') {
+            // Reuse the badge count; the unfiltered pending total needs no joins.
+            $total=$pending;
+        } elseif ($q==='' && $filter==='all') {
+            $total=(int)sql('SELECT COUNT(*) FROM phonehub_feedback')->fetchColumn();
+        } else {
+            $total=(int)sql('SELECT COUNT(*) FROM phonehub_feedback f
+                LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id
+                LEFT JOIN phonehub_groups g ON g.id=m.group_id'.$whereSql,$params)->fetchColumn();
+        }
+    } else {
+        $total=(int)sql('SELECT COUNT(*) FROM phonehub_announcements')->fetchColumn();
+    }
     $pages=max(1,(int)ceil($total/20));$page=min($page,$pages);$offset=($page-1)*20;
     ?>
     <div class="page-title"><div><h1>公告与反馈</h1><p>公告支持多分组、置顶与有效期；反馈支持搜索和处理备注</p></div></div>
