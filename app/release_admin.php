@@ -301,9 +301,8 @@ function release_package_overview(): void {
 /** Global-admin-only legacy encrypted operation-package download history. */
 function release_download_history_view(): void {
     require_global_admin();
-    $keyword=trim((string)($_GET['download_q']??''));
-    if (utf8_length($keyword)>64) $keyword=utf8_limit($keyword,64);
-    $pattern='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$keyword).'%';
+    $keyword=phonehub_admin_search_text($_GET['download_q']??null,64);
+    $pattern=phonehub_admin_like($keyword);
     $from=' FROM phonehub_package_downloads d
       LEFT JOIN phonehub_users u ON u.id=d.user_id';
     $params=[];
@@ -312,7 +311,7 @@ function release_download_history_view(): void {
         // download just to render the unfiltered page total.
         $total=(int)sql('SELECT COUNT(*) FROM phonehub_package_downloads')->fetchColumn();
     } else {
-        $from.=' WHERE d.package_id LIKE ? OR u.username LIKE ?';
+        $from.=" WHERE d.package_id LIKE ? ESCAPE '!' OR u.username LIKE ? ESCAPE '!'";
         $params=[$pattern,$pattern];
         $total=(int)sql('SELECT COUNT(*)'.$from,$params)->fetchColumn();
     }
@@ -358,17 +357,16 @@ function release_admin_view(): void {
         WHERE resource IN ('scrcpy','main_program')")->fetchAll(PDO::FETCH_KEY_PAIR);
     $scrcpyUrl=(string)($urls['scrcpy']??SCRCPY_DEFAULT_DOWNLOAD_URL);
     $mainProgramUrl=(string)($urls['main_program']??MAIN_PROGRAM_DEFAULT_DOWNLOAD_URL);
-    $releaseQ=trim((string)($_GET['release_q']??''));
-    if (utf8_length($releaseQ)>48) $releaseQ=utf8_limit($releaseQ,48);
-    $releaseLike='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$releaseQ).'%';
+    $releaseQ=phonehub_admin_search_text($_GET['release_q']??null,48);
+    $releaseLike=phonehub_admin_like($releaseQ);
     $releaseCount=(int)sql('SELECT COUNT(*) FROM phonehub_releases
-        WHERE platform LIKE ? OR channel LIKE ? OR version LIKE ?',
+        WHERE platform LIKE ? ESCAPE \'!\' OR channel LIKE ? ESCAPE \'!\' OR version LIKE ? ESCAPE \'!\'',
         [$releaseLike,$releaseLike,$releaseLike])->fetchColumn();
     $releasePages=max(1,(int)ceil($releaseCount/50));
     $releasePage=min($releasePages,max(1,(int)($_GET['release_page']??1)));
     $releaseOffset=($releasePage-1)*50;
     $list=sql('SELECT id,platform,channel,version,min_client,size_bytes,sha256,signature,enabled,created_at
-        FROM phonehub_releases WHERE platform LIKE ? OR channel LIKE ? OR version LIKE ?
+        FROM phonehub_releases WHERE platform LIKE ? ESCAPE \'!\' OR channel LIKE ? ESCAPE \'!\' OR version LIKE ? ESCAPE \'!\'
         ORDER BY id DESC LIMIT 50 OFFSET '.$releaseOffset,
         [$releaseLike,$releaseLike,$releaseLike])->fetchAll();
     $releasePageLink=static fn(int $page): string =>
@@ -388,7 +386,7 @@ function release_admin_view(): void {
         return false;
     };
     ?>
-    <div class="page-title"><div><h1>版本与操作包</h1><p>更新发布、操作包与下载地址</p></div></div>
+    <div class="page-title"><div><h1>版本与操作包</h1></div></div>
     <?php if(admin_role()==='owner'): ?>
     <div class="card" id="release-cleanup">
       <div class="card-head"><h2>旧版本清理</h2></div>
