@@ -330,6 +330,51 @@ try {
     }
     api_perf_phase('auth',$authStarted);
     $userId=(int)$session['user_id'];
+    if ($action==='announcements') {
+        // Scope comes only from the currently authenticated account, never the request.
+        $cursor=$input['before_id']??null;
+        if ($cursor!==null && (!is_int($cursor) || $cursor<1)) api_error('分页参数无效');
+        $params=[$userId];
+        $query="SELECT a.id,a.title,a.content,a.revision,a.created_at,a.updated_at
+            FROM phonehub_announcements a
+            LEFT JOIN phonehub_user_meta m ON m.user_id=?
+            LEFT JOIN phonehub_groups g ON g.id=m.group_id
+            WHERE a.enabled=1 AND (a.scope='global' OR (a.scope='group' AND a.group_id=g.id))";
+        if ($cursor!==null) {$query.=' AND a.id<?';$params[]=$cursor;}
+        $rows=client_sql($query.' ORDER BY a.id DESC LIMIT 51',$params)->fetchAll();
+        $more=count($rows)>50;
+        if ($more) array_pop($rows);
+        foreach ($rows as &$row) {
+            $row['id']=(int)$row['id'];$row['revision']=(int)$row['revision'];
+            $row['created_at']=strtotime($row['created_at'].' UTC');
+            $row['updated_at']=strtotime($row['updated_at'].' UTC');
+        }
+        unset($row);
+        api_out(['ok'=>true,'announcements'=>$rows,'next_before_id'=>$more?$rows[count($rows)-1]['id']:null]);
+    }
+    if ($action==='feedback_submit') {
+        $raw=$input['content']??null;
+        if (!is_string($raw) || strlen($raw)>8000 || !preg_match('//u',$raw))
+            api_error('反馈仅支持 1–2000 字的纯文字');
+        $content=trim(str_replace(["\r\n","\r"],"\n",$raw));
+        $length=preg_match_all('/./us',$content);
+        if ($length<1 || $length>2000 || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/',$content))
+            api_error('反馈仅支持 1–2000 字的纯文字');
+        // Serialize per customer so multiple devices cannot exceed the rate limit.
+        $pdo->beginTransaction();
+        $account=client_sql('SELECT username,enabled,license_until FROM phonehub_users WHERE id=? FOR UPDATE',[$userId])->fetch();
+        if (!$account || !(int)$account['enabled'] || ($account['license_until'] && strtotime($account['license_until'].' UTC')<=time()) ||
+            !client_sql('SELECT id FROM phonehub_sessions WHERE user_id=? AND token_hash=? AND expires_at>UTC_TIMESTAMP() FOR UPDATE',[$userId,$tokenHash])->fetch()) {
+            $pdo->rollBack();
+            api_error('登录或授权已失效，请重新登录',401);
+        }
+        $count=(int)client_sql('SELECT COUNT(*) FROM phonehub_feedback WHERE user_id=? AND created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)',[$userId])->fetchColumn();
+        if ($count>=5) {$pdo->rollBack();api_out(['ok'=>false,'error'=>'反馈提交过于频繁，请稍后再试','error_code'=>'FEEDBACK_RATE_LIMIT'],429);}
+        client_sql('INSERT INTO phonehub_feedback(user_id,username,content) VALUES(?,?,?)',[$userId,$account['username'],$content]);
+        $id=(int)$pdo->lastInsertId();
+        $pdo->commit();
+        api_out(['ok'=>true,'id'=>$id,'message'=>'反馈已提交'],201);
+    }
     if ($action==='logout') { client_sql('DELETE FROM phonehub_sessions WHERE token_hash=?',[$tokenHash]);api_out(['ok'=>true]); }
     if ($action==='session') api_out(['ok'=>true,'username'=>$session['username'],
         'expires_at'=>strtotime($session['expires_at'].' UTC'),

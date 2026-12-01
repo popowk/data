@@ -424,6 +424,8 @@ function feature_action(string $action): never {
     if(in_array($action,['group_bulk_job_status','group_bulk_job_step','group_bulk_job_cancel'],true))
         phonehub_bulk_job_action($action);
     $id=(int)($_POST['id'] ?? 0);
+    if (in_array($action,['announcement_save','announcement_toggle','feedback_handle'],true))
+        phonehub_communications_action($action,$id);
     if ($action==='admin_create') {
         require_owner();
         $name=trim((string)($_POST['username'] ?? ''));validate_user($name);
@@ -751,6 +753,7 @@ function phonehub_performance_view(): void {
 function feature_view(string $view,bool $embedded=false): void {
     phonehub_require_view($view==='mobiles'?'devices':$view);
     if ($view==='performance') { phonehub_performance_view(); return; }
+    if ($view==='communications') { phonehub_communications_view(); return; }
     if ($view==='admins') {
         require_global_admin();
         $canManageAdmins=admin_role()==='owner';
@@ -1236,5 +1239,147 @@ function backup_admin_view(bool $embedded=false): void {
         <?php endif ?>
     </div>
     <details class="help-details help-card"><summary>备份与恢复说明</summary><p>生成密钥不会自动执行备份。请使用 PHP CLI 工具导出加密备份，并在隔离环境使用离线私钥恢复。</p></details>
+    <?php
+}
+
+/** Plain text only; reject invalid encoding and control characters other than tab/newline. */
+function phonehub_announcement_text(mixed $raw,int $max): string {
+    if (!is_string($raw) || strlen($raw)>$max*4 || !preg_match('//u',$raw))
+        throw new RuntimeException('文字内容格式不正确');
+    $value=trim(str_replace(["\r\n","\r"],"\n",$raw));
+    if ($value==='' || utf8_length($value)>$max || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/',$value))
+        throw new RuntimeException('文字内容长度须为 1–'.$max.' 字，且不能包含控制字符');
+    return $value;
+}
+function phonehub_communications_action(string $action,int $id): never {
+    require_global_admin();
+    if ($action==='announcement_save') {
+        $title=phonehub_announcement_text($_POST['title']??null,100);
+        $content=phonehub_announcement_text($_POST['content']??null,4000);
+        if (str_contains($title,"\n")) throw new RuntimeException('标题只能填写一行');
+        $scope=$_POST['scope']??'';
+        if (!in_array($scope,['global','group'],true)) throw new RuntimeException('请选择发布范围');
+        $group=null;
+        if ($scope==='group') {
+            $group=filter_var($_POST['group_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if (!$group) throw new RuntimeException('请选择客户分组');
+        }
+        $enabled=isset($_POST['enabled'])?1:0;
+        db()->beginTransaction();
+        try {
+            if ($group!==null && !sql('SELECT id FROM phonehub_groups WHERE id=? FOR UPDATE',[$group])->fetch())
+                throw new RuntimeException('分组不存在，请重新选择');
+            if ($id>0) {
+                if (!sql('SELECT id FROM phonehub_announcements WHERE id=? FOR UPDATE',[$id])->fetch())
+                    throw new RuntimeException('公告不存在');
+                sql('UPDATE phonehub_announcements SET title=?,content=?,scope=?,group_id=?,enabled=?,updated_at=UTC_TIMESTAMP(),revision=revision+1 WHERE id=?',
+                    [$title,$content,$scope,$group,$enabled,$id]);
+            } else {
+                if ($id!==0) throw new RuntimeException('公告无效');
+                sql('INSERT INTO phonehub_announcements(title,content,scope,group_id,enabled) VALUES(?,?,?,?,?)',[$title,$content,$scope,$group,$enabled]);
+                $id=(int)db()->lastInsertId();
+            }
+            audit('announcement_save','id='.$id.',scope='.$scope.',group='.($group??0).',enabled='.$enabled);
+            db()->commit();
+        } catch(Throwable $e) {if(db()->inTransaction())db()->rollBack();throw $e;}
+        json_response(['ok'=>true,'message'=>'公告已保存','id'=>$id]);
+    }
+    if ($action==='announcement_toggle') {
+        $enabled=$_POST['enabled']??null;
+        if ($id<1 || !in_array($enabled,['0','1'],true)) throw new RuntimeException('公告状态无效');
+        db()->beginTransaction();
+        try {
+            $row=sql('SELECT id,scope,group_id,enabled FROM phonehub_announcements WHERE id=? FOR UPDATE',[$id])->fetch();
+            if (!$row) throw new RuntimeException('公告不存在');
+            if ($enabled==='1' && $row['scope']==='group' &&
+                !sql('SELECT id FROM phonehub_groups WHERE id=?',[$row['group_id']])->fetch())
+                throw new RuntimeException('原分组已删除，请先修改发布范围');
+            if ((int)$row['enabled']!==(int)$enabled)
+                sql('UPDATE phonehub_announcements SET enabled=?,updated_at=UTC_TIMESTAMP(),revision=revision+1 WHERE id=?',[(int)$enabled,$id]);
+            audit('announcement_toggle','id='.$id.',enabled='.$enabled);
+            db()->commit();
+        } catch(Throwable $e) {if(db()->inTransaction())db()->rollBack();throw $e;}
+        json_response(['ok'=>true,'message'=>$enabled==='1'?'公告已发布':'公告已停用']);
+    }
+    if ($action==='feedback_handle') {
+        if ($id<1) throw new RuntimeException('反馈无效');
+        db()->beginTransaction();
+        try {
+            if (!sql('SELECT id FROM phonehub_feedback WHERE id=? FOR UPDATE',[$id])->fetch())
+                throw new RuntimeException('反馈不存在');
+            if (sql('UPDATE phonehub_feedback SET handled_at=UTC_TIMESTAMP(),handled_by=? WHERE id=? AND handled_at IS NULL',[admin_id(),$id])->rowCount())
+                audit('feedback_handle','id='.$id);
+            db()->commit();
+        } catch(Throwable $e) {if(db()->inTransaction())db()->rollBack();throw $e;}
+        json_response(['ok'=>true,'message'=>'已标记处理']);
+    }
+    throw new RuntimeException('未知操作');
+}
+function phonehub_announcement_form(array $groups,array $a=[]): void {
+    $id=(int)($a['id']??0);
+    $scope=$a['scope']??'global';
+    $groupId=(int)($a['group_id']??0);
+    ?>
+    <form data-ajax="announcement_save"><input type="hidden" name="action" value="announcement_save"><input type="hidden" name="id" value="<?=$id?>">
+      <div class="form-grid">
+        <div class="field span2"><label>标题</label><input name="title" maxlength="100" required value="<?=h($a['title']??'')?>"></div>
+        <div class="field"><label>发布范围</label><select name="scope"><option value="global" <?=$scope==='global'?'selected':''?>>全局</option><option value="group" <?=$scope==='group'?'selected':''?>>指定分组</option></select></div>
+        <div class="field"><label>客户分组（定向时选择）</label><select name="group_id"><option value="">请选择分组</option>
+        <?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>" <?=(int)$g['id']===$groupId?'selected':''?>><?=h($g['name'])?></option><?php endforeach ?>
+        </select></div>
+        <div class="field span2"><label>公告内容</label><textarea name="content" rows="4" maxlength="4000" required><?=h($a['content']??'')?></textarea></div>
+      </div>
+      <label><input type="checkbox" name="enabled" value="1" <?=!empty($a['enabled'])?'checked':''?>> 立即发布</label>
+      <button class="btn primary" type="submit">保存公告</button>
+    </form>
+    <?php
+}
+function phonehub_communications_view(): void {
+    require_global_admin();
+    $tab=($_GET['tab']??'')==='feedback'?'feedback':'announcements';
+    $pending=(int)sql('SELECT COUNT(*) FROM phonehub_feedback WHERE handled_at IS NULL')->fetchColumn();
+    $filter=($_GET['status']??'')==='all'?'all':'pending';
+    $page=max(1,(int)($_GET['page']??1));
+    $where=$tab==='feedback' && $filter==='pending'?' WHERE f.handled_at IS NULL':'';
+    $total=$tab==='feedback'?(int)sql('SELECT COUNT(*) FROM phonehub_feedback f'.$where)->fetchColumn()
+        :(int)sql('SELECT COUNT(*) FROM phonehub_announcements')->fetchColumn();
+    $pages=max(1,(int)ceil($total/20));$page=min($page,$pages);$offset=($page-1)*20;
+    ?>
+    <div class="page-title"><div><h1>公告与反馈</h1></div></div>
+    <div class="update-actions"><a class="btn <?=$tab==='announcements'?'primary':''?>" href="?view=communications">公告管理</a>
+    <a class="btn <?=$tab==='feedback'?'primary':''?>" href="?view=communications&amp;tab=feedback">客户反馈（<?=$pending?> 待处理）</a></div>
+    <?php if($tab==='announcements'):
+      $groups=sql('SELECT id,name FROM phonehub_groups ORDER BY name,id')->fetchAll();
+      $rows=sql('SELECT a.*,g.name AS group_name FROM phonehub_announcements a LEFT JOIN phonehub_groups g ON g.id=a.group_id ORDER BY a.id DESC LIMIT 20 OFFSET '.$offset)->fetchAll();
+    ?>
+    <div class="card"><h2>新建公告</h2><?php phonehub_announcement_form($groups); ?></div>
+    <div class="card"><div class="card-head"><h2>公告列表</h2><span class="count"><?=$total?> 条</span></div>
+      <?php foreach($rows as $a): ?>
+        <details class="help-details"><summary><?=h($a['title'])?> · <?=h($a['scope']==='global'?'全局':($a['group_name']??'已删除分组'))?> · <?=((int)$a['enabled'] && ($a['scope']==='global' || $a['group_name']!==null))?'已发布':'未发布'?></summary>
+          <p class="muted"><?=h(utc_to_cn($a['updated_at']))?></p>
+          <?php phonehub_announcement_form($groups,$a); ?>
+          <?php if((int)$a['enabled']): ?><form data-ajax="announcement_toggle"><input type="hidden" name="action" value="announcement_toggle"><input type="hidden" name="id" value="<?=(int)$a['id']?>"><input type="hidden" name="enabled" value="0"><button class="btn" type="submit">停用公告</button></form><?php endif ?>
+        </details>
+      <?php endforeach ?>
+      <?php if(!$rows): ?><p class="muted">暂无公告</p><?php endif ?>
+    </div>
+    <?php else:
+      $rows=sql('SELECT f.*,g.name AS group_name FROM phonehub_feedback f LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id LEFT JOIN phonehub_groups g ON g.id=m.group_id'.$where.' ORDER BY f.id DESC LIMIT 20 OFFSET '.$offset)->fetchAll();
+    ?>
+    <div class="card"><div class="card-head"><h2>客户反馈</h2><span class="count"><?=$total?> 条</span></div>
+      <div class="update-actions"><a class="btn <?=$filter==='pending'?'primary':''?>" href="?view=communications&amp;tab=feedback">待处理</a><a class="btn <?=$filter==='all'?'primary':''?>" href="?view=communications&amp;tab=feedback&amp;status=all">全部</a></div>
+      <?php foreach($rows as $f): ?>
+      <div class="card"><div class="card-head"><b><?=h($f['username'])?> · <?=h($f['group_name']??'未分组')?></b><span class="pill <?=$f['handled_at']?'ok':'off'?>"><?=$f['handled_at']?'已处理':'待处理'?></span></div>
+        <p class="muted"><?=h(utc_to_cn($f['created_at']))?></p>
+        <div><?=nl2br(h($f['content']),false)?></div>
+        <?php if(!$f['handled_at']): ?><form data-ajax="feedback_handle"><input type="hidden" name="action" value="feedback_handle"><input type="hidden" name="id" value="<?=(int)$f['id']?>"><button class="btn" type="submit">标记已处理</button></form><?php else: ?><p class="muted">处理时间：<?=h(utc_to_cn($f['handled_at']))?></p><?php endif ?>
+      </div>
+      <?php endforeach ?>
+      <?php if(!$rows): ?><p class="muted">暂无反馈</p><?php endif ?>
+    </div>
+    <?php endif;
+    $link=static fn(int $p):string=>'index.php?'.http_build_query(['view'=>'communications','tab'=>$tab,'status'=>$filter,'page'=>$p]);
+    ?>
+    <nav class="account-pagination"><?php if($page>1): ?><a class="btn" href="<?=h($link($page-1))?>">上一页</a><?php endif ?><span>第 <?=$page?> / <?=$pages?> 页</span><?php if($page<$pages): ?><a class="btn" href="<?=h($link($page+1))?>">下一页</a><?php endif ?></nav>
     <?php
 }
