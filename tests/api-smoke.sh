@@ -1196,6 +1196,30 @@ $count=(int)sql("SELECT COUNT(DISTINCT device_id) FROM phonehub_sessions WHERE u
 if((int)$u["device_limit"]!==1 || $count!==1)exit(9);
 '
 rm -f "$lockMarker" "$parallelOne" "$parallelTwo"
+# Two independent PHP workers compete for the tenth attempt in the same
+# bucket. Exactly one may verify a password; the other is throttled.
+php -r '
+require "app/core.php";
+$bucket=hash("sha256","ci_throttle_unknown|127.0.0.1");
+for($i=0;$i<9;$i++)sql("INSERT INTO phonehub_login_attempts(bucket,attempted_at) VALUES(?,UTC_TIMESTAMP())",[$bucket]);
+'
+throttleOne=$(mktemp);throttleTwo=$(mktemp)
+throttleBody='{"username":"ci_throttle_unknown","password":"incorrect","device_id":"7777777777777777777777777777777777777777777777777777777777777777"}'
+curl -sS -o /dev/null -w '%{http_code}' -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' --data "$throttleBody" >"$throttleOne" &
+throttlePid1=$!
+curl -sS -o /dev/null -w '%{http_code}' -X POST 'http://127.0.0.1:18766/api/phonehub.php?action=login' -H 'Content-Type: application/json' --data "$throttleBody" >"$throttleTwo" &
+throttlePid2=$!
+wait "$throttlePid1";wait "$throttlePid2"
+test "$(cat "$throttleOne" "$throttleTwo")" = 401429 || test "$(cat "$throttleOne" "$throttleTwo")" = 429401
+php -r '
+require "app/core.php";
+$bucket=hash("sha256","ci_throttle_unknown|127.0.0.1");
+if((int)sql("SELECT COUNT(*) FROM phonehub_login_attempts WHERE bucket=?",[$bucket])->fetchColumn()!==10)exit(21);
+sql("DELETE FROM phonehub_login_attempts WHERE bucket=?",[$bucket]);
+'
+rm -f "$throttleOne" "$throttleTwo"
+invalidLoginType=$(curl -sS -o /dev/null -w '%{http_code}' -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' --data '{"username":[],"password":"incorrect","device_id":"7777777777777777777777777777777777777777777777777777777777777777"}')
+test "$invalidLoginType" = 400
 kill "$server2_pid" 2>/dev/null || true;wait "$server2_pid" 2>/dev/null || true
 server2_pid=''
 echo 'CI HTTP smoke: replacement audit, anomaly detection and concurrent quota enforcement passed'
@@ -1272,7 +1296,7 @@ after=$(api package "{\"device_id\":\"$DEVICE\",\"package_id\":\"douyin\"}")
 TEST_RESPONSE="$after" python3 -c 'import os,json; j=json.loads(os.environ["TEST_RESPONSE"]); assert j["ok"] and "envelope" in j,j'
 TEST_RESPONSE="$after" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and len(j["envelope"]["nonce"])>12 and len(j["content_key"])>=43,j'
 # Download record filters: show records for the matching customer/package
-# without revealing device identity; pagination loads beyond the first 50.
+# without revealing device identity; compact pages show 10 records.
 php -r '
 require "app/core.php";
 $id=sql("SELECT id FROM phonehub_users WHERE username=?",["phonehub_ci_user"])->fetchColumn();
@@ -1287,7 +1311,8 @@ TEST_RESPONSE="$historyLogin" python3 -c 'import os,json;j=json.loads(os.environ
 curl -fsS -b "$historyCookies" 'http://127.0.0.1:18765/index.php?view=releases&download_q=ci-download-history&download_page=2' -o "$historyHtml"
 grep -q '操作包下载记录' "$historyHtml"
 grep -q '共 51 条' "$historyHtml"
-grep -q '第 2 / 2 页' "$historyHtml"
+grep -q '第 2 / 6 页' "$historyHtml"
+TEST_HTML="$historyHtml" python3 -c 'import os,re;s=open(os.environ["TEST_HTML"]).read();section=re.search(r"<section[^>]+id=\"operation-download-history\"[^>]*>(.*?)</section>",s,re.S);assert section and len(re.findall(r"<td>ci-download-history</td>",section.group(1)))==10'
 if grep -q 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$historyHtml"; then
   echo 'Downloads page displayed device fingerprint' >&2;exit 1
 fi
