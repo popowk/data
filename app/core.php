@@ -957,9 +957,13 @@ function validate_user(string $name): void {
     if (!preg_match('/^[A-Za-z0-9_-]{3,64}$/D', $name)) throw new RuntimeException('账号名需为 3–64 位字母、数字、下划线或短横线');
 }
 function password_hash_safe(string $password): string {
-    if (strlen($password) < 12 || strlen($password) > 128) throw new RuntimeException('密码长度必须为 12–128 字节');
-    // Prefer Argon2id, but remain compatible with PHP builds that do not include it.
-    $algorithm=in_array('argon2id',password_algos(),true)?PASSWORD_ARGON2ID:PASSWORD_DEFAULT;
+    if (strlen($password) < 9 || strlen($password) > 128 || str_contains($password,chr(0)))
+        throw new RuntimeException('密码长度必须为 9–128 字节，不能包含空字符');
+    // Preserve hashing strength; bcrypt must never silently truncate a password.
+    $argon2id=in_array('argon2id',password_algos(),true);
+    if (!$argon2id && strlen($password)>72)
+        throw new RuntimeException('当前服务器不支持超过 72 字节的密码');
+    $algorithm=$argon2id?PASSWORD_ARGON2ID:PASSWORD_DEFAULT;
     $hash=password_hash($password,$algorithm);
     if (!is_string($hash) || $hash==='') throw new RuntimeException('服务器密码哈希功能不可用，请检查 PHP password 扩展');
     return $hash;
