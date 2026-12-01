@@ -3,7 +3,7 @@ declare(strict_types=1);
 const APP_ROOT = __DIR__ . '/..';
 const APP_STORE = APP_ROOT . '/storage';
 // Current PhoneHub client API endpoint: /license/api/phonehub.php (api=1).
-// Test build: no legacy /phonehub/api.php gateway, overwrite or redirect support.
+// Only the current client API is served here.
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
@@ -28,6 +28,19 @@ function api_perf_report(int $status): void {
     $p=$GLOBALS['phonehub_perf']??[];
     if (empty($p['sample'])) return;
     $total=(hrtime(true)-$p['started_ns'])/1000000;
+    // The response body is complete. When FPM is available, deliver it before
+    // nonessential sample persistence. Never flush or write samples while a
+    // business transaction is still open. Measure before flushing.
+    global $pdo;
+    $canPersist=true;
+    try {
+        $canPersist=!($pdo instanceof PDO && $pdo->inTransaction());
+        if ($canPersist && PHP_SAPI==='fpm-fcgi' && function_exists('fastcgi_finish_request'))
+            fastcgi_finish_request();
+    } catch (Throwable $e) {
+        $canPersist=false;
+        error_log('PhoneHub performance response finish: '.get_class($e));
+    }
     // No account names, phone IDs, IPs, URLs, payload, tokens or secrets.
     error_log(sprintf(
         'PhoneHub heartbeat_perf status=%d action=%s total_ms=%.2f connect_ms=%.2f auth_ms=%.2f db_ms=%.2f package_ms=%.2f response_ms=%.2f queries=%d password_ms=%.2f transaction_ms=%.2f',
@@ -36,8 +49,7 @@ function api_perf_report(int $status): void {
     ));
     // Only when explicitly sampled. Never affect license/heartbeat response
     // on telemetry storage failure, and do not insert identity or tokens.
-    global $pdo;
-    if ($pdo instanceof PDO) {
+    if ($canPersist && $pdo instanceof PDO) {
         try {
             $stmt=$pdo->prepare('INSERT INTO phonehub_api_perf_samples
                 (action,http_status,total_ms,db_ms,query_count,created_at)

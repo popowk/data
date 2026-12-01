@@ -209,19 +209,19 @@ function release_package_overview(): void {
     $pkgQ=phonehub_admin_search_text($_GET['pkg_q']??null,32);
     if (!preg_match('/^[a-z0-9-]{0,32}$/D',$pkgQ)) $pkgQ='';
     $pattern='%'.$pkgQ.'%';
-    $pkgTotal=(int)sql('SELECT COUNT(*) FROM phonehub_packages WHERE package_id LIKE ?',[$pattern])->fetchColumn();
-    $pkgSize=10;
-    $pkgPages=max(1,(int)ceil($pkgTotal/$pkgSize));
-    $pkgPage=min($pkgPages,phonehub_admin_page($_GET['pkg_page']??1));
-    $pkgOffset=($pkgPage-1)*$pkgSize;
-    $rows=sql('SELECT id,package_id,version,enabled,created_at FROM phonehub_packages
-        WHERE package_id LIKE ? ORDER BY package_id ASC,version DESC,id DESC LIMIT '.$pkgSize.' OFFSET '.$pkgOffset,
-        [$pattern])->fetchAll();
-    // Summary always counts all versions, not just visible history rows.
+    // Reuse grouped counts for pagination instead of scanning the same set twice.
     $summaryRows=sql('SELECT package_id,COUNT(*) AS versions,MAX(version) AS latest_version,
         MAX(CASE WHEN enabled=1 THEN version ELSE NULL END) AS latest_enabled
         FROM phonehub_packages WHERE package_id LIKE ? GROUP BY package_id ORDER BY package_id',
         [$pattern])->fetchAll();
+    $pkgTotal=array_sum(array_map(static fn($row)=>(int)$row['versions'],$summaryRows));
+    $pkgSize=10;
+    $pkgPages=max(1,(int)ceil($pkgTotal/$pkgSize));
+    $pkgPage=min($pkgPages,phonehub_admin_page($_GET['pkg_page']??1));
+    $pkgOffset=($pkgPage-1)*$pkgSize;
+    $rows=$pkgTotal>0?sql('SELECT id,package_id,version,enabled,created_at FROM phonehub_packages
+        WHERE package_id LIKE ? ORDER BY package_id ASC,version DESC,id DESC LIMIT '.$pkgSize.' OFFSET '.$pkgOffset,
+        [$pattern])->fetchAll():[];
     $stats=operation_package_download_stats(array_map(
         static fn($row)=>(string)$row['package_id'],$summaryRows));
     $groups=[];$categories=[];
@@ -373,17 +373,27 @@ function release_admin_view(): void {
         'index.php?'.http_build_query(['view'=>'releases','release_q'=>$releaseQ,'release_page'=>$page]).'#release-history';
     // The owner may delete a disabled older core only when the channel has
     // a *newer* enabled core. PHP uses semantic version ordering, never ID.
-    $enabledCore=sql("SELECT channel,version FROM phonehub_releases
-        WHERE platform='core' AND enabled=1")->fetchAll();
-    $canDeleteCore=static function(array $row) use ($enabledCore): bool {
-        if (admin_role()!=='owner' || (string)$row['platform']!=='core' || (int)$row['enabled']!==0)
-            return false;
-        foreach ($enabledCore as $enabled) {
-            if ((string)$enabled['channel']===(string)$row['channel'] &&
-                version_compare((string)$enabled['version'],(string)$row['version'],'>'))
-                return true;
+    $isOwner=admin_role()==='owner';
+    $candidateChannels=[];
+    if ($isOwner) foreach ($list as $row) {
+        if ($row['platform']==='core' && (int)$row['enabled']===0)
+            $candidateChannels[(string)$row['channel']]=true;
+    }
+    $newestEnabledCore=[];
+    if ($candidateChannels) {
+        $channels=array_keys($candidateChannels);
+        $slots=implode(',',array_fill(0,count($channels),'?'));
+        foreach (sql("SELECT channel,version FROM phonehub_releases
+            WHERE platform='core' AND enabled=1 AND channel IN (".$slots.")",$channels)->fetchAll() as $enabled) {
+            $channel=(string)$enabled['channel'];$version=(string)$enabled['version'];
+            if (!isset($newestEnabledCore[$channel]) || version_compare($version,$newestEnabledCore[$channel],'>'))
+                $newestEnabledCore[$channel]=$version;
         }
-        return false;
+    }
+    $canDeleteCore=static function(array $row) use ($isOwner,$newestEnabledCore): bool {
+        $newest=$newestEnabledCore[(string)$row['channel']]??null;
+        return $isOwner && $row['platform']==='core' && (int)$row['enabled']===0 &&
+            $newest!==null && version_compare($newest,(string)$row['version'],'>');
     };
     ?>
     <div class="page-title"><div><h1>版本与操作包</h1></div></div>
