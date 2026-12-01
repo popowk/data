@@ -149,7 +149,7 @@ function device_admin_view(): void {
       <input id="device-search" name="device_q" value="<?=h($search)?>" maxlength="80" placeholder="客户账号 / 设备指纹 / 手机型号 / 拉黑原因">
       <button type="submit" class="btn">搜索</button>
       <?php if($search!==''): ?><a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>$tab]))?>">清除</a><?php endif ?>
-      <span class="muted">匹配 <?=$total?> 条；第 <?=$page?> / <?=$pages?> 页</span>
+      <span class="muted">匹配 <?=$total?> 条</span>
     </form>
     <?php if($tab==='computers'): ?>
     <section>
