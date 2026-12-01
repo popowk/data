@@ -267,6 +267,8 @@ function update_candidate_state(array $archive,string $current,string $root): ar
         'missing_modules'=>$missing,'repair_files'=>$repairFiles];
 }
 function check_update(): array {
+    if (update_recovery_pending(APP_STORE))
+        return ['recovery_pending'=>true,'available'=>false,'current'=>app_version()];
     $archive=update_archive();
     $current=app_version();
     return [
@@ -294,6 +296,9 @@ function update_diagnostics(): array {
         'detail'=>$missing?'缺失：'.implode('、',$missing):'全部存在'];
     $checks[]=['name'=>'数据目录可写','status'=>is_dir(APP_STORE)&&is_writable(APP_STORE)?'ok':'error',
         'detail'=>is_dir(APP_STORE)&&is_writable(APP_STORE)?'读写检查通过':'storage 目录不存在或不可写'];
+    $pending=update_recovery_pending(APP_STORE);
+    $checks[]=['name'=>'升级中断恢复','status'=>$pending?'warning':'ok',
+        'detail'=>$pending?'存在未完成升级记录，请由主管理员恢复':'没有待恢复升级'];
     $backups=APP_STORE.'/backups';
     $canBackup=is_dir($backups)?is_writable($backups):(is_dir(APP_STORE)&&is_writable(APP_STORE));
     $checks[]=['name'=>'程序回滚备份目录','status'=>$canBackup?'ok':'error',
@@ -388,17 +393,125 @@ function update_target_parent(string $root,string $path,bool $create,array &$cre
     }
     if (!is_writable($dir)) throw new RuntimeException('更新目标目录不可写：'.$path);
 }
+/** Persistent rollback intent: publish only after all old files are backed up.
+ * Recovery is repeatable; the journal remains until all originals are verified.
+ * Callers must hold the same update.lock for installation and recovery.
+ */
+function update_recovery_pending(string $store): bool {
+    $path=$store.'/update-recovery.json';
+    return file_exists($path) || is_link($path);
+}
+function update_sync_file(string $path): void {
+    $handle=fopen($path,'r+b');
+    if (!$handle) throw new RuntimeException('无法同步更新备份文件');
+    try {
+        if (!fflush($handle) || !fsync($handle)) throw new RuntimeException('更新备份同步失败');
+    } finally {fclose($handle);}
+}
+function update_write_recovery(string $store,array $journal): void {
+    if (update_recovery_pending($store)) throw new RuntimeException('存在未恢复的更新任务');
+    $path=$store.'/update-recovery.json';
+    $tmp=tempnam($store,'.recovery-');
+    if ($tmp===false) throw new RuntimeException('无法建立更新恢复记录');
+    try {
+        $bytes=json_encode($journal,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        if (!chmod($tmp,0600) || file_put_contents($tmp,$bytes,LOCK_EX)!==strlen($bytes))
+            throw new RuntimeException('无法写入更新恢复记录');
+        update_sync_file($tmp);
+        if (!rename($tmp,$path)) throw new RuntimeException('无法发布更新恢复记录');
+    } finally {if (is_file($tmp)) @unlink($tmp);}
+}
+function update_recover_pending(string $root,string $store): bool {
+    $root=rtrim($root,'/');$store=rtrim($store,'/');
+    if (!update_recovery_pending($store)) return false;
+    $record=$store.'/update-recovery.json';
+    if (is_link($record) || !is_file($record) || filesize($record)>65536)
+        throw new RuntimeException('更新恢复记录异常，请人工检查备份');
+    $j=json_decode((string)file_get_contents($record),true,512,JSON_THROW_ON_ERROR);
+    if (!is_array($j) || ($j['format']??null)!==1 ||
+        !is_string($j['backup']??null) || !preg_match('/^[0-9]{8}-[0-9]{6}-[a-f0-9]{12}$/D',$j['backup']) ||
+        !is_array($j['files']??null) || !$j['files'] || !is_array($j['dirs']??null))
+        throw new RuntimeException('更新恢复记录格式异常');
+    $backup=$store.'/backups/'.$j['backup'];
+    if (is_link($store.'/backups') || is_link($backup) || !is_dir($backup))
+        throw new RuntimeException('更新恢复备份目录异常');
+    $allowed=array_merge(UPDATE_FILES,UPDATE_V3_REMOVABLE_FILES);
+    $possibleDirs=[];$unused=[];
+    // Validate all backup hashes and destination types before any write.
+    foreach ($j['files'] as $path=>$old) {
+        if (!in_array($path,$allowed,true)) throw new RuntimeException('更新恢复路径不在白名单');
+        for ($dir=dirname($path);$dir!=='.';$dir=dirname($dir)) $possibleDirs[$dir]=true;
+        update_target_parent($root,$path,false,$unused);
+        $dest=$root.'/'.$path;
+        if (is_link($dest) || (file_exists($dest) && !is_file($dest)))
+            throw new RuntimeException('更新恢复目标异常：'.$path);
+        if ($old===null) continue;
+        if (!is_array($old) || !is_string($old['sha256']??null) ||
+            !preg_match('/^[a-f0-9]{64}$/D',$old['sha256']) ||
+            !is_int($old['mode']??null) || $old['mode']<0 || $old['mode']>0777)
+            throw new RuntimeException('更新恢复摘要异常：'.$path);
+        update_target_parent($backup,$path,false,$unused);
+        $source=$backup.'/'.$path;
+        if (is_link($source) || !is_file($source) ||
+            !hash_equals($old['sha256'],(string)hash_file('sha256',$source)))
+            throw new RuntimeException('更新恢复备份校验失败：'.$path);
+    }
+    foreach ($j['dirs'] as $dir) {
+        if (!is_string($dir) || !isset($possibleDirs[$dir]))
+            throw new RuntimeException('更新恢复目录不在白名单');
+        update_target_parent($root,$dir.'/placeholder',false,$unused);
+    }
+    $ordered=$j['files'];
+    if (array_key_exists('version.json',$ordered)) {
+        $version=$ordered['version.json'];unset($ordered['version.json']);$ordered['version.json']=$version;
+    }
+    foreach ($ordered as $path=>$old) {
+        $dest=$root.'/'.$path;
+        if ($old===null) {
+            if (is_file($dest) && !unlink($dest)) throw new RuntimeException('无法移除中断更新新增文件：'.$path);
+            continue;
+        }
+        clearstatcache(true,$dest);
+        if (is_file($dest) && hash_equals($old['sha256'],(string)hash_file('sha256',$dest)) &&
+            (fileperms($dest)&0777)===$old['mode']) continue;
+        update_target_parent($root,$path,true,$unused);
+        $tmp=tempnam(dirname($dest),'.phrb-');
+        if ($tmp===false) throw new RuntimeException('无法建立回滚临时文件');
+        try {
+            if (!copy($backup.'/'.$path,$tmp) ||
+                !hash_equals($old['sha256'],(string)hash_file('sha256',$tmp)))
+                throw new RuntimeException('更新回滚写入失败：'.$path);
+            update_sync_file($tmp);
+            if (!chmod($tmp,$old['mode']) || !rename($tmp,$dest))
+                throw new RuntimeException('更新回滚替换失败：'.$path);
+        } finally {if (is_file($tmp)) @unlink($tmp);}
+    }
+    foreach ($ordered as $path=>$old) {
+        $dest=$root.'/'.$path;clearstatcache(true,$dest);
+        if ($old===null ? (file_exists($dest)||is_link($dest)) :
+            (!is_file($dest)||is_link($dest)||!hash_equals($old['sha256'],(string)hash_file('sha256',$dest))))
+            throw new RuntimeException('更新回滚最终校验失败：'.$path);
+    }
+    $dirs=array_unique($j['dirs']);
+    usort($dirs,static fn($a,$b)=>strlen($b)<=>strlen($a));
+    // Never delete a non-empty directory or user-owned content.
+    foreach ($dirs as $dir) if (is_dir($root.'/'.$dir) && !is_link($root.'/'.$dir)) @rmdir($root.'/'.$dir);
+    if (!unlink($record)) throw new RuntimeException('无法清除更新恢复记录');
+    return true;
+}
 function update_install_files(array $files,string $root,string $store,?callable $beforeReplace=null,array $remove=[]): array {
     $allowed=update_v3_catalog_paths($remove);
     update_validate_files($files,$allowed);
     $root=rtrim($root,'/');
     $store=rtrim($store,'/');
+    if (update_recovery_pending($store)) throw new RuntimeException('存在未恢复的更新任务，请先恢复');
+    if (is_link($store.'/backups')) throw new RuntimeException('更新备份目录不能是符号链接');
     $nonce=bin2hex(random_bytes(6));
     $stage=$store.'/update-stage-'.$nonce;
     $backup=$store.'/backups/'.gmdate('Ymd-His').'-'.$nonce;
     if (!is_dir($store) || !mkdir($stage,0700))
         throw new RuntimeException('更新暂存目录不可写');
-    $installed=[];$changed=[];$createdDirs=[];
+    $installed=[];$changed=[];$createdDirs=[];$journalWritten=false;
     try {
         // Pre-stage and verify the full archive before any live replacement.
         foreach ($files as $path=>$bytes) {
@@ -437,8 +550,20 @@ function update_install_files(array $files,string $root,string $store,?callable 
             if (!copy($dest,$backupFile) ||
                 !hash_equals((string)hash_file('sha256',$dest),(string)hash_file('sha256',$backupFile)))
                 throw new RuntimeException('更新备份校验失败：'.$path);
+            update_sync_file($backupFile);
             $changed[$path]=$backupFile;
         }
+
+        $originals=[];$newDirs=[];
+        foreach ($changed as $path=>$old) {
+            $originals[$path]=$old===false?null:[
+                'sha256'=>hash_file('sha256',$old),'mode'=>fileperms($root.'/'.$path)&0777];
+            for ($dir=dirname($path);$dir!=='.';$dir=dirname($dir))
+                if (!is_dir($root.'/'.$dir)) $newDirs[$dir]=true;
+        }
+        update_write_recovery($store,['format'=>1,'backup'=>basename($backup),
+            'files'=>$originals,'dirs'=>array_keys($newDirs)]);
+        $journalWritten=true;
 
         // Install the version manifest last so an interrupted installation
         // cannot appear fully upgraded based on version.json alone.
@@ -471,6 +596,7 @@ function update_install_files(array $files,string $root,string $store,?callable 
                 if (!copy($stage.'/'.$path,$tmp) ||
                     !hash_equals(hash('sha256',$bytes),(string)hash_file('sha256',$tmp)))
                     throw new RuntimeException('更新目标写入校验失败：'.$path);
+                update_sync_file($tmp);
                 @chmod($tmp,0644);
                 if (!rename($tmp,$dest)) throw new RuntimeException('更新文件替换失败：'.$path);
                 $installed[]=$path;
@@ -487,33 +613,16 @@ function update_install_files(array $files,string $root,string $store,?callable 
                 !hash_equals(hash('sha256',$bytes),(string)hash_file('sha256',$root.'/'.$path)))
                 throw new RuntimeException('更新安装后校验失败：'.$path);
         }
+        if (!unlink($store.'/update-recovery.json')) throw new RuntimeException('无法提交更新恢复记录');
+        $journalWritten=false;
         return ['backup'=>basename($backup),'installed_count'=>count($installed)];
     } catch(Throwable $e) {
-        $restored=true;
-        foreach (array_reverse($installed) as $path) {
-            $dest=$root.'/'.$path;
-            if (($changed[$path]??false)===false) {
-                if (is_file($dest) && !@unlink($dest)) $restored=false;
-                continue;
-            }
-            $tmp=@tempnam(dirname($dest),'.phrb-');
-            if ($tmp===false) { $restored=false;continue; }
-            try {
-                if (!@copy($changed[$path],$tmp) ||
-                    !@rename($tmp,$dest) ||
-                    !hash_equals((string)hash_file('sha256',$changed[$path]),(string)hash_file('sha256',$dest)))
-                    $restored=false;
-            } finally {
-                if (is_file($tmp)) @unlink($tmp);
-            }
+        if (!$journalWritten) throw $e;
+        try {update_recover_pending($root,$store);}
+        catch(Throwable $rollback) {
+            throw new RuntimeException($e->getMessage().'；自动恢复未完成，已保留恢复记录：'.$rollback->getMessage(),0,$e);
         }
-        // Roll back new nested directories in reverse order, but do not remove
-        // pre-existing folders or delete any non-empty directories.
-        foreach (array_reverse($createdDirs) as $dir) {
-            if (is_dir($dir) && !is_link($dir) && !@rmdir($dir))
-                $restored=false;
-        }
-        throw new RuntimeException($e->getMessage().($restored?'；已恢复升级前程序文件':'；自动恢复未完成，请检查备份目录'),0,$e);
+        throw new RuntimeException($e->getMessage().'；已恢复升级前程序文件',0,$e);
     } finally {
         if (is_dir($stage)) {
             $iter=new RecursiveIteratorIterator(
@@ -529,11 +638,14 @@ function update_install_files(array $files,string $root,string $store,?callable 
     }
 }
 function apply_update(): array {
-    if (!is_dir(APP_STORE)) throw new RuntimeException('storage 目录不存在');
+    if (!is_dir(APP_STORE) || is_link(APP_STORE.'/update.lock')) throw new RuntimeException('更新存储或锁路径异常');
     $lock=fopen(APP_STORE.'/update.lock','c+');
     if (!$lock || !flock($lock,LOCK_EX|LOCK_NB))
         throw new RuntimeException('另一个更新任务正在执行');
     try {
+        if (update_recover_pending(APP_ROOT,APP_STORE))
+            return ['message'=>'已恢复中断升级前的程序文件，请重新检查更新',
+                'version'=>app_version(),'recovered'=>true,'cache_reset'=>update_reset_opcache()];
         $archive=update_archive();
         $latest=$archive['version'];$current=app_version();
         $state=update_candidate_state($archive,$current,APP_ROOT);
@@ -552,4 +664,20 @@ function apply_update(): array {
     } finally {
         flock($lock,LOCK_UN);fclose($lock);
     }
+}
+
+// Offline recovery does not require a working web admin or network mirror.
+// Run as the site's normal service account, from a trusted local shell.
+if (PHP_SAPI==='cli' && realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {
+    if (($argv[1]??'')!=='--recover') {fwrite(STDERR,"Usage: php app/updater.php --recover\n");exit(2);}
+    $root=dirname(__DIR__);$store=$root.'/storage';
+    try {
+        if (!is_dir($store) || is_link($store.'/update.lock'))
+            throw new RuntimeException('更新锁路径异常');
+        $lock=fopen($store.'/update.lock','c+');
+        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB))
+            throw new RuntimeException('另一个更新任务正在执行');
+        try {echo update_recover_pending($root,$store)?"Recovery complete. Restart PHP-FPM if needed.\n":"No pending recovery.\n";}
+        finally {flock($lock,LOCK_UN);fclose($lock);}
+    } catch(Throwable $e) {fwrite(STDERR,$e->getMessage()."\n");exit(1);}
 }

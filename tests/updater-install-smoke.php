@@ -107,6 +107,40 @@ try {
             'rollback content mismatch: '.$path);
     }
     verify(!file_exists($root.'/automation'),'rollback left new automation directory');
+    // Exit a separate PHP process after live writes, bypassing catch/finally.
+    // This models FPM worker termination without requiring POSIX signals.
+    $worker=$store.'/ci-interrupt.php';
+    $workerCode='<?php require '.var_export(APP_ROOT.'/app/updater.php',true).';'.
+        '$files=unserialize(file_get_contents($argv[1]),["allowed_classes"=>false]);'.
+        'update_install_files($files,$argv[2],$argv[3],static function($path,$n){if($path==="version.json")exit(73);});';
+    file_put_contents($worker,$workerCode);
+    $input=$store.'/ci-files.bin';file_put_contents($input,serialize($changed));
+    $proc=proc_open([PHP_BINARY,$worker,$input,$root,$store],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    verify(is_resource($proc),'cannot start interruption fixture');
+    fclose($pipes[0]);$stdout=stream_get_contents($pipes[1]);fclose($pipes[1]);
+    $stderr=stream_get_contents($pipes[2]);fclose($pipes[2]);
+    verify(proc_close($proc)===73,'interruption fixture did not exit at expected point: '.$stderr);
+    verify(update_recovery_pending($store),'interrupted update lost persistent recovery record');
+    verify(is_file($root.'/'.$nested),'interruption fixture did not install new nested file');
+    $record=$store.'/update-recovery.json';
+    $journal=json_decode(file_get_contents($record),true,512,JSON_THROW_ON_ERROR);
+    $saved=$store.'/backups/'.$journal['backup'].'/app/accounts.php';
+    $original=file_get_contents($saved);file_put_contents($saved,'corrupted');
+    try {
+        update_recover_pending($root,$store);
+        throw new RuntimeException('corrupt recovery backup accepted');
+    } catch(RuntimeException $e) {
+        verify(str_contains($e->getMessage(),'备份校验失败'),'wrong recovery validation error');
+    }
+    verify(update_recovery_pending($store),'failed recovery lost journal');
+    file_put_contents($saved,$original);
+    verify(update_recover_pending($root,$store),'pending recovery not executed');
+    verify(!update_recover_pending($root,$store),'recovery not idempotent');
+    verify(!file_exists($root.'/automation'),'interrupted recovery left new directories');
+    foreach($files as $path=>$bytes) {
+        if ($path===$nested) continue;
+        verify(file_get_contents($root.'/'.$path)===$bytes,'persistent rollback mismatch: '.$path);
+    }
     $result=update_install_files($changed,$root,$store);
     verify(is_file($root.'/'.$nested),'fresh install failed to create nested API entry point');
     verify($result['installed_count']===count(UPDATE_FILES),'installed file count mismatch');
