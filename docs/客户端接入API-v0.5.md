@@ -16,7 +16,7 @@
 - 其他受保护 action：POST，Content-Type: application/json，Authorization: Bearer TOKEN。
 - 所有经过认证的请求都必须传 device_id（与登录时相同的 64 位小写十六进制 SHA-256）。
 - 登录后 token 为 64 位小写十六进制，8 小时到期；expires_at 为 Unix 秒。
-- JSON 请求不超过 64 KiB；`ai_chat` 例外，上限 256 KiB。错误为 HTTP 4xx/5xx、ok:false、error 中文描述；新增接口还可能返回 error_code。
+- JSON 请求不超过 64 KiB；`ai_chat` 例外，上限 256 KiB。错误为 HTTP 4xx/5xx、ok:false、error 中文描述；部分接口还返回 error_code。
 
 ### 登录请求
 
@@ -192,8 +192,6 @@ MCP 子平台采用独立、默认关闭的开关：
 
 `client_heartbeat` 返回当前授权、plan_name、设备额度、features、settings、last_active_at（Unix 秒）。建议间隔 120 秒（settings.client_heartbeat_seconds）；手机心跳建议 300 秒。登录立即记录活跃，电脑会话与客户活跃时间最多每 5 分钟更新一次；手机自身 last_seen 按绑定接口更新。没有 batch 的响应不包含批量结果。
 
-`client_heartbeat` 不带 `batch` 时不会返回批量结果（另有 v0.5.43 返回的活跃时间与心跳间隔）；`license_status`、`capabilities`、`client_config` 也不受影响。仅显式传入 `batch` 时，服务端在原响应基础上追加 `batch` 字段。登录态和电脑授权仍由原有 Bearer Token + `device_id` 校验。
-
 请求示例（演示字段，`phone_id` 为客户端已获取的 64 位十六进制指纹）：
 
 ```json
@@ -208,7 +206,7 @@ MCP 子平台采用独立、默认关闭的开关：
 }
 ```
 
-成功响应继续包含`username`、`server_time`、`session_expires_at`、`license_until`、`entitlements`、`mobile`、`computer`、`features`、`settings`，另外：
+成功响应继续包含 `username`、`server_time`、`session_expires_at`、`license_until`、`entitlements`、`mobile`、`computer`、`features`、`settings`，另外：
 
 ```json
 {
