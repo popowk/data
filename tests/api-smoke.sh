@@ -135,13 +135,14 @@ comHandled=$(comAdmin --data-urlencode 'action=feedback_handle' --data-urlencode
 TEST_RESPONSE="$comHandled" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 COM_ID="$comFeedbackId" php -r 'require "app/core.php";$f=sql("SELECT username,handled_at,handled_note FROM phonehub_feedback WHERE id=?",[(int)getenv("COM_ID")])->fetch();if(!$f || $f["username"]!=="ci_self_registered" || !$f["handled_at"] || $f["handled_note"]!=="已联系客户，确认修复方案") exit(1);'
 comSearchHtml=$(mktemp)
-COM_GROUP="$comGroup" COM_GROUP2="$comGroup2" php -r 'require "app/core.php";$id=sql("SELECT id FROM phonehub_users WHERE username=?",["ci_self_registered"])->fetchColumn();sql("DELETE FROM phonehub_feedback WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_announcement_groups WHERE announcement_id IN (SELECT id FROM phonehub_announcements WHERE title LIKE ?)",["CI %"]);sql("DELETE FROM phonehub_announcements WHERE title LIKE ?",["CI %"]);sql("UPDATE phonehub_user_meta SET group_id=NULL WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_groups WHERE id IN (?,?)",[(int)getenv("COM_GROUP"),(int)getenv("COM_GROUP2")]);sql("DELETE FROM phonehub_sessions WHERE user_id=?",[$id]);'
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=communications&tab=feedback&q=CI%20%3Cscript%3Ealert' -o "$comSearchHtml"
 grep -q '处理备注' "$comSearchHtml"
 grep -q 'CI &lt;script&gt;alert(1)&lt;/script&gt; feedback' "$comSearchHtml"
 comReopen=$(comAdmin --data-urlencode 'action=feedback_reopen' --data-urlencode "id=$comFeedbackId")
 TEST_RESPONSE="$comReopen" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 COM_ID="$comFeedbackId" php -r 'require "app/core.php";$f=sql("SELECT handled_at,handled_note FROM phonehub_feedback WHERE id=?",[(int)getenv("COM_ID")])->fetch();if($f["handled_at"]!==null || $f["handled_note"]!=="已联系客户，确认修复方案")exit(1);'
 rm -f "$comSearchHtml"
+COM_GROUP="$comGroup" COM_GROUP2="$comGroup2" php -r 'require "app/core.php";$id=sql("SELECT id FROM phonehub_users WHERE username=?",["ci_self_registered"])->fetchColumn();sql("DELETE FROM phonehub_feedback WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_announcement_groups WHERE announcement_id IN (SELECT id FROM phonehub_announcements WHERE title LIKE ?)",["CI %"]);sql("DELETE FROM phonehub_announcements WHERE title LIKE ?",["CI %"]);sql("UPDATE phonehub_user_meta SET group_id=NULL WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_groups WHERE id IN (?,?)",[(int)getenv("COM_GROUP"),(int)getenv("COM_GROUP2")]);sql("DELETE FROM phonehub_sessions WHERE user_id=?",[$id]);'
 for i in 1 2 3 4; do
   comFeedback=$(comApi feedback_submit "$comBody")
   TEST_RESPONSE="$comFeedback" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
