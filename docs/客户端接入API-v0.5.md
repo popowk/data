@@ -624,7 +624,7 @@ PY
 ## v0.5.31 · 初始密码、抖音系列操作包、旧版核心包清理
 
 ### 管理后台创建客户可指定初始密码
-创建客户的 `account_save` 后台表单新增可选 `password`：为空使用原有服务器安全随机密码，非空必须为 **12–128 字节**并按现有 `password_hash_safe()` 算法哈希储存。创建成功只在本次 HTTPS 后台响应中返回一次密码以便交付；普通后台页面和后续编辑不会再显示明文。已有客户的 `account_save` 始终拒绝非空 `password`，要改密须走 `account_password` 专门重置流程（这会撤销既有电脑会话）。
+创建客户的 `account_save` 后台表单新增可选 `password`：为空使用原有服务器安全随机密码，非空必须为 **9–128 字节**并按现有 `password_hash_safe()` 算法哈希储存。创建成功只在本次 HTTPS 后台响应中返回一次密码以便交付；普通后台页面和后续编辑不会再显示明文。已有客户的 `account_save` 始终拒绝非空 `password`，要改密须走 `account_password` 专门重置流程（这会撤销既有电脑会话）。
 
 ### 抖音操作包分类（兼容客户端 ID）
 旧操作包 `douyin`（抖音主操作包）和 `douyin-notification`（抖音通知操作包）在后台归入同一「抖音」分类，但它们仍是**两个独立文件/操作包 ID**，保留各自独立版本、签名封装、上架状态与下载记录。仅拥有 `douyin` 授权的客户即可通过客户端 `package`、`package_check`、`package_list` 和 `client_heartbeat.batch` 查询或获取已上架的两个包，服务端依然按照实际 `package_id` 检索，客户端必须继续使用准确的 ID，不应把两个包名称合并为 `douyin` 下载。**仅这一个子包被明确授权**；`douyin-anything` 等其他 ID 无权凭前缀获取。该修改不自动启用未发布的 `douyin-notification` 包，也不涉及独立的 Ed25519 ZIP 更新目标。
@@ -699,7 +699,7 @@ PY
 统一接口 `/license/api/phonehub.php?action=...`，JSON POST，必须通过 HTTPS；无需已有 token。
 
 - `registration_status`：请求 `{}`，响应 `{"ok":true,"registration_enabled":false}`。客户端启动或登录页打开时查询；不可用时隐藏注册入口。不要缓存开启状态用于绕过服务端检查。
-- `register`：请求 `{"username":"new_user","password":"example-password-123","device_id":"<64位小写十六进制电脑ID>"}`。用户名 3–64 位字母、数字、下划线、短横线；密码 12–72 字节，不允许 NUL。不得提交套餐或授权字段；即便提交也不被采纳。成功 HTTP 201，响应 `{"ok":true,"username":"new_user","opening_plan_code":"<套餐代码>","device_limit":1,"mobile_limit":1}`（额度示例）。随后调用现有 login 获取会话；注册不返回 token，也不自动绑定设备。
+- `register`：请求 `{"username":"new_user","password":"example-password-123","device_id":"<64位小写十六进制电脑ID>"}`。用户名 3–64 位字母、数字、下划线、短横线；密码 9–72 字节，不允许 NUL。不得提交套餐或授权字段；即便提交也不被采纳。成功 HTTP 201，响应 `{"ok":true,"username":"new_user","opening_plan_code":"<套餐代码>","device_limit":1,"mobile_limit":1}`（额度示例）。随后调用现有 login 获取会话；注册不返回 token，也不自动绑定设备。
 - 关闭注册 403 REGISTRATION_CLOSED；格式错误 400 INVALID_REGISTRATION；账号不可用 409 REGISTRATION_REJECTED；黑名单 403 REGISTRATION_REJECTED；限流 429 REGISTRATION_RATE_LIMIT；配置错误 503 REGISTRATION_UNAVAILABLE。每小时每来源 IP / 电脑 ID 最多 5 次有效格式注册尝试，全站 100 次，包含重复账号；电脑 ID 不是强身份凭据，建议生产反代另加请求限速并正确配置可信代理地址。
 
 后台「套餐管理 → 客户端注册」仅全局管理员可修改，默认关闭。需选择启用套餐才能开启；停用默认套餐自动关闭。新账号采用当前模板电脑及手机额度，并应用 v0.5.41 的后台默认分组、有效期、平台及 AI 权限策略；默认无附加授权，管理员可以后续调整。更改默认套餐不影响已有客户。
@@ -741,7 +741,7 @@ client_heartbeat 继续沿用原请求和响应字段，新增 last_active_at（
 
 ## v0.5.53 密码与会话一致性
 
-`password` 使用有效 Bearer 与当前 device_id，old_password/new_password 必须为字符串；新密码 12–128 字节，不含 NUL。没有 Argon2id 的 PHP 环境使用兼容哈希算法，新密码最多 72 字节。成功响应仍为 `{"ok":true}`。服务端在同一事务中更新密码并撤销其他会话，保留当前有效会话；并发重置或授权失效时拒绝操作（401），原密码错误 403，格式错误 400。401 后重新登录，不自动重复提交改密请求。登录返回事务内读取的授权信息；API 1 及数据库结构不变。
+`password` 使用有效 Bearer 与当前 device_id，old_password/new_password 必须为字符串；新密码 9–128 字节，不含 NUL。没有 Argon2id 的 PHP 环境使用兼容哈希算法，新密码最多 72 字节。成功响应仍为 `{"ok":true}`。服务端在同一事务中更新密码并撤销其他会话，保留当前有效会话；并发重置或授权失效时拒绝操作（401），原密码错误 403，格式错误 400。401 后重新登录，不自动重复提交改密请求。登录返回事务内读取的授权信息；API 1 及数据库结构不变。
 
 
 ## v0.5.56 登录耗时优化与诊断
@@ -765,3 +765,8 @@ client_heartbeat 继续沿用原请求和响应字段，新增 last_active_at（
 ## v0.5.59 批量手机黑名单查询优化
 
 client_heartbeat.batch 最多 8 台手机的黑名单查询合并为一次数据库请求，仍逐项按标识类型核对手机指纹及历史已保存的摘要；未绑定但被拉黑的手机仍返回 blacklisted。保持返回顺序、设备额度、心跳写入及实际下载独立鉴权不变。不新增表或协议字段。数据库往返减少，生产实际耗时待测。
+
+
+## v0.5.61 密码最低长度调整
+
+新密码最少 9 字节；英文大小写、数字和符号可自由组合，不要求同时包含所有字符类别，不做强度评分。客户密码继续拒绝汉字，注册上限 72 字节，后台开户和改密上限 128 字节（无 Argon2id 时 72 字节）；拒绝 NUL，不截断密码。管理员安装和主管理员改密也调整为最低 9 字节。原有密码哈希、登录限流、自动生成随机密码、旧会话撤销规则保持不变。现有账号无需重置。客户端本地输入验证需同步更新。

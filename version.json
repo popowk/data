@@ -1,7 +1,7 @@
 {
   "name": "PhoneHub 授权管理",
-  "version": "0.5.60",
+  "version": "0.5.61",
   "channel": "stable",
   "released_at": "2026-12-01",
-  "notes": "授权状态、能力、配置和心跳返回当前套餐名称，兼容原有授权与自定义额度。"
+  "notes": "一次性签名通道迁移：原子发布 main 与 stable；后续正式签名只发布 stable，兼容 main PR/CI Ruleset 无绕过。更新器切换 stable.zip，增加本地 Git 发布回归测试。 同步将新密码最低长度调整为9位，不强制字符类别组合。 保留v0.5.60套餐名称返回功能。"
 }

@@ -855,6 +855,15 @@ if (phonehub_plan_label(null,[])!=='原有授权' ||
     phonehub_plan_label('ci-plan',['ci-plan'=>['label'=>'CI 测试套餐']])!=='CI 测试套餐' ||
     phonehub_plan_label('missing',[])!=='已停用或未知套餐')
     throw new RuntimeException('customer plan label lookup compatibility failed');
+foreach (['123456789','abcdefghi','ABCDEFGHI','Ab12!xyZ9','!@#$%^&*?'] as $allowedPassword) {
+    if (!password_verify($allowedPassword,password_hash_safe($allowedPassword)))
+        throw new RuntimeException('nine-byte password rejected or truncated');
+}
+foreach (['12345678',"12345678".chr(0)] as $invalidPassword) {
+    $rejected=false;
+    try {password_hash_safe($invalidPassword);} catch (RuntimeException $e) {$rejected=true;}
+    if (!$rejected) throw new RuntimeException('short or NUL password accepted');
+}
 $hash=password_hash_safe('test-secret-123456');
 if (!password_verify('test-secret-123456',$hash)) throw new RuntimeException('password hash failed');
 $pdo->prepare('INSERT INTO phonehub_users(username,password_hash,entitlements) VALUES(?,?,?)')->execute(['phonehub_ci_user',$hash,'["douyin"]']);

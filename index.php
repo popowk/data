@@ -456,7 +456,7 @@ $nav=[
 <div class="field"><label>客户账号</label><input name="username" required minlength="3" maxlength="64"></div>
 <div class="field" id="customer-create-password-field"><label for="customer-create-password">初始密码</label>
 <input id="customer-create-password" name="password" type="password" autocomplete="new-password"
-  minlength="12" maxlength="128" placeholder="留空自动生成，或输入 12–128 字节且不含中文的密码">
+  minlength="9" maxlength="128" placeholder="留空自动生成，或输入至少 9 位且不含中文的密码">
 <span class="footnote">留空自动生成；已有客户请使用“重置密码”。</span></div>
 <div class="field"><label>客户分组</label><select name="group_id"><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select></div>
 <div class="field"><label>到期时间（留空永久，北京时间）</label><input name="license_until" type="datetime-local" step="1"></div>
