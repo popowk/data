@@ -268,7 +268,7 @@ function release_package_overview(): void {
         <input id="pkg-history-filter" name="pkg_q" maxlength="32" pattern="[a-z0-9-]*"
           value="<?=h($pkgQ)?>" placeholder="筛选操作包 ID">
         <button type="submit" class="btn">筛选历史</button>
-        <span class="muted">共 <?=$pkgTotal?> 个版本；第 <?=$pkgPage?> / <?=$pkgPages?> 页</span>
+        <span class="muted">共 <?=$pkgTotal?> 个版本</span>
       </form>
       <div class="table-scroll package-summary-table"><table><thead><tr><th>包 ID</th><th>最新版本</th><th>当前可下载版本</th><th>版本总数</th><th>累计下载</th><th>近 30 天</th><th>最后下载</th></tr></thead><tbody>
         <?php foreach ($categories as $category=>$packages): ?>
@@ -335,7 +335,6 @@ function release_download_history_view(): void {
         <input id="operation-download-q" name="download_q" maxlength="64"
           value="<?=h($keyword)?>" placeholder="搜索客户或包 ID">
         <button class="btn" type="submit">查询</button>
-        <span class="muted">第 <?=$page?> / <?=$pages?> 页</span>
       </form>
       <div class="table-scroll"><table><thead><tr><th>下载时间（UTC）</th><th>客户账号</th><th>操作包 ID</th></tr></thead><tbody>
         <?php foreach($rows as $row): ?>
@@ -452,7 +451,6 @@ function release_admin_view(): void {
         <label for="release-history-filter">目标、渠道或版本号</label>
         <input id="release-history-filter" name="release_q" maxlength="48" value="<?=h($releaseQ)?>" placeholder="core / stable / 1.0.0">
         <button type="submit" class="btn">筛选版本</button>
-        <span class="muted">第 <?=$releasePage?> / <?=$releasePages?> 页</span>
       </form>
       <div class="table-scroll"><table><thead><tr><th>更新目标</th><th>渠道</th><th>版本</th><th>最低客户端</th><th>大小</th><th>状态</th><th>操作</th></tr></thead><tbody>
         <?php foreach($list as $x): ?><tr><td><?=h($x['platform'])?></td><td><?=h($x['channel'])?></td><td><b><?=h($x['version'])?></b></td><td><?=h($x['min_client'])?></td><td><?=number_format((int)$x['size_bytes']/1024/1024,2)?> MB</td><td><span class="pill <?=(int)$x['enabled']?'ok':'off'?>"><?=(int)$x['enabled']?'已发布':'已停用'?></span></td><td><button class="small-link" data-action="release-toggle" data-id="<?=(int)$x['id']?>"><?=(int)$x['enabled']?'暂停下载':'恢复下载'?></button>

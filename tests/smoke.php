@@ -769,6 +769,14 @@ if (strpos($bulkHtml,'bulk-option-toggle')===false || strpos($bulkHtml,'bulk-mem
     strpos($bulkHtml,'成员或原授权值变化时')===false ||
     strpos($bulkHtml,'分批任务')===false)
     throw new RuntimeException('redesigned group bulk form render failed');
+// Keep retired browser-only device panels out of the live CSS/JS and preserve
+// form-level destructive confirmation (the JS handler reads both locations).
+$adminJs=file_get_contents(APP_ROOT.'/assets/app.js');
+$adminCss=file_get_contents(APP_ROOT.'/assets/app.css');
+if (str_contains($adminJs,'data-device-tab') || str_contains($adminCss,'[data-device-panel]'))
+    throw new RuntimeException('retired browser device tabs still present');
+foreach (['form.dataset.confirmSubmit','submittingForms.has(form)','submittingForms.delete(form)'] as $guard)
+    if (!str_contains($adminJs,$guard)) throw new RuntimeException('admin form guard missing: '.$guard);
 // Device lists now load only the selected category; check each page separately.
 $_GET['device_tab']='computers';
 ob_start();feature_view('mobiles');$computerHtml=ob_get_clean();

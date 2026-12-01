@@ -2,6 +2,7 @@
   const $ = (selector, root=document) => root.querySelector(selector);
   const token = () => $('meta[name="csrf"]')?.content || '';
   let updateAvailable = false;
+  const submittingForms=new WeakSet();
   function showSecret({titleText,description,value,copyLabel,closeLabel,copiedMessage,copyError}) {
     const overlay=document.createElement('div');overlay.className='secret-overlay';
     const dialog=document.createElement('section');dialog.className='secret-dialog';
@@ -48,14 +49,14 @@
     return payload;
   }
   async function refreshContent() {
-    const root = $('#content'); if (!root) return;
+    const root = $('#content');
+    if (!root) throw new Error('页面内容不存在');
     const response=await fetch(location.href,{credentials:'same-origin',cache:'no-store'});
     if (!response.ok) throw new Error('页面数据获取失败');
     const doc = new DOMParser().parseFromString(await response.text(),'text/html');
     const updated = $('#content',doc);
-    if (updated) {
-      root.replaceWith(updated);
-    }
+    if (!updated) throw new Error('页面会话可能已失效');
+    if (root.isConnected) root.replaceWith(updated);
   }
   async function refreshAfterSuccess() {
     try { await refreshContent(); }
@@ -106,7 +107,10 @@
   document.addEventListener('submit',async event=>{
     const form=event.target.closest('form[data-ajax]');if (!form)return;
     event.preventDefault();
-    const confirmMessage=form.querySelector('[data-confirm-submit]')?.dataset.confirmSubmit;
+    if(submittingForms.has(form))return;
+    const confirmMessage=form.dataset.confirmSubmit ||
+      event.submitter?.dataset.confirmSubmit ||
+      form.querySelector('[data-confirm-submit]')?.dataset.confirmSubmit;
     const action=form.dataset.ajax;
     if(action==='account_save' && Number(form.elements.id?.value)>0) {
       const chosen=form.elements.opening_plan?.value||'';
@@ -115,7 +119,8 @@
         return;
     }
     if(action!=='group_bulk' && confirmMessage && !confirm(confirmMessage))return;
-    const submit=$('button[type="submit"],button:not([type])',form);
+    submittingForms.add(form);
+    const submit=event.submitter || $('button[type="submit"],button:not([type])',form);
     if(submit)submit.disabled=true;
     try {
       const fields=new FormData(form);
@@ -176,14 +181,17 @@
         await continueBulkJob(result.job_id);
         return;
       }
-      toast(result.message || '保存成功');
+      toast(result.message || '保存成功',!!result.file_cleanup_pending);
       // Reveal one-time credentials before refreshing page content. If the refresh
       // fails after the server committed the password reset, the secret must not be lost.
       if (result.password) showPassword(result.username || '客户', result.password);
       if (result.token) showAutomationToken(result.token,result.expires_at);
       await refreshAfterSuccess();
     } catch(err){toast(err.message,true);}
-    finally {if(submit)submit.disabled=false;}
+    finally {
+      submittingForms.delete(form);
+      if(submit)submit.disabled=false;
+    }
   });
   function openPlanEditor(data) {
     const panel=$('#plan-editor');
@@ -313,7 +321,7 @@
       catch(e){toast('套餐数据读取失败',true);}
       return;
     }
-    const trigger=event.target.closest('[data-action]');if(!trigger)return;
+    const trigger=event.target.closest('[data-action]');if(!trigger || trigger.disabled)return;
     const action=trigger.dataset.action, id=trigger.dataset.id;
     if (action==='bulk-job-resume') {
       const jobId=Number(trigger.dataset.jobId);
