@@ -328,7 +328,7 @@ try {
         // Lock the account before counting devices. All login requests for
         // this customer serialize here, so concurrent replacements cannot
         // create more authorized computers than the current quota.
-        $locked=client_sql('SELECT password_hash,enabled,license_until,device_limit FROM phonehub_users WHERE id=? FOR UPDATE',
+        $locked=client_sql('SELECT password_hash,enabled,license_until,device_limit,username,entitlements FROM phonehub_users WHERE id=? FOR UPDATE',
             [$account['id']])->fetch();
         if (!$locked || !(int)$locked['enabled'] ||
             !hash_equals((string)$locked['password_hash'],(string)$account['password_hash'])) {
@@ -398,8 +398,8 @@ try {
         }
         $pdo->commit();
         client_sql('DELETE FROM phonehub_login_attempts WHERE bucket=?',[$bucket]);
-        api_out(['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$account['username'],
-            'license_until'=>$locked['license_until'],'entitlements'=>json_decode($account['entitlements'],true),
+        api_out(['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$locked['username'],
+            'license_until'=>$locked['license_until'],'entitlements'=>json_decode($locked['entitlements'],true),
             'replaced_devices'=>$replacedDevices,
             'frequent_replacement'=>$frequentReplacement]);
     }
@@ -446,14 +446,28 @@ try {
         'expires_at'=>strtotime($session['expires_at'].' UTC'),
         'license_until'=>$session['license_until'],'entitlements'=>json_decode($session['entitlements'],true)]);
     if ($action==='password') {
-        $old=(string)($input['old_password']??'');$new=(string)($input['new_password']??'');
-        if (strlen($new)<12 || strlen($new)>128 || str_contains($new,chr(0))) api_error('新密码应为 12–128 字节，且不能含空字符');
+        $old=$input['old_password']??null;$new=$input['new_password']??null;
+        if (!is_string($old) || strlen($old)>256 || str_contains($old,chr(0)) ||
+            !is_string($new) || strlen($new)<12 || strlen($new)>128 || str_contains($new,chr(0)))
+            api_error('密码格式不正确，新密码应为 12–128 字节');
         if (preg_match('/\p{Han}/u',$new)) api_error('新密码不能包含中文');
+        // Verify the credential before hashing the replacement, then lock and
+        // revalidate both account and session to reject concurrent resets.
         $stored=client_sql('SELECT password_hash FROM phonehub_users WHERE id=?',[$userId])->fetchColumn();
-        if (!password_verify($old,(string)$stored)) api_error('原密码错误',403);
+        if (!is_string($stored) || !password_verify($old,$stored)) api_error('原密码错误',403);
         $newHash=api_password_hash($new);
+        $pdo->beginTransaction();
+        $account=client_sql('SELECT password_hash,enabled,license_until FROM phonehub_users WHERE id=? FOR UPDATE',[$userId])->fetch();
+        if (!$account || !(int)$account['enabled'] ||
+            ($account['license_until'] && strtotime($account['license_until'].' UTC')<=time()) ||
+            !hash_equals((string)$account['password_hash'],$stored) ||
+            !client_sql('SELECT id FROM phonehub_sessions WHERE user_id=? AND token_hash=? AND expires_at>UTC_TIMESTAMP() FOR UPDATE',[$userId,$tokenHash])->fetch()) {
+            $pdo->rollBack();
+            api_error('登录、密码或授权已失效，请重新登录',401);
+        }
         client_sql('UPDATE phonehub_users SET password_hash=? WHERE id=?',[$newHash,$userId]);
         client_sql('DELETE FROM phonehub_sessions WHERE user_id=? AND token_hash<>?',[$userId,$tokenHash]);
+        $pdo->commit();
         api_out(['ok'=>true]);
     }
     if ($action==='mobile_bind') {

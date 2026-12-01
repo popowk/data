@@ -1,6 +1,6 @@
 {
   "name": "PhoneHub 授权管理",
-  "version": "0.5.53",
+  "version": "0.5.55",
   "channel": "stable",
   "released_at": "2026-12-01",
   "notes": "公告新增未登录可见的公开发布范围，注册、登录、改密及后台创建客户时拒绝含中文的密码。"
