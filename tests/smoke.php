@@ -78,7 +78,7 @@ $legacyGroup=(int)$pdo->lastInsertId();
 $legacyInsert=$pdo->prepare("INSERT INTO phonehub_announcements(title,content,scope,group_id,enabled) VALUES('ci_legacy_announcement','legacy','group',?,1)");
 $legacyInsert->execute([$legacyGroup]);
 $legacyAnnouncement=(int)$pdo->lastInsertId();
-$pdo->exec("DELETE FROM phonehub_admin_migrations WHERE version=22");
+$pdo->exec("DELETE FROM phonehub_admin_migrations WHERE version>=22");
 migrate($pdo);
 $backfilled=(int)$pdo->query("SELECT COUNT(*) FROM phonehub_announcement_groups WHERE announcement_id=".$legacyAnnouncement." AND group_id=".$legacyGroup)->fetchColumn();
 if($backfilled!==1) throw new RuntimeException('legacy announcement group backfill failed');
