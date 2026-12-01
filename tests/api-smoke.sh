@@ -1480,4 +1480,22 @@ grep -q 'client_heartbeat' "$perfHtml"
 grep -q 'license_status' "$perfHtml"
 rm -f "$perfCookies" "$perfHtml"
 if grep -Fq "$TOKEN" /tmp/phonehub-ci-server.log; then echo 'Bearer leaked to timing logs' >&2; exit 10; fi
+# Client password changes use the same Argon2id/PASSWORD_DEFAULT fallback as registration.
+oldClientPassword='ci-api-old-password-123'
+newClientPassword='ci-api-new-password-456'
+passwordDevice='ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+php -r 'require "app/core.php";sql("INSERT INTO phonehub_users(username,password_hash,entitlements) VALUES(?,?,?)",["ci_api_password",password_hash_safe("ci-api-old-password-123"),"[]"]);'
+passwordLoginBody=$(printf '{"username":"ci_api_password","password":"%s","device_id":"%s"}' "$oldClientPassword" "$passwordDevice")
+passwordLogin=$(curl -fsS -X POST "$BASE""login" -H 'Content-Type: application/json' --data "$passwordLoginBody")
+TOKEN=$(TEST_LOGIN="$passwordLogin" python3 -c 'import os,json;x=json.loads(os.environ["TEST_LOGIN"]);assert x["ok"],x;print(x["token"])')
+passwordChangeBody=$(printf '{"device_id":"%s","old_password":"%s","new_password":"%s"}' "$passwordDevice" "$oldClientPassword" "$newClientPassword")
+passwordChanged=$(api password "$passwordChangeBody")
+TEST_RESPONSE="$passwordChanged" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert x["ok"],x'
+PASSWORD_USER='ci_api_password' NEW_PASSWORD="$newClientPassword" php -r 'require "app/core.php";$h=(string)sql("SELECT password_hash FROM phonehub_users WHERE username=?",[getenv("PASSWORD_USER")])->fetchColumn();if(!$h || $h===getenv("NEW_PASSWORD") || !password_verify(getenv("NEW_PASSWORD"),$h))exit(1);'
+oldPasswordLogin=$(curl -sS -X POST "$BASE""login" -H 'Content-Type: application/json' --data "$passwordLoginBody")
+TEST_RESPONSE="$oldPasswordLogin" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert not x["ok"],x'
+newPasswordLoginBody=$(printf '{"username":"ci_api_password","password":"%s","device_id":"%s"}' "$newClientPassword" "$passwordDevice")
+newPasswordLogin=$(curl -fsS -X POST "$BASE""login" -H 'Content-Type: application/json' --data "$newPasswordLoginBody")
+TEST_RESPONSE="$newPasswordLogin" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert x["ok"],x'
+echo 'PASS: client password change, new hash verification and old-password rejection'
 echo 'PASS: authenticated mobile/model/IMEI/phone ciphertext, phone and computer blacklist, authorization, logs and signed updates + automation'

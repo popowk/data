@@ -746,10 +746,13 @@ function phonehub_opening_plans(bool $activeOnly=true,?PDO $connection=null): ar
     }
     return $out;
 }
-function phonehub_plan_label(?string $code): string {
+function phonehub_plan_label(?string $code,?array $plans=null): string {
     if ($code===null || $code==='') return '原有授权';
     if ($code==='custom') return '自定义';
-    return phonehub_opening_plans(false)[$code]['label']??'已停用或未知套餐';
+    // List pages pass one preloaded template map so each customer row does not
+    // issue another SELECT. Other callers retain the original self-contained API.
+    $plans=$plans??phonehub_opening_plans(false);
+    return $plans[$code]['label']??'已停用或未知套餐';
 }
 function random_password(int $length=20): string {
     $characters='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#%+-';
