@@ -62,7 +62,7 @@ grep -q '系统维护' "$adminHtml"
 # Self registration: closed by default, server-side template, no privilege escalation.
 regBase='http://127.0.0.1:18765/api/phonehub.php?action='
 regDevice=$(printf '%064d' 7)
-regBody="{\"username\":\"ci_self_registered\",\"password\":\"ci-registration-pass-123\",\"device_id\":\"$regDevice\",\"device_limit\":99,\"ai_enabled\":1,\"entitlements\":[\"mcp\"]}"
+regBody="{\"username\":\"ci_self_registered\",\"password\":\"123456789\",\"device_id\":\"$regDevice\",\"device_limit\":99,\"ai_enabled\":1,\"entitlements\":[\"mcp\"]}"
 regStatus=$(curl -fsS -X POST "${regBase}registration_status" -H 'Content-Type: application/json' -d '{}')
 TEST_RESPONSE="$regStatus" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and not j["registration_enabled"],j'
 regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
@@ -72,13 +72,16 @@ regSave=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php
 TEST_RESPONSE="$regSave" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 regStatus=$(curl -fsS -X POST "${regBase}registration_status" -H 'Content-Type: application/json' -d '{}')
 TEST_RESPONSE="$regStatus" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["registration_enabled"]'
+shortRegBody="{\"username\":\"ci_short_password\",\"password\":\"12345678\",\"device_id\":\"$regDevice\"}"
+regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$shortRegBody")
+test "$regCode" = 400
 regHanBody="{\"username\":\"ci_han_password\",\"password\":\"Valid-length-漢字\",\"device_id\":\"$regDevice\"}"
 regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regHanBody")
 test "$regCode" = 400
 python3 -c 'import json;assert json.load(open("/tmp/ph-registration-result"))["error_code"]=="INVALID_REGISTRATION"'
 regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
 test "$regCode" = 201
-php -r 'require "app/core.php"; $u=sql("SELECT u.*,m.mobile_limit,m.opening_plan_code,p.device_limit AS plan_pc,p.mobile_limit AS plan_mobile FROM phonehub_users u JOIN phonehub_user_meta m ON m.user_id=u.id JOIN phonehub_plan_templates p ON p.plan_code=m.opening_plan_code WHERE u.username=?",["ci_self_registered"])->fetch(); if(!$u || !password_verify("ci-registration-pass-123",$u["password_hash"]) || (int)$u["device_limit"]!==(int)$u["plan_pc"] || (int)$u["mobile_limit"]!==(int)$u["plan_mobile"] || (int)$u["ai_enabled"]!==0 || json_decode($u["entitlements"],true)!==[]) exit(1);'
+php -r 'require "app/core.php"; $u=sql("SELECT u.*,m.mobile_limit,m.opening_plan_code,p.device_limit AS plan_pc,p.mobile_limit AS plan_mobile FROM phonehub_users u JOIN phonehub_user_meta m ON m.user_id=u.id JOIN phonehub_plan_templates p ON p.plan_code=m.opening_plan_code WHERE u.username=?",["ci_self_registered"])->fetch(); if(!$u || !password_verify("123456789",$u["password_hash"]) || (int)$u["device_limit"]!==(int)$u["plan_pc"] || (int)$u["mobile_limit"]!==(int)$u["plan_mobile"] || (int)$u["ai_enabled"]!==0 || json_decode($u["entitlements"],true)!==[]) exit(1);'
 regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
 test "$regCode" = 409
 for i in 1 2 3; do
@@ -197,7 +200,7 @@ policyBad=$(curl -sS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.ph
 TEST_RESPONSE="$policyBad" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 policySave=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=registration_save' --data-urlencode 'enabled=1' --data-urlencode "plan_code=$regPlan" --data-urlencode "group_id=$policyGroup" --data-urlencode 'license_days=7' --data-urlencode 'entitlements[]=douyin' --data-urlencode 'entitlements[]=mcp' --data-urlencode 'entitlements[]=mcp-codex' --data-urlencode 'ai_enabled=1' --data-urlencode 'ai_daily_limit=25')
 TEST_RESPONSE="$policySave" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
-policyBody="{\"username\":\"ci_policy_registered\",\"password\":\"ci-registration-pass-123\",\"device_id\":\"$regDevice\",\"group_id\":99999,\"license_days\":0,\"entitlements\":[\"skill\"],\"allow_client_ai_key\":1,\"ai_daily_limit\":5000}"
+policyBody="{\"username\":\"ci_policy_registered\",\"password\":\"123456789\",\"device_id\":\"$regDevice\",\"group_id\":99999,\"license_days\":0,\"entitlements\":[\"skill\"],\"allow_client_ai_key\":1,\"ai_daily_limit\":5000}"
 policyCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$policyBody")
 test "$policyCode" = 201
 POLICY_GROUP="$policyGroup" php -r 'require "app/core.php";$u=sql("SELECT u.*,m.group_id FROM phonehub_users u JOIN phonehub_user_meta m ON m.user_id=u.id WHERE u.username=?",["ci_policy_registered"])->fetch();if(!$u || (int)$u["group_id"]!==(int)getenv("POLICY_GROUP") || json_decode($u["entitlements"],true)!==["douyin","mcp","mcp-codex"] || (int)$u["ai_enabled"]!==1 || (int)$u["allow_client_ai_key"]!==0 || (int)$u["ai_daily_limit"]!==25 || abs(strtotime($u["license_until"]." UTC")-time()-604800)>30)exit(1);$id=$u["id"];sql("DELETE FROM phonehub_account_change_events WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_user_meta WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_users WHERE id=?",[$id]);'
@@ -404,7 +407,7 @@ if(str_contains($row[0]["changes_json"],getenv("CREATION_PASSWORD")) ||
 # cannot mutate passwords. Blank retains the random-password behavior above.
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=accounts' -o "$adminHtml"
 grep -q 'id="customer-create-password"' "$adminHtml"
-customInitialPassword='CI-chosen-Password-2026!'
+customInitialPassword='Ab12!xyZ9'
 chosenCreated=$(curl -sS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' \
  --data-urlencode "csrf=$CSRF" --data-urlencode 'action=account_save' \
  --data-urlencode 'username=ci_custom_password' --data-urlencode 'opening_plan=personal' \
@@ -417,7 +420,7 @@ $hash=sql("SELECT password_hash FROM phonehub_users WHERE username=?",["ci_custo
 if(!$hash || $hash===getenv("INITIAL_PASSWORD") || !password_verify(getenv("INITIAL_PASSWORD"),$hash))exit(10);
 '
 customLogin=$(curl -sS -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' \
- --data '{"username":"ci_custom_password","password":"CI-chosen-Password-2026!","device_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}')
+ --data '{"username":"ci_custom_password","password":"Ab12!xyZ9","device_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}')
 TEST_RESPONSE="$customLogin" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["username"]=="ci_custom_password",j'
 # Dashboard alerts and exact database-backed 80% quota filters. Fixtures
 # are isolated to the ephemeral CI database, never production accounts.
@@ -442,7 +445,7 @@ grep -q 'ci_open_plan_user' "$adminHtml"
 weakCreated=$(curl -sS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' \
  --data-urlencode "csrf=$CSRF" --data-urlencode 'action=account_save' \
  --data-urlencode 'username=ci_weak_pw' --data-urlencode 'opening_plan=personal' \
- --data-urlencode 'enabled=on' --data-urlencode 'password=short')
+ --data-urlencode 'enabled=on' --data-urlencode 'password=12345678')
 TEST_RESPONSE="$weakCreated" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert not j["ok"] and "密码长度" in j["error"],j'
 php -r 'require "app/core.php";if((int)sql("SELECT COUNT(*) FROM phonehub_users WHERE username=?",["ci_weak_pw"])->fetchColumn()!==0)exit(3);'
 php -r '
@@ -607,7 +610,7 @@ grep -qi '^cache-control: private, no-store' "$historyCsvHeaders"
 grep -q '开户套餐' "$historyCsv"
 grep -q 'ci_ai_owner' "$historyCsv"
 grep -q 'standard' "$historyCsv"
-if grep -q 'CI-chosen-Password-2026!' "$historyCsv"; then
+if grep -q 'Ab12!xyZ9' "$historyCsv"; then
  echo 'CSV leaked password' >&2;exit 1
 fi
 noCsv=$(curl -sS -b "$adminCookies" -o "$historyCsv" -w '%{http_code}'  'http://127.0.0.1:18765/index.php?view=account_history&user_id=0&export=csv')
@@ -1602,7 +1605,7 @@ rm -f "$perfCookies" "$perfHtml"
 if grep -Fq "$TOKEN" /tmp/phonehub-ci-server.log; then echo 'Bearer leaked to timing logs' >&2; exit 10; fi
 # Client password changes use the same Argon2id/PASSWORD_DEFAULT fallback as registration.
 oldClientPassword='ci-api-old-password-123'
-newClientPassword='ci-api-new-password-456'
+newClientPassword='abcdefghi'
 passwordDevice='ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
 php -r 'require "app/core.php";sql("INSERT INTO phonehub_users(username,password_hash,entitlements,device_limit) VALUES(?,?,?,2)",["ci_api_password",password_hash_safe("ci-api-old-password-123"),"[]"]);'
 passwordLoginBody=$(printf '{"username":"ci_api_password","password":"%s","device_id":"%s"}' "$oldClientPassword" "$passwordDevice")
@@ -1615,6 +1618,9 @@ passwordOtherToken=$(TEST_LOGIN="$passwordOtherLogin" python3 -c 'import os,json
 invalidPasswordBody=$(printf '{"device_id":"%s","old_password":"%s","new_password":[]}' "$passwordDevice" "$oldClientPassword")
 invalidPassword=$(curl -sS -X POST "$BASE""password" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" --data "$invalidPasswordBody")
 TEST_RESPONSE="$invalidPassword" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert not x["ok"],x'
+shortChangeBody=$(printf '{"device_id":"%s","old_password":"%s","new_password":"12345678"}' "$passwordDevice" "$oldClientPassword")
+shortChange=$(api password "$shortChangeBody")
+TEST_RESPONSE="$shortChange" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert not x["ok"],x'
 passwordChangeBody=$(printf '{"device_id":"%s","old_password":"%s","new_password":"%s"}' "$passwordDevice" "$oldClientPassword" "$newClientPassword")
 passwordChanged=$(api password "$passwordChangeBody")
 TEST_RESPONSE="$passwordChanged" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert x["ok"],x'
