@@ -314,8 +314,8 @@ function api_extra(string $action,array $input,array $session,int $userId): void
                 $response['batch']=api_heartbeat_batch($input['batch'],$session,$userId,$quota,$cloudFlags);
             }
             $response['last_active_at']=time();
+            $response['settings']['client_heartbeat_seconds']=120;
         }
-        $response['settings']['client_heartbeat_seconds']=120;
         api_out($response);
     }
     if ($action==='device_list') {
