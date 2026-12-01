@@ -135,7 +135,7 @@ comHandled=$(comAdmin --data-urlencode 'action=feedback_handle' --data-urlencode
 TEST_RESPONSE="$comHandled" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 COM_ID="$comFeedbackId" php -r 'require "app/core.php";$f=sql("SELECT username,handled_at,handled_note FROM phonehub_feedback WHERE id=?",[(int)getenv("COM_ID")])->fetch();if(!$f || $f["username"]!=="ci_self_registered" || !$f["handled_at"] || $f["handled_note"]!=="已联系客户，确认修复方案") exit(1);'
 comSearchHtml=$(mktemp)
-curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=communications&tab=feedback&q=CI%20%3Cscript%3Ealert' -o "$comSearchHtml"
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=communications&tab=feedback&status=all&q=CI%20%3Cscript%3Ealert' -o "$comSearchHtml"
 grep -q '处理备注' "$comSearchHtml"
 grep -q 'CI &lt;script&gt;alert(1)&lt;/script&gt; feedback' "$comSearchHtml"
 comReopen=$(comAdmin --data-urlencode 'action=feedback_reopen' --data-urlencode "id=$comFeedbackId")
