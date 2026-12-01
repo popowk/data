@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=24) return;
+        if ($ready>=25) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -561,6 +561,19 @@ function migrate(PDO $conn): void {
             $conn->exec("ALTER TABLE phonehub_sessions ADD INDEX idx_expiry_user_device(expires_at,user_id,device_id), ALGORITHM=INPLACE, LOCK=NONE");
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(24,UTC_TIMESTAMP())");
     }
+    if ($version < 25) {
+        // Date-first indexes make preview counts and bounded retention deletes
+        // range scans instead of full scans on growing event tables.
+        $hasIndex=static function(string $table,string $name) use ($conn): bool {
+            $stmt=$conn->prepare("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?");
+            $stmt->execute([$table,$name]);return (int)$stmt->fetchColumn()>0;
+        };
+        if (!$hasIndex('phonehub_client_logs','idx_client_logs_created_at_id'))
+            $conn->exec("ALTER TABLE phonehub_client_logs ADD INDEX idx_client_logs_created_at_id(created_at,id), ALGORITHM=INPLACE, LOCK=NONE");
+        if (!$hasIndex('phonehub_package_downloads','idx_downloaded_at_id'))
+            $conn->exec("ALTER TABLE phonehub_package_downloads ADD INDEX idx_downloaded_at_id(downloaded_at,id), ALGORITHM=INPLACE, LOCK=NONE");
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(25,UTC_TIMESTAMP())");
+    }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");
     }
@@ -633,7 +646,7 @@ function phonehub_role_can_action(string $role,string $action): bool {
         'group_create','group_delete','group_bulk','group_bulk_preview',
         'group_bulk_job_step','group_bulk_job_status','group_bulk_job_cancel',
         'release_publish','release_toggle','package_publish','package_toggle',
-        'scrcpy_url_save','main_program_url_save','ai_settings_save','cloud_features_save','logs_purge',
+        'scrcpy_url_save','main_program_url_save','ai_settings_save','cloud_features_save',
         'history_cleanup_preview','history_cleanup_apply','registration_save','announcement_save','announcement_toggle','feedback_handle','feedback_reopen',
         'update_check','update_diagnostics'
     ]);

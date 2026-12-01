@@ -41,7 +41,7 @@ if (!in_array('opening_plan_code',$metaColumns,true))
     throw new RuntimeException('opening plan migration missing');
 $planTable=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_plan_templates'")->fetchColumn();
 if($planTable!==1) throw new RuntimeException('plan migration table missing');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==24)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==25)
     throw new RuntimeException('latest schema migration version incorrect');
 $activityUserColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_users'")->fetchAll(PDO::FETCH_COLUMN);
 if(!in_array('last_active_at',$activityUserColumns,true)) throw new RuntimeException('customer last activity column missing');
@@ -64,7 +64,7 @@ if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resou
     throw new RuntimeException('scrcpy migration seeded duplicate rows');
 if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resource='main_program'")->fetchColumn()!==1)
     throw new RuntimeException('main program migration seeded duplicate rows');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==24)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==25)
     throw new RuntimeException('activity migration version incorrect');
 $announcementColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_announcements'")->fetchAll(PDO::FETCH_COLUMN);
 foreach(['pinned','starts_at','expires_at'] as $field) if(!in_array($field,$announcementColumns,true)) throw new RuntimeException('announcement column missing: '.$field);
@@ -85,7 +85,7 @@ if($backfilled!==1) throw new RuntimeException('legacy announcement group backfi
 $pdo->exec("DELETE FROM phonehub_announcement_groups WHERE announcement_id=".$legacyAnnouncement);
 $pdo->exec("DELETE FROM phonehub_announcements WHERE id=".$legacyAnnouncement);
 $pdo->exec("DELETE FROM phonehub_groups WHERE id=".$legacyGroup);
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==24)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==25)
     throw new RuntimeException('activity migration idempotence failed');
 $packageDownloadIndex=$pdo->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS
     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_package_downloads' AND INDEX_NAME='idx_package_date'
@@ -95,6 +95,14 @@ $sessionActivityIndex=$pdo->query("SELECT COLUMN_NAME FROM information_schema.ST
     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_sessions' AND INDEX_NAME='idx_expiry_user_device'
     ORDER BY SEQ_IN_INDEX")->fetchAll(PDO::FETCH_COLUMN);
 if($sessionActivityIndex!==['expires_at','user_id','device_id']) throw new RuntimeException('active computer composite index missing');
+$clientLogCleanupIndex=$pdo->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_client_logs' AND INDEX_NAME='idx_client_logs_created_at_id'
+    ORDER BY SEQ_IN_INDEX")->fetchAll(PDO::FETCH_COLUMN);
+if($clientLogCleanupIndex!==['created_at','id']) throw new RuntimeException('client log cleanup date index missing');
+$downloadCleanupIndex=$pdo->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_package_downloads' AND INDEX_NAME='idx_downloaded_at_id'
+    ORDER BY SEQ_IN_INDEX")->fetchAll(PDO::FETCH_COLUMN);
+if($downloadCleanupIndex!==['downloaded_at','id']) throw new RuntimeException('package download cleanup date index missing');
 $statsPackage='ci-package-stats';$statsOther='ci-package-stats-other';
 $downloadInsert=$pdo->prepare("INSERT INTO phonehub_package_downloads(user_id,package_id,device_id,downloaded_at) VALUES(1,?,?,?)");
 $downloadInsert->execute([$statsPackage,str_repeat('a',64),gmdate('Y-m-d H:i:s')]);
@@ -228,7 +236,7 @@ foreach (['admin','viewer','not_a_role'] as $role)
         if (phonehub_role_can_action($role,$action))
             throw new RuntimeException('staff operator can use '.$action);
 foreach (['global','admin','viewer','not_a_role'] as $role)
-    foreach (['signing_generate','signing_activate','backup_key_generate','update_apply',
+    foreach (['signing_generate','signing_activate','backup_key_generate','update_apply','logs_purge',
         'admin_create','admin_role_change','automation_token_rotate',
         'automation_release_approve','owner_password','device_reveal'] as $action)
         if (phonehub_role_can_action($role,$action))
@@ -237,7 +245,7 @@ foreach (['account_save','plan_save','plan_toggle','mobile_revoke',
     'device_blacklist_add','mobile_blacklist','mobile_unblacklist'] as $action)
     if (!phonehub_role_can_action('admin',$action))
         throw new RuntimeException('ordinary admin missing '.$action);
-foreach (['release_publish','release_toggle','package_publish','package_toggle','logs_purge',
+foreach (['release_publish','release_toggle','package_publish','package_toggle',
     'cloud_features_save','update_check','update_diagnostics','group_bulk','ai_settings_save','main_program_url_save'] as $action)
     if (!phonehub_role_can_action('global',$action))
         throw new RuntimeException('global admin missing '.$action);
