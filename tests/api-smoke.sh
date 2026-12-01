@@ -458,7 +458,7 @@ TEST_RESPONSE="$globalMain" python3 -c 'import os,json;j=json.loads(os.environ["
 globalScrcpy=$(curl -sS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=scrcpy_url_save' --data-urlencode 'download_url=https://down.tmd.pet/scrcpy/scrcpy-win64-v5.0.1.zip')
 TEST_RESPONSE="$globalScrcpy" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j'
 # Sensitive owner functions must remain inaccessible even to global admins.
-for action in admin_create admin_role_change backup_key_generate update_apply signing_generate automation_token_create automation_token_revoke automation_token_rotate automation_release_approve automation_release_reject release_delete release_cleanup_preview release_cleanup_apply; do
+for action in admin_create admin_role_change backup_key_generate update_apply signing_generate automation_token_create automation_token_revoke automation_token_rotate automation_release_approve automation_release_reject release_delete release_cleanup_preview release_cleanup_apply logs_purge; do
   status=$(curl -sS -b "$globalCookies" -o "$globalHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode "action=$action")
   test "$status" = 403 || { echo "global POST allowed $action ($status)" >&2; exit 1; }
 done
@@ -917,6 +917,12 @@ $user=sql("SELECT id FROM phonehub_users WHERE username=?",["phonehub_ci_user"])
 $stmt=db()->prepare("INSERT INTO phonehub_computer_replacement_events(user_id,replaced_count,created_at) VALUES(?,1,?)");
 for($i=0;$i<505;$i++)$stmt->execute([$user,"2020-01-01 00:00:00"]);
 $stmt->execute([$user,gmdate("Y-m-d H:i:s")]);
+$logs=db()->prepare("INSERT INTO phonehub_client_logs(user_id,device_id,level,event,message,created_at) VALUES(?,?,?,?,?,?)");
+for($i=0;$i<505;$i++)$logs->execute([$user,str_repeat("a",64),"INFO","ci_old","old log","2020-01-01 00:00:00"]);
+$logs->execute([$user,str_repeat("a",64),"INFO","ci_new","new log",gmdate("Y-m-d H:i:s")]);
+$downloads=db()->prepare("INSERT INTO phonehub_package_downloads(user_id,package_id,device_id,downloaded_at) VALUES(?,?,?,?)");
+for($i=0;$i<505;$i++)$downloads->execute([$user,"ci-cleanup",str_repeat("b",64),"2020-01-01 00:00:00"]);
+$downloads->execute([$user,"ci-cleanup",str_repeat("b",64),gmdate("Y-m-d H:i:s")]);
 '
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=update' -o "$adminHtml"
 grep -q '历史记录清理' "$adminHtml"
@@ -935,6 +941,26 @@ $old=(int)sql("SELECT COUNT(*) FROM phonehub_computer_replacement_events WHERE c
 $new=(int)sql("SELECT COUNT(*) FROM phonehub_computer_replacement_events WHERE created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY)")->fetchColumn();
 $users=(int)sql("SELECT COUNT(*) FROM phonehub_users WHERE username=?",["phonehub_ci_user"])->fetchColumn();
 if($old!==5 || $new<1 || $users!==1)exit(8);
+'
+for spec in 'client_logs 30' 'package_downloads 90'; do
+  read -r kind days <<< "$spec"
+  preview=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=history_cleanup_preview' --data-urlencode "kind=$kind" --data-urlencode "days=$days")
+  TEST_RESPONSE="$preview" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["eligible"]>=505 and j["batch_limit"]==500,j'
+  p_at=$(TEST_RESPONSE="$preview" python3 -c 'import os,json;print(json.loads(os.environ["TEST_RESPONSE"])["preview_at"])')
+  p_count=$(TEST_RESPONSE="$preview" python3 -c 'import os,json;print(json.loads(os.environ["TEST_RESPONSE"])["preview_count"])')
+  p_token=$(TEST_RESPONSE="$preview" python3 -c 'import os,json;print(json.loads(os.environ["TEST_RESPONSE"])["preview_token"])')
+  applied=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=history_cleanup_apply' --data-urlencode "kind=$kind" --data-urlencode "days=$days" --data-urlencode "preview_at=$p_at" --data-urlencode "preview_count=$p_count" --data-urlencode "preview_token=$p_token")
+  TEST_RESPONSE="$applied" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["removed"]==500 and j["remaining"]>=5,j'
+done
+php -r '
+require "app/core.php";
+$oldLogs=(int)sql("SELECT COUNT(*) FROM phonehub_client_logs WHERE event=?",["ci_old"])->fetchColumn();
+$newLogs=(int)sql("SELECT COUNT(*) FROM phonehub_client_logs WHERE event=?",["ci_new"])->fetchColumn();
+$oldDownloads=(int)sql("SELECT COUNT(*) FROM phonehub_package_downloads WHERE package_id=? AND downloaded_at=?",["ci-cleanup","2020-01-01 00:00:00"])->fetchColumn();
+$newDownloads=(int)sql("SELECT COUNT(*) FROM phonehub_package_downloads WHERE package_id=? AND downloaded_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY)",["ci-cleanup"])->fetchColumn();
+if($oldLogs!==5 || $newLogs!==1 || $oldDownloads!==5 || $newDownloads!==1)exit(9);
+sql("DELETE FROM phonehub_client_logs WHERE event IN (?,?)",["ci_old","ci_new"]);
+sql("DELETE FROM phonehub_package_downloads WHERE package_id=?",["ci-cleanup"]);
 '
 echo 'CI HTTP smoke: hidden password POST, grouped device revoke and searchable pagination'
 clientAccountId=$(php -r 'require "app/core.php";echo sql("SELECT id FROM phonehub_users WHERE username=?",["phonehub_ci_user"])->fetchColumn();')

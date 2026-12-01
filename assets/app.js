@@ -432,7 +432,6 @@
       'automation-token-rotate':['automation_token_rotate',{id},true],
       'automation-release-approve':['automation_release_approve',{id},true],
       'automation-release-reject':['automation_release_reject',{id},true],
-      'logs-purge':['logs_purge',{days:30},true],
 
     };
     if(!map[action])return;

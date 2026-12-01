@@ -385,7 +385,7 @@ function phonehub_history_cleanup_action(string $action): never {
         if ($current!==$count) throw new RuntimeException('待清理数量已变化，请重新预览');
         // This deliberately processes 500 rows per confirmed action rather
         // than a table-wide DELETE that can lock production for a long time.
-        $removed=$current>0 ? sql("DELETE FROM $table WHERE $date < ? ORDER BY id ASC LIMIT 500",
+        $removed=$current>0 ? sql("DELETE FROM $table WHERE $date < ? ORDER BY $date ASC,id ASC LIMIT 500",
             [$confirmedCutoff])->rowCount() : 0;
         audit('history_cleanup',"$kind days=$days removed=$removed");
         json_response(['ok'=>true,'removed'=>$removed,'remaining'=>max(0,$current-$removed),

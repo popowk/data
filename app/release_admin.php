@@ -172,13 +172,6 @@ function release_admin_action(string $action): never {
     if ($action==='package_toggle') {
         json_response(['ok'=>true]+operation_package_toggle((int)($_POST['id']??0)));
     }
-    if ($action==='logs_purge') {
-        $days=(int)($_POST['days']??30);
-        if ($days<7 || $days>365) throw new RuntimeException('日志保留天数应为 7–365');
-        $count=sql('DELETE FROM phonehub_client_logs WHERE created_at<DATE_SUB(UTC_TIMESTAMP(), INTERVAL '.$days.' DAY)')->rowCount();
-        audit('logs_purge','older_than='.$days.' days, removed='.$count);
-        json_response(['ok'=>true,'message'=>'已删除 '.$count.' 条过期日志']);
-    }
     throw new RuntimeException('未知发布管理操作');
 }
 /**
