@@ -73,6 +73,58 @@ function api_password_hash(string $password): string {
     if (!is_string($hash) || $hash==='') api_error('服务器密码哈希功能暂不可用',503);
     return $hash;
 }
+function api_announcements(array $input,?int $userId=null): never {
+    $sort=$input['sort']??'id';
+    if (!in_array($sort,['id','pinned'],true)) api_error('公告排序参数无效');
+    $sortPinned=$sort==='pinned';
+    $cursor=$input['cursor']??null;$legacyCursor=$input['before_id']??null;
+    if ($cursor!==null && $legacyCursor!==null) api_error('分页参数不能混用');
+    if ($sortPinned && $legacyCursor!==null) api_error('置顶排序请使用 cursor 分页');
+    $query="SELECT a.id,a.title,a.content,a.revision,a.pinned,a.starts_at,a.expires_at,a.created_at,a.updated_at
+        FROM phonehub_announcements a";
+    $params=[];
+    $scope="a.scope='public'";
+    if ($userId!==null) {
+        // Membership is resolved from the authenticated account.
+        $params[]=$userId;
+        $query.=" LEFT JOIN phonehub_user_meta m ON m.user_id=? LEFT JOIN phonehub_groups g ON g.id=m.group_id";
+        $scope="(a.scope IN ('public','global') OR (a.scope='group' AND (
+            EXISTS(SELECT 1 FROM phonehub_announcement_groups ag WHERE ag.announcement_id=a.id AND ag.group_id=m.group_id)
+            OR (NOT EXISTS(SELECT 1 FROM phonehub_announcement_groups ag0 WHERE ag0.announcement_id=a.id) AND a.group_id=g.id)
+        )))";
+    }
+    $query.=" WHERE a.enabled=1 AND (a.starts_at IS NULL OR a.starts_at<=UTC_TIMESTAMP())
+        AND (a.expires_at IS NULL OR a.expires_at>UTC_TIMESTAMP()) AND ".$scope;
+    if ($sortPinned) {
+        if ($cursor!==null) {
+            if (!is_string($cursor) || strlen($cursor)>80) api_error('分页参数无效');
+            $decoded=base64_decode(strtr($cursor,'-_','+/').str_repeat('=',(4-strlen($cursor)%4)%4),true);
+            if (!is_string($decoded) || !preg_match('/^([01]):([1-9][0-9]{0,18})$/D',$decoded,$mCursor))
+                api_error('分页参数无效');
+            $cursorId=filter_var($mCursor[2],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if ($cursorId===false) api_error('分页参数无效');
+            $pin=(int)$mCursor[1];$query.=' AND (a.pinned<? OR (a.pinned=? AND a.id<?))';
+            array_push($params,$pin,$pin,$cursorId);
+        }
+    } elseif ($legacyCursor!==null) {
+        if (!is_int($legacyCursor) || $legacyCursor<1) api_error('分页参数无效');
+        $query.=' AND a.id<?';$params[]=$legacyCursor;
+    } elseif ($cursor!==null) api_error('请使用置顶排序分页模式');
+    $order=$sortPinned?'a.pinned DESC,a.id DESC':'a.id DESC';
+    $rows=client_sql($query.' ORDER BY '.$order.' LIMIT 51',$params)->fetchAll();
+    $more=count($rows)>50;
+    if ($more) array_pop($rows);
+    foreach ($rows as &$row) {
+        $row['id']=(int)$row['id'];$row['revision']=(int)$row['revision'];$row['pinned']=(bool)$row['pinned'];
+        $row['starts_at']=$row['starts_at']?strtotime($row['starts_at'].' UTC'):null;
+        $row['expires_at']=$row['expires_at']?strtotime($row['expires_at'].' UTC'):null;
+        $row['created_at']=strtotime($row['created_at'].' UTC');$row['updated_at']=strtotime($row['updated_at'].' UTC');
+    }
+    unset($row);
+    $last=$more?$rows[count($rows)-1]:null;
+    $nextCursor=$sortPinned && $last?rtrim(strtr(base64_encode(((int)$last['pinned']).':'.(int)$last['id']),'+/','-_'),'='):null;
+    api_out(['ok'=>true,'announcements'=>$rows,'next_before_id'=>$more?$last['id']:null,'next_cursor'=>$nextCursor]);
+}
 try {
     $action=(string)($_GET['action']??'health');
     if (in_array($action,['scrcpy_download','main_program_download'],true)) {
@@ -103,7 +155,9 @@ try {
         // Re-read current database value before issuing 304: stale client ETags
         // are not considered valid once an administrator changes the URL.
         $ifNoneMatch=trim((string)($_SERVER['HTTP_IF_NONE_MATCH']??''));
-        if ($ifNoneMatch!=='' && in_array($etag,array_map('trim',explode(',',$ifNoneMatch)),true)) {
+        // If-None-Match uses weak comparison. An edge proxy may add W/ to the response tag.
+        $validators=array_map(static fn(string $tag): string => preg_replace('~^W/~','',trim($tag)),explode(',',$ifNoneMatch));
+        if ($ifNoneMatch==='*' || in_array($etag,$validators,true)) {
             http_response_code(304);
             exit;
         }
@@ -155,6 +209,7 @@ try {
     if (!is_file(dirname(__DIR__).'/app/devices.php'))
         api_out(['ok'=>false,'error'=>'服务器升级不完整：缺少设备安全模块，请联系管理员补齐更新文件','error_code'=>'SERVER_MODULE_MISSING'],503);
     require_once dirname(__DIR__).'/app/devices.php';
+    if ($action==='public_announcements') api_announcements($input);
     if ($action==='registration_status') {
         $policy=client_sql('SELECT r.enabled,p.plan_code FROM phonehub_registration_settings r
             LEFT JOIN phonehub_plan_templates p ON p.plan_code=r.plan_code AND p.enabled=1
@@ -170,6 +225,8 @@ try {
             !is_string($password) || strlen($password)<12 || strlen($password)>72 || str_contains($password,chr(0)) ||
             !is_string($device) || !preg_match('/^[a-f0-9]{64}$/D',$device))
             api_out(['ok'=>false,'error'=>'注册信息格式不正确','error_code'=>'INVALID_REGISTRATION'],400);
+        if (preg_match('/\p{Han}/u',$password))
+            api_out(['ok'=>false,'error'=>'密码不能包含中文','error_code'=>'INVALID_REGISTRATION'],400);
         // Serialize registration with policy updates and template disabling.
         // No client-provided plan, quotas, expiry or entitlements are trusted.
         $pdo->beginTransaction();
@@ -254,6 +311,7 @@ try {
         $device=(string)($input['device_id']??'');
         if (!preg_match('/^[a-zA-Z0-9_-]{3,64}$/D',$name) || !preg_match('/^[a-f0-9]{64}$/D',$device) || strlen($password)>256)
             api_error('登录信息格式不正确');
+        if (preg_match('/\p{Han}/u',$password)) api_error('密码不能包含中文。如需重置旧密码，请联系管理员。');
         $bucket=hash('sha256',strtolower($name).'|'.($_SERVER['REMOTE_ADDR']??''));
         $loginAuthStarted=hrtime(true);
         // Only prune this bucket on the latency-sensitive login path. The
@@ -372,55 +430,7 @@ try {
     }
     api_perf_phase('auth',$authStarted);
     $userId=(int)$session['user_id'];
-    if ($action==='announcements') {
-        // Scope comes only from the currently authenticated account, never the request.
-        $sort=$input['sort']??'id';
-        if (!in_array($sort,['id','pinned'],true)) api_error('公告排序参数无效');
-        $sortPinned=$sort==='pinned';
-        $cursor=$input['cursor']??null;$legacyCursor=$input['before_id']??null;
-        if ($cursor!==null && $legacyCursor!==null) api_error('分页参数不能混用');
-        if ($sortPinned && $legacyCursor!==null) api_error('置顶排序请使用 cursor 分页');
-        $params=[$userId];
-        $query="SELECT a.id,a.title,a.content,a.revision,a.pinned,a.starts_at,a.expires_at,a.created_at,a.updated_at
-            FROM phonehub_announcements a
-            LEFT JOIN phonehub_user_meta m ON m.user_id=?
-            LEFT JOIN phonehub_groups g ON g.id=m.group_id
-            WHERE a.enabled=1 AND (a.starts_at IS NULL OR a.starts_at<=UTC_TIMESTAMP())
-              AND (a.expires_at IS NULL OR a.expires_at>UTC_TIMESTAMP())
-              AND (a.scope='global' OR (a.scope='group' AND (
-                EXISTS(SELECT 1 FROM phonehub_announcement_groups ag WHERE ag.announcement_id=a.id AND ag.group_id=m.group_id)
-                OR (NOT EXISTS(SELECT 1 FROM phonehub_announcement_groups ag0 WHERE ag0.announcement_id=a.id) AND a.group_id=g.id)
-              )))";
-        if ($sortPinned) {
-            if ($cursor!==null) {
-                if (!is_string($cursor) || strlen($cursor)>80) api_error('分页参数无效');
-                $decoded=base64_decode(strtr($cursor,'-_','+/').str_repeat('=',(4-strlen($cursor)%4)%4),true);
-                if (!is_string($decoded) || !preg_match('/^([01]):([1-9][0-9]{0,18})$/D',$decoded,$mCursor))
-                    api_error('分页参数无效');
-                $cursorId=filter_var($mCursor[2],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-                if ($cursorId===false) api_error('分页参数无效');
-                $pin=(int)$mCursor[1];$query.=' AND (a.pinned<? OR (a.pinned=? AND a.id<?))';
-                array_push($params,$pin,$pin,$cursorId);
-            }
-        } elseif ($legacyCursor!==null) {
-            if (!is_int($legacyCursor) || $legacyCursor<1) api_error('分页参数无效');
-            $query.=' AND a.id<?';$params[]=$legacyCursor;
-        } elseif ($cursor!==null) api_error('请使用置顶排序分页模式');
-        $order=$sortPinned?'a.pinned DESC,a.id DESC':'a.id DESC';
-        $rows=client_sql($query.' ORDER BY '.$order.' LIMIT 51',$params)->fetchAll();
-        $more=count($rows)>50;
-        if ($more) array_pop($rows);
-        foreach ($rows as &$row) {
-            $row['id']=(int)$row['id'];$row['revision']=(int)$row['revision'];$row['pinned']=(bool)$row['pinned'];
-            $row['starts_at']=$row['starts_at']?strtotime($row['starts_at'].' UTC'):null;
-            $row['expires_at']=$row['expires_at']?strtotime($row['expires_at'].' UTC'):null;
-            $row['created_at']=strtotime($row['created_at'].' UTC');$row['updated_at']=strtotime($row['updated_at'].' UTC');
-        }
-        unset($row);
-        $last=$more?$rows[count($rows)-1]:null;
-        $nextCursor=$sortPinned && $last?rtrim(strtr(base64_encode(((int)$last['pinned']).':'.(int)$last['id']),'+/','-_'),'='):null;
-        api_out(['ok'=>true,'announcements'=>$rows,'next_before_id'=>$more?$last['id']:null,'next_cursor'=>$nextCursor]);
-    }
+    if ($action==='announcements') api_announcements($input,$userId);
     if ($action==='feedback_submit') {
         $raw=$input['content']??null;
         if (!is_string($raw) || strlen($raw)>8000 || !preg_match('//u',$raw))
@@ -453,6 +463,7 @@ try {
         if (!is_string($old) || strlen($old)>256 || str_contains($old,chr(0)) ||
             !is_string($new) || strlen($new)<12 || strlen($new)>128 || str_contains($new,chr(0)))
             api_error('密码格式不正确，新密码应为 12–128 字节');
+        if (preg_match('/\p{Han}/u',$new)) api_error('新密码不能包含中文');
         // Verify the credential before hashing the replacement, then lock and
         // revalidate both account and session to reject concurrent resets.
         $stored=client_sql('SELECT password_hash FROM phonehub_users WHERE id=?',[$userId])->fetchColumn();

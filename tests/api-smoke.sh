@@ -23,6 +23,8 @@ etag=$(awk 'tolower($1)=="etag:" {gsub(/\\r/,"",$2);print $2}' "$scrcpyHeaders")
 test -n "$etag"
 unchanged=$(curl -sS -H "If-None-Match: $etag" -o "$scrcpyBody" -w '%{http_code}' "$scrcpyPath")
 test "$unchanged" = 304 || { echo "scrcpy conditional GET did not return 304 ($unchanged)" >&2;exit 1; }
+weakScrcpy=$(curl -sS -H "If-None-Match: W/$etag" -o "$scrcpyBody" -w '%{http_code}' "$scrcpyPath")
+test "$weakScrcpy" = 304
 methodRejected=$(curl -sS -X POST -o "$scrcpyBody" -w '%{http_code}' "$scrcpyPath")
 test "$methodRejected" = 405 || { echo "scrcpy POST unexpectedly allowed" >&2;exit 1; }
 rm -f "$scrcpyBody" "$scrcpyHeaders"
@@ -37,6 +39,10 @@ mainEtag=$(awk 'tolower($1)=="etag:" {gsub(/\r/,"",$2);print $2}' "$mainHeaders"
 test -n "$mainEtag"
 unchangedMain=$(curl -sS -H "If-None-Match: $mainEtag" -o "$mainBody" -w '%{http_code}' "$mainPath")
 test "$unchangedMain" = 304 || { echo "main program conditional GET returned $unchangedMain" >&2;exit 1; }
+weakMain=$(curl -sS -H "If-None-Match: \"different-tag\", W/$mainEtag" -o "$mainBody" -w '%{http_code}' "$mainPath")
+test "$weakMain" = 304
+existingMain=$(curl -sS -H 'If-None-Match: *' -o "$mainBody" -w '%{http_code}' "$mainPath")
+test "$existingMain" = 304
 wrongMainMethod=$(curl -sS -X POST -o "$mainBody" -w '%{http_code}' "$mainPath")
 test "$wrongMainMethod" = 405 || { echo "main program POST unexpectedly allowed" >&2;exit 1; }
 rm -f "$mainBody" "$mainHeaders"
@@ -66,6 +72,10 @@ regSave=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php
 TEST_RESPONSE="$regSave" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 regStatus=$(curl -fsS -X POST "${regBase}registration_status" -H 'Content-Type: application/json' -d '{}')
 TEST_RESPONSE="$regStatus" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["registration_enabled"]'
+regHanBody="{\"username\":\"ci_han_password\",\"password\":\"Valid-length-漢字\",\"device_id\":\"$regDevice\"}"
+regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regHanBody")
+test "$regCode" = 400
+python3 -c 'import json;assert json.load(open("/tmp/ph-registration-result"))["error_code"]=="INVALID_REGISTRATION"'
 regCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$regBody")
 test "$regCode" = 201
 php -r 'require "app/core.php"; $u=sql("SELECT u.*,m.mobile_limit,m.opening_plan_code,p.device_limit AS plan_pc,p.mobile_limit AS plan_mobile FROM phonehub_users u JOIN phonehub_user_meta m ON m.user_id=u.id JOIN phonehub_plan_templates p ON p.plan_code=m.opening_plan_code WHERE u.username=?",["ci_self_registered"])->fetch(); if(!$u || !password_verify("ci-registration-pass-123",$u["password_hash"]) || (int)$u["device_limit"]!==(int)$u["plan_pc"] || (int)$u["mobile_limit"]!==(int)$u["plan_mobile"] || (int)$u["ai_enabled"]!==0 || json_decode($u["entitlements"],true)!==[]) exit(1);'
@@ -160,6 +170,22 @@ comFeedback=$(comApi feedback_submit "$comBody")
 TEST_RESPONSE="$comFeedback" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["error_code"]=="FEEDBACK_RATE_LIMIT",j'
 comUnauthorized=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${regBase}announcements" -H 'Content-Type: application/json' -d "{}")
 test "$comUnauthorized" = 401
+comPublic=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI public' --data-urlencode 'content=Guest can read this' --data-urlencode 'scope=public' --data-urlencode 'enabled=1')
+TEST_RESPONSE="$comPublic" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI public draft' --data-urlencode 'content=Still a draft' --data-urlencode 'scope=public' >/dev/null
+comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI public expired' --data-urlencode 'content=Already expired' --data-urlencode 'scope=public' --data-urlencode 'expires_at=2020-01-01T00:00' --data-urlencode 'enabled=1' >/dev/null
+comAdmin --data-urlencode 'action=announcement_toggle' --data-urlencode "id=$comGroupId" --data-urlencode 'enabled=1' >/dev/null
+comGuest=$(curl -fsS -X POST "${regBase}public_announcements" -H 'Content-Type: application/json' -d "{\"group_id\":$comGroup2}")
+TEST_RESPONSE="$comGuest" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and [(x["title"],x["content"]) for x in j["announcements"]]==[("CI public","Guest can read this")],j'
+comList=$(comApi announcements "{\"device_id\":\"$regDevice\"}")
+TEST_RESPONSE="$comList" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert {"CI public","CI group","CI newest global"}<={x["title"] for x in j["announcements"]},j'
+php -r 'require "app/core.php";sql("UPDATE phonehub_users SET password_hash=? WHERE username=?",[password_hash_safe("Legacy-中文-12345"),"ci_self_registered"]);'
+badLogin=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${regBase}login" -H 'Content-Type: application/json' -d "{\"username\":\"ci_self_registered\",\"password\":\"Legacy-中文-12345\",\"device_id\":\"$regDevice\"}")
+test "$badLogin" = 400
+badChange=$(comApi password "{\"device_id\":\"$regDevice\",\"old_password\":\"Legacy-中文-12345\",\"new_password\":\"New-password-中文\"}")
+TEST_RESPONSE="$badChange" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert not j["ok"] and "中文" in j["error"],j'
+goodChange=$(comApi password "{\"device_id\":\"$regDevice\",\"old_password\":\"Legacy-中文-12345\",\"new_password\":\"Valid-new-password-123\"}")
+TEST_RESPONSE="$goodChange" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=communications' -o "$comHtml"
 grep -q 'CI edited' "$comHtml"
 rm -f "$comHtml"
