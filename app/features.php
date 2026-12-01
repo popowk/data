@@ -778,7 +778,7 @@ function feature_view(string $view,bool $embedded=false): void {
         $groups=sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=g.id) AS cnt FROM phonehub_groups g ORDER BY name')->fetchAll();
         ?>
         <?php if (!$embedded): ?>
-        <div class="page-title"><div><h1>分组批量配置</h1><p>选择分组和要修改的字段。</p></div><a class="btn" href="?view=groups">返回客户分组</a></div>
+        <div class="page-title"><div><h1>分组批量配置</h1></div><a class="btn" href="?view=groups">返回客户分组</a></div>
         <?php else: ?>
         <div class="page-title" id="group-bulk"><div><h2>批量授权</h2><p>先预览，再确认。</p></div><a class="btn" href="#group-list">返回分组列表</a></div>
         <?php endif ?>
@@ -959,7 +959,7 @@ function feature_view(string $view,bool $embedded=false): void {
           </form>
         </div>
         <div class="card">
-          <div class="card-head"><h2>日志列表</h2><span class="count">匹配 <?=number_format($total)?> 条 · 第 <?=$page?> / <?=$pages?> 页（每页 50 条）</span></div>
+          <div class="card-head"><h2>日志列表</h2><span class="count">匹配 <?=number_format($total)?> 条 · 每页 50 条</span></div>
           <div class="table-scroll"><table><thead><tr>
           <th>时间（北京时间）</th><th>客户</th><th>级别</th><th>事件</th><th>内容（最多 2000 字）</th>
           </tr></thead><tbody>
