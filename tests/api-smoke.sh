@@ -1514,7 +1514,7 @@ php -r 'require "app/core.php";sql("INSERT INTO phonehub_users(username,password
 passwordLoginBody=$(printf '{"username":"ci_api_password","password":"%s","device_id":"%s"}' "$oldClientPassword" "$passwordDevice")
 passwordLogin=$(curl -fsS -X POST "$BASE""login" -H 'Content-Type: application/json' --data "$passwordLoginBody")
 TOKEN=$(TEST_LOGIN="$passwordLogin" python3 -c 'import os,json;x=json.loads(os.environ["TEST_LOGIN"]);assert x["ok"],x;print(x["token"])')
-passwordOtherDevice=$(printf 'a%.0s' {1..64})
+passwordOtherDevice=$(php -r 'echo hash("sha256","ci-password-other-device");')
 passwordOtherBody=$(printf '{"username":"ci_api_password","password":"%s","device_id":"%s"}' "$oldClientPassword" "$passwordOtherDevice")
 passwordOtherLogin=$(curl -fsS -X POST "$BASE""login" -H 'Content-Type: application/json' --data "$passwordOtherBody")
 passwordOtherToken=$(TEST_LOGIN="$passwordOtherLogin" python3 -c 'import os,json;x=json.loads(os.environ["TEST_LOGIN"]);assert x["ok"],x;print(x["token"])')
