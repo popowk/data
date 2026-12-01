@@ -43,9 +43,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'group_delete') {
             $id=(int)($_POST['id'] ?? 0);
             if ($id<1) throw new RuntimeException('分组无效');
-            if ((int)sql('SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=?',[$id])->fetchColumn()>0) throw new RuntimeException('请先将客户移出此分组');
-            sql('DELETE FROM phonehub_groups WHERE id=?',[$id]);
-            audit('group_delete',(string)$id);
+            db()->beginTransaction();
+            try {
+                // Registration and settings changes take policy lock before group lock.
+                sql('SELECT id FROM phonehub_registration_settings WHERE id=1 FOR UPDATE')->fetch();
+                if (!sql('SELECT id FROM phonehub_groups WHERE id=? FOR UPDATE',[$id])->fetch()) throw new RuntimeException('分组不存在');
+                if ((int)sql('SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=?',[$id])->fetchColumn()>0) throw new RuntimeException('请先将客户移出此分组');
+                $closed=sql('UPDATE phonehub_registration_settings SET enabled=0,group_id=NULL WHERE id=1 AND group_id=?',[$id])->rowCount();
+                if($closed) audit('registration_auto_close','group='.$id);
+                sql('DELETE FROM phonehub_groups WHERE id=?',[$id]);
+                audit('group_delete',(string)$id);
+                db()->commit();
+            } catch(Throwable $e) {if(db()->inTransaction())db()->rollBack();throw $e;}
             json_response(['ok'=>true,'message'=>'分组已删除']);
         }
         if ($action === 'account_save') {

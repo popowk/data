@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=20) return;
+        if ($ready>=21) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -492,6 +492,21 @@ function migrate(PDO $conn): void {
           updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(20,UTC_TIMESTAMP())");
+    }
+    if ($version < 21) {
+        $column=$conn->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_registration_settings' AND COLUMN_NAME=?");
+        foreach([
+            'group_id'=>'BIGINT UNSIGNED NULL',
+            'license_days'=>'INT UNSIGNED NOT NULL DEFAULT 0',
+            'entitlements'=>'JSON NULL',
+            'ai_enabled'=>'TINYINT NOT NULL DEFAULT 0',
+            'allow_client_ai_key'=>'TINYINT NOT NULL DEFAULT 0',
+            'ai_daily_limit'=>'INT UNSIGNED NOT NULL DEFAULT 0'
+        ] as $name=>$definition) {
+            $column->execute([$name]);
+            if (!(int)$column->fetchColumn()) $conn->exec("ALTER TABLE phonehub_registration_settings ADD COLUMN ".$name." ".$definition);
+        }
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(21,UTC_TIMESTAMP())");
     }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");

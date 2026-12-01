@@ -1001,13 +1001,31 @@ function plan_admin_action(string $action): never {
         if (!is_string($code) || ($code!=='' && !preg_match('/^[A-Za-z0-9_-]{1,24}$/D',$code)))
             throw new RuntimeException('请选择有效套餐');
         if ($enabled && $code==='') throw new RuntimeException('开启注册前请选择默认套餐');
+        $group=filter_var($_POST['group_id']??'0',FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        $days=filter_var($_POST['license_days']??'0',FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>3650]]);
+        $daily=filter_var($_POST['ai_daily_limit']??'0',FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>5000]]);
+        if ($group===false || $days===false || $daily===false) throw new RuntimeException('默认分组、授权天数或 AI 额度无效');
+        $raw=$_POST['entitlements']??[];
+        $allowed=['douyin','xiaohongshu','mcp','skill','mcp-codex','mcp-harness'];
+        if (!is_array($raw) || count($raw)>6) throw new RuntimeException('注册权限参数无效');
+        foreach($raw as $value) if (!is_string($value) || !in_array($value,$allowed,true)) throw new RuntimeException('注册权限参数无效');
+        $entitlements=array_values(array_intersect($allowed,$raw));sort($entitlements,SORT_STRING);
+        if (array_intersect($entitlements,['mcp-codex','mcp-harness']) && !in_array('mcp',$entitlements,true))
+            throw new RuntimeException('Codex、DeepSeek Harness MCP 必须同时授予 MCP 上级权限');
+        $ai=isset($_POST['ai_enabled'])?1:0;
+        $byok=isset($_POST['allow_client_ai_key'])?1:0;
+        if (!$ai && $byok) throw new RuntimeException('关闭 AI 功能时不能开放自带 Key');
+        if (!$ai) $daily=0;
         db()->beginTransaction();
         try {
             sql('SELECT id FROM phonehub_registration_settings WHERE id=1 FOR UPDATE')->fetch();
             if ($code!=='' && !sql('SELECT id FROM phonehub_plan_templates WHERE plan_code=? AND enabled=1 FOR UPDATE',[$code])->fetch())
                 throw new RuntimeException('默认套餐不存在或已停用');
-            sql('UPDATE phonehub_registration_settings SET enabled=?,plan_code=? WHERE id=1',[$enabled,$code!==''?$code:null]);
-            audit('registration_save','enabled='.$enabled.',plan='.$code);
+            if ($group && !sql('SELECT id FROM phonehub_groups WHERE id=? FOR UPDATE',[$group])->fetch())
+                throw new RuntimeException('默认分组不存在');
+            sql('UPDATE phonehub_registration_settings SET enabled=?,plan_code=?,group_id=?,license_days=?,entitlements=?,ai_enabled=?,allow_client_ai_key=?,ai_daily_limit=? WHERE id=1',
+                [$enabled,$code!==''?$code:null,$group?:null,$days,json_encode($entitlements,JSON_THROW_ON_ERROR),$ai,$byok,$daily]);
+            audit('registration_save','enabled='.$enabled.',plan='.$code.',group='.$group.',days='.$days.',scopes='.implode('|',$entitlements).',ai='.$ai.',byok='.$byok.',quota='.$daily);
             db()->commit();
         } catch(Throwable $e) {if(db()->inTransaction())db()->rollBack();throw $e;}
         json_response(['ok'=>true,'message'=>'注册设置已保存']);
@@ -1085,7 +1103,9 @@ function plan_admin_view(): void {
     ?>
     <div class="page-title"><div><h1>套餐管理</h1><p>用于新客户开户的电脑与手机额度；不包含价格、订单或支付</p></div><button class="btn primary" type="button" data-action="new-plan">+ 新增套餐</button></div>
     <?php if(phonehub_role_can_action(admin_role(),'registration_save')):
-        $registration=sql('SELECT enabled,plan_code FROM phonehub_registration_settings WHERE id=1')->fetch();
+        $registration=sql('SELECT * FROM phonehub_registration_settings WHERE id=1')->fetch();
+        $registrationGroups=sql('SELECT id,name FROM phonehub_groups ORDER BY name,id')->fetchAll();
+        $registrationScopes=json_decode((string)($registration['entitlements']??'[]'),true)?:[];
     ?>
     <div class="card" id="client-registration">
       <div class="card-head"><h2>客户端注册</h2><span class="pill <?=!empty($registration['enabled'])?'ok':'off'?>"><?=!empty($registration['enabled'])?'已开启':'已关闭'?></span></div>
@@ -1097,7 +1117,18 @@ function plan_admin_view(): void {
           <option value="<?=h($p['plan_code'])?>" <?=($registration['plan_code']??null)===$p['plan_code']?'selected':''?>><?=h($p['name'])?> · <?=$p['device_limit']?> 台电脑 / <?=$p['mobile_limit']?> 部手机</option>
           <?php endforeach ?></select></div>
         </div>
-        <p class="footnote">仅影响新注册客户；不自动开放平台、AI 或高级权限。停用默认套餐时自动关闭注册。</p>
+        <div class="form-grid">
+          <div class="field"><label>默认客户分组</label><select name="group_id"><option value="0">未分组</option>
+          <?php foreach($registrationGroups as $g): ?><option value="<?=(int)$g['id']?>" <?=(int)($registration['group_id']??0)===(int)$g['id']?'selected':''?>><?=h($g['name'])?></option><?php endforeach ?></select></div>
+          <div class="field"><label>授权天数（0 为永久）</label><input type="number" name="license_days" min="0" max="3650" required value="<?=(int)($registration['license_days']??0)?>"></div>
+          <div class="field span2"><label>默认平台与扩展权限</label><div class="check-row">
+          <?php foreach(['douyin'=>'抖音','xiaohongshu'=>'小红书','mcp'=>'MCP','mcp-codex'=>'Codex MCP','mcp-harness'=>'DeepSeek Harness MCP','skill'=>'Skill'] as $scope=>$label): ?>
+          <label><input type="checkbox" name="entitlements[]" value="<?=h($scope)?>" <?=in_array($scope,$registrationScopes,true)?'checked':''?>> <?=h($label)?></label><?php endforeach ?></div></div>
+          <div class="field"><label><input type="checkbox" name="ai_enabled" value="1" <?=!empty($registration['ai_enabled'])?'checked':''?>> 开放 AI</label></div>
+          <div class="field"><label>AI 每日额度（0–5000）</label><input type="number" name="ai_daily_limit" min="0" max="5000" required value="<?=(int)($registration['ai_daily_limit']??0)?>"></div>
+          <div class="field span2"><label><input type="checkbox" name="allow_client_ai_key" value="1" <?=!empty($registration['allow_client_ai_key'])?'checked':''?>> 允许自带 API Key</label></div>
+        </div>
+        <p class="footnote">仅影响新注册客户；高级权限仍需全局开关。默认套餐停用或默认分组删除时自动关闭注册。</p>
         <button class="btn primary" type="submit">保存设置</button>
       </form>
     </div>

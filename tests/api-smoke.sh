@@ -137,6 +137,21 @@ grep -q 'CI edited' "$comHtml"
 rm -f "$comHtml"
 COM_GROUP="$comGroup" php -r 'require "app/core.php";$id=sql("SELECT id FROM phonehub_users WHERE username=?",["ci_self_registered"])->fetchColumn();sql("DELETE FROM phonehub_feedback WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_announcements WHERE title IN (?,?,?)",["CI edited","CI group","CI draft"]);sql("UPDATE phonehub_user_meta SET group_id=NULL WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_groups WHERE id=?",[(int)getenv("COM_GROUP")]);sql("DELETE FROM phonehub_sessions WHERE user_id=?",[$id]);'
 php -r 'require "app/core.php"; $id=sql("SELECT id FROM phonehub_users WHERE username=?",["ci_self_registered"])->fetchColumn(); sql("DELETE FROM phonehub_account_change_events WHERE user_id=?",[$id]); sql("DELETE FROM phonehub_user_meta WHERE user_id=?",[$id]); sql("DELETE FROM phonehub_users WHERE id=?",[$id]); sql("DELETE FROM phonehub_registration_attempts"); sql("UPDATE phonehub_registration_settings SET enabled=0,plan_code=NULL WHERE id=1");'
+# Configured registration grants only server-defined policy, and default group deletion closes registration.
+policyGroup=$(php -r 'require "app/core.php";sql("INSERT INTO phonehub_groups(name) VALUES(?)",["ci_registration_policy"]);echo db()->lastInsertId();')
+policyBad=$(curl -sS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=registration_save' --data-urlencode 'enabled=1' --data-urlencode "plan_code=$regPlan" --data-urlencode 'entitlements[]=mcp-codex')
+TEST_RESPONSE="$policyBad" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+policySave=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=registration_save' --data-urlencode 'enabled=1' --data-urlencode "plan_code=$regPlan" --data-urlencode "group_id=$policyGroup" --data-urlencode 'license_days=7' --data-urlencode 'entitlements[]=douyin' --data-urlencode 'entitlements[]=mcp' --data-urlencode 'entitlements[]=mcp-codex' --data-urlencode 'ai_enabled=1' --data-urlencode 'ai_daily_limit=25')
+TEST_RESPONSE="$policySave" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+policyBody="{\"username\":\"ci_policy_registered\",\"password\":\"ci-registration-pass-123\",\"device_id\":\"$regDevice\",\"group_id\":99999,\"license_days\":0,\"entitlements\":[\"skill\"],\"allow_client_ai_key\":1,\"ai_daily_limit\":5000}"
+policyCode=$(curl -sS -o /tmp/ph-registration-result -w '%{http_code}' -X POST "${regBase}register" -H 'Content-Type: application/json' -d "$policyBody")
+test "$policyCode" = 201
+POLICY_GROUP="$policyGroup" php -r 'require "app/core.php";$u=sql("SELECT u.*,m.group_id FROM phonehub_users u JOIN phonehub_user_meta m ON m.user_id=u.id WHERE u.username=?",["ci_policy_registered"])->fetch();if(!$u || (int)$u["group_id"]!==(int)getenv("POLICY_GROUP") || json_decode($u["entitlements"],true)!==["douyin","mcp","mcp-codex"] || (int)$u["ai_enabled"]!==1 || (int)$u["allow_client_ai_key"]!==0 || (int)$u["ai_daily_limit"]!==25 || abs(strtotime($u["license_until"]." UTC")-time()-604800)>30)exit(1);$id=$u["id"];sql("DELETE FROM phonehub_account_change_events WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_user_meta WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_users WHERE id=?",[$id]);'
+policyDelete=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=group_delete' --data-urlencode "id=$policyGroup")
+TEST_RESPONSE="$policyDelete" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+regStatus=$(curl -fsS -X POST "${regBase}registration_status" -H 'Content-Type: application/json' -d '{}')
+TEST_RESPONSE="$regStatus" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["registration_enabled"]'
+php -r 'require "app/core.php";sql("UPDATE phonehub_registration_settings SET enabled=0,plan_code=NULL,group_id=NULL,license_days=0,entitlements=NULL,ai_enabled=0,allow_client_ai_key=0,ai_daily_limit=0 WHERE id=1");sql("DELETE FROM phonehub_registration_attempts");'
 rm -f /tmp/ph-registration-result
 
 grep -q '运行环境自检' "$adminHtml"
