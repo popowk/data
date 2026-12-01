@@ -147,7 +147,9 @@ try {
     require_once dirname(__DIR__).'/app/devices.php';
     if ($action==='registration_status') {
         $policy=client_sql('SELECT r.enabled,p.plan_code FROM phonehub_registration_settings r
-            LEFT JOIN phonehub_plan_templates p ON p.plan_code=r.plan_code AND p.enabled=1 WHERE r.id=1')->fetch();
+            LEFT JOIN phonehub_plan_templates p ON p.plan_code=r.plan_code AND p.enabled=1
+            LEFT JOIN phonehub_groups g ON g.id=r.group_id
+            WHERE r.id=1 AND (r.group_id IS NULL OR g.id IS NOT NULL)')->fetch();
         api_out(['ok'=>true,'registration_enabled'=>!empty($policy['enabled']) && !empty($policy['plan_code'])]);
     }
     if ($action==='register') {
@@ -161,7 +163,7 @@ try {
         // Serialize registration with policy updates and template disabling.
         // No client-provided plan, quotas, expiry or entitlements are trusted.
         $pdo->beginTransaction();
-        $policy=client_sql('SELECT enabled,plan_code FROM phonehub_registration_settings WHERE id=1 FOR UPDATE')->fetch();
+        $policy=client_sql('SELECT * FROM phonehub_registration_settings WHERE id=1 FOR UPDATE')->fetch();
         $plan=!empty($policy['enabled']) && !empty($policy['plan_code'])
             ?client_sql('SELECT plan_code,device_limit,mobile_limit FROM phonehub_plan_templates
                 WHERE plan_code=? AND enabled=1 FOR UPDATE',[$policy['plan_code']])->fetch():false;
@@ -169,6 +171,25 @@ try {
             $pdo->rollBack();
             api_out(['ok'=>false,'error'=>'暂未开放客户端注册','error_code'=>'REGISTRATION_CLOSED'],403);
         }
+        $group=$policy['group_id']===null?null:(int)$policy['group_id'];
+        if ($group!==null && !client_sql('SELECT id FROM phonehub_groups WHERE id=? FOR UPDATE',[$group])->fetch()) {
+            $pdo->rollBack();
+            api_out(['ok'=>false,'error'=>'暂未开放客户端注册','error_code'=>'REGISTRATION_CLOSED'],403);
+        }
+        $days=(int)$policy['license_days'];
+        $ai=(int)$policy['ai_enabled'];$byok=(int)$policy['allow_client_ai_key'];$daily=(int)$policy['ai_daily_limit'];
+        $scopes=json_decode((string)($policy['entitlements']??'[]'),true);
+        $allowed=['douyin','xiaohongshu','mcp','skill','mcp-codex','mcp-harness'];
+        $valid=is_array($scopes) && array_is_list($scopes);
+        if ($valid) foreach($scopes as $scope) if (!is_string($scope) || !in_array($scope,$allowed,true)) {$valid=false;break;}
+        if (!$valid || $days<0 || $days>3650 || !in_array($ai,[0,1],true) || !in_array($byok,[0,1],true) ||
+            $daily<0 || $daily>5000 || (!$ai && ($byok || $daily)) ||
+            (array_intersect($scopes,['mcp-codex','mcp-harness']) && !in_array('mcp',$scopes,true))) {
+            $pdo->rollBack();
+            api_out(['ok'=>false,'error'=>'注册授权配置异常','error_code'=>'REGISTRATION_UNAVAILABLE'],503);
+        }
+        $scopes=array_values(array_unique($scopes));sort($scopes,SORT_STRING);
+        $until=$days?gmdate('Y-m-d H:i:s',time()+$days*86400):null;
         $ip=hash('sha256','registration-ip|'.($_SERVER['REMOTE_ADDR']??''));
         $deviceHash=hash('sha256','registration-device|'.$device);
         client_sql('DELETE FROM phonehub_registration_attempts WHERE attempted_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)');
@@ -197,14 +218,14 @@ try {
         $pdo->exec('SAVEPOINT register_account');
         try {
             client_sql("INSERT INTO phonehub_users(username,password_hash,enabled,device_limit,license_until,entitlements,ai_enabled,allow_client_ai_key,ai_daily_limit)
-                VALUES(?,?,1,?,NULL,'[]',0,0,0)",[$name,$hash,$pc]);
+                VALUES(?,?,1,?,?,?,?,?,?)",[$name,$hash,$pc,$until,json_encode($scopes,JSON_THROW_ON_ERROR),$ai,$byok,$daily]);
             $id=(int)$pdo->lastInsertId();
             client_sql("INSERT INTO phonehub_user_meta(user_id,group_id,mobile_limit,notes,opening_plan_code)
-                VALUES(?,NULL,?,'',?)",[$id,$mobile,$plan['plan_code']]);
+                VALUES(?,?,?,'',?)",[$id,$group,$mobile,$plan['plan_code']]);
             $changes=[];
             foreach(['username'=>$name,'opening_plan_code'=>$plan['plan_code'],'device_limit'=>$pc,
-                'mobile_limit'=>$mobile,'entitlements'=>[],'enabled'=>1,'ai_enabled'=>0,
-                'allow_client_ai_key'=>0,'ai_daily_limit'=>0] as $field=>$value)
+                'mobile_limit'=>$mobile,'group_id'=>$group,'license_until'=>$until,'entitlements'=>$scopes,'enabled'=>1,'ai_enabled'=>$ai,
+                'allow_client_ai_key'=>$byok,'ai_daily_limit'=>$daily] as $field=>$value)
                 $changes[$field]=['before'=>null,'after'=>$value];
             client_sql("INSERT INTO phonehub_account_change_events(user_id,actor_id,actor_name,source,changes_json,created_at)
                 VALUES(?,0,'客户端','client_register',?,UTC_TIMESTAMP())",[$id,json_encode($changes,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
@@ -216,7 +237,7 @@ try {
         }
         $pdo->commit();
         api_out(['ok'=>true,'username'=>$name,'opening_plan_code'=>$plan['plan_code'],
-            'device_limit'=>$pc,'mobile_limit'=>$mobile],201);
+            'device_limit'=>$pc,'mobile_limit'=>$mobile,'license_until'=>$until],201);
     }
     if ($action==='login') {
         $name=(string)($input['username']??'');
