@@ -102,6 +102,23 @@
       await refreshAfterSuccess();
     } finally {bulkJobRunning=false;}
   }
+  document.addEventListener('change',async event=>{
+    const fileInput=event.target;
+    if(!fileInput.matches('form[data-ajax="package_publish"] input[name="file"]'))return;
+    const form=fileInput.form,file=fileInput.files?.[0],hint=form.querySelector('[data-package-identity]');
+    if(!file){if(hint)hint.textContent='选择文件后自动识别包 ID 和版本。';return;}
+    form.elements.package_id.value='';form.elements.version.value='';
+    if(file.size>12582912){if(hint)hint.textContent='文件超过 12 MiB。';return;}
+    try {
+      const data=JSON.parse(await file.text());
+      if(fileInput.files?.[0]!==file || !form.isConnected)return;
+      const id=typeof data.package_id==='string'&&/^[a-z0-9-]{1,32}$/.test(data.package_id)?data.package_id:'';
+      const version=Number.isInteger(data.version)&&data.version>=1&&data.version<=2147483647?data.version:null;
+      if(id)form.elements.package_id.value=id;
+      if(version!==null)form.elements.version.value=String(version);
+      if(hint)hint.textContent=id&&version!==null?'已识别 '+id+' v'+version:'旧格式或字段缺失，请补全包 ID 和版本；发布时服务器会校验。';
+    } catch(error) {if(hint)hint.textContent='JSON 无法读取，请检查文件。';}
+  });
   document.addEventListener('submit',async event=>{
     const form=event.target.closest('form[data-ajax]');if (!form)return;
     event.preventDefault();

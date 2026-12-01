@@ -41,7 +41,7 @@ if (!in_array('opening_plan_code',$metaColumns,true))
     throw new RuntimeException('opening plan migration missing');
 $planTable=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_plan_templates'")->fetchColumn();
 if($planTable!==1) throw new RuntimeException('plan migration table missing');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==19)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==20)
     throw new RuntimeException('performance sample migration version incorrect');
 $defaultScrcpy=$pdo->query("SELECT download_url FROM phonehub_download_settings WHERE resource='scrcpy'")->fetchColumn();
 if($defaultScrcpy!==SCRCPY_DEFAULT_DOWNLOAD_URL)
@@ -60,7 +60,7 @@ if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resou
     throw new RuntimeException('scrcpy migration seeded duplicate rows');
 if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resource='main_program'")->fetchColumn()!==1)
     throw new RuntimeException('main program migration seeded duplicate rows');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==19)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==20)
     throw new RuntimeException('performance sample migration failed');
 $replacementColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_computer_replacement_events'")->fetchAll(PDO::FETCH_COLUMN);
@@ -540,6 +540,41 @@ if($result['packages_deleted']<1 || $result['core_deleted']<1 || $result['file_c
 foreach([$bulkLatest,$bulkDisabled,$fallback] as $fixture)sql('DELETE FROM phonehub_releases WHERE id=?',[$fixture]);
 foreach([$bulkLatestPath,$bulkDisabledPath,$fallbackPath] as $fixture)@unlink($fixture);
 sql('DELETE FROM phonehub_packages WHERE package_id IN (?,?)',['ci-clean-main','ci-clean-notification']);
+
+// Identity metadata can fill missing form values; conflicting or invalid
+// metadata must never silently override the actual target.
+$metadata=json_encode(['package_id'=>'ci-floor','version'=>5],JSON_THROW_ON_ERROR);
+if(operation_package_identity($metadata,[])!==['package_id'=>'ci-floor','version'=>5] ||
+   operation_package_identity('{}',['package_id'=>'ci-legacy','version'=>'1'])!==['package_id'=>'ci-legacy','version'=>1])
+    throw new RuntimeException('operation package metadata inference failed');
+try {
+    operation_package_identity($metadata,['package_id'=>'ci-wrong','version'=>'5']);
+    throw new RuntimeException('mismatched metadata accepted');
+} catch(RuntimeException $e) {if($e->getMessage()==='mismatched metadata accepted')throw $e;}
+$floorJson=json_decode($operationJson,true,32,JSON_THROW_ON_ERROR);
+$floorJson['package_id']='ci-floor';$floorJson['version']=5;
+$floorPub=operation_package_publish_record('ci-floor',5,json_encode($floorJson,JSON_THROW_ON_ERROR));
+sql('DELETE FROM phonehub_packages WHERE id=?',[$floorPub['id']]);
+$floorJson['version']=4;
+try {
+    operation_package_publish_record('ci-floor',4,json_encode($floorJson,JSON_THROW_ON_ERROR));
+    throw new RuntimeException('deleted version family allowed rollback');
+} catch(RuntimeException $e) {if($e->getMessage()==='deleted version family allowed rollback')throw $e;}
+$floorJson['version']=6;
+$newFloor=operation_package_publish_record('ci-floor',6,json_encode($floorJson,JSON_THROW_ON_ERROR));
+if(release_version_floor('package','ci-floor')!=='6') throw new RuntimeException('version floor was not advanced');
+sql('DELETE FROM phonehub_packages WHERE id=?',[$newFloor['id']]);
+sql('DELETE FROM phonehub_release_floors WHERE family=?',['package:ci-floor']);
+[$badOld,$badOldPath]=$testRelease('core','beta','6.1.0',false);
+[$badLatest,$badLatestPath]=$testRelease('core','beta','6.2.0',true);
+file_put_contents($badLatestPath,'corrupted');
+try {
+    release_delete_obsolete_core($badOld);
+    throw new RuntimeException('single delete bypassed replacement file check');
+} catch(RuntimeException $e) {if($e->getMessage()==='single delete bypassed replacement file check')throw $e;}
+if(!is_file($badOldPath)) throw new RuntimeException('single cleanup removed protected ZIP');
+sql('DELETE FROM phonehub_releases WHERE id IN (?,?)',[$badOld,$badLatest]);
+@unlink($badOldPath);@unlink($badLatestPath);
 
 $diagnostics=update_diagnostics();
 if (($diagnostics['summary']['errors']??-1)!==0)
