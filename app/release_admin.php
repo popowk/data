@@ -59,18 +59,24 @@ function operation_package_publish_record(string $packageId,int $version,string 
     if ($version<1 || $version>2147483647)
         throw new RuntimeException('操作包版本须为 1–2147483647 的整数');
     $record=operation_package_decode($payload,$packageId,$version);
-    if (sql('SELECT id FROM phonehub_packages WHERE package_id=? AND version=? LIMIT 1',
-        [$packageId,$version])->fetch())
-        throw new RuntimeException('此操作包版本已存在，不允许覆盖；请使用更高的版本号');
+    db()->beginTransaction();
     try {
+        $floor=release_version_floor('package',$packageId,'',true);
+        if ($floor!=='' && $version===(int)$floor)
+            throw new RuntimeException('此操作包版本已存在或曾发布，请使用更高的版本号');
+        if ($floor!=='' && $version<(int)$floor)
+            throw new RuntimeException('操作包版本必须高于历史最高版本 '.$floor);
         sql('INSERT INTO phonehub_packages(package_id,version,envelope,content_key,enabled) VALUES(?,?,?,?,1)',
             [$packageId,$version,$record['envelope'],$record['content_key']]);
-    } catch(PDOException $e) {
-        if ($e->getCode()==='23000') throw new RuntimeException('此操作包版本已存在，不允许重复发布',0,$e);
+        $id=(int)db()->lastInsertId();
+        release_version_advance('package',$packageId,'',(string)$version);
+        audit('package_publish',$packageId.' v'.$version.' #'.$id);
+        db()->commit();
+    } catch(Throwable $e) {
+        if(db()->inTransaction())db()->rollBack();
+        if ($e instanceof PDOException && $e->getCode()==='23000') throw new RuntimeException('此操作包版本已存在，不允许重复发布',0,$e);
         throw $e;
     }
-    $id=(int)db()->lastInsertId();
-    audit('package_publish',$packageId.' v'.$version.' #'.$id);
     return ['id'=>$id,'package_id'=>$packageId,'version'=>$version,
         'message'=>'已发布加密操作包 '.$packageId.' v'.$version];
 }
@@ -87,15 +93,36 @@ function operation_package_publish_upload(array $file,array $post): array {
     $name=(string)($file['name']??'');
     if (!preg_match('/^[a-zA-Z0-9_.-]{1,160}\.json$/iD',$name))
         throw new RuntimeException('请上传名称安全、扩展名为 .json 的加密操作包');
-    $id=(string)($post['package_id']??'');
-    $versionString=(string)($post['version']??'');
-    if (!preg_match('/^[1-9][0-9]{0,9}$/D',$versionString) ||
-        (int)$versionString>2147483647)
-        throw new RuntimeException('操作包版本须为 1–2147483647 的整数');
     $bytes=file_get_contents($path);
     if (!is_string($bytes) || strlen($bytes)!==$size)
         throw new RuntimeException('加密操作包文件读取失败');
-    return operation_package_publish_record($id,(int)$versionString,$bytes);
+    $identity=operation_package_identity($bytes,$post);
+    return operation_package_publish_record($identity['package_id'],$identity['version'],$bytes);
+}
+/** Only explicit file metadata is used; never guess from filenames or expose keys. */
+function operation_package_identity(string $bytes,array $post): array {
+    try {$data=json_decode($bytes,true,32,JSON_THROW_ON_ERROR);}
+    catch(JsonException $e) {throw new RuntimeException('操作包不是有效 JSON 文件');}
+    if(!is_array($data) || array_is_list($data)) throw new RuntimeException('操作包格式无效');
+    $id=$post['package_id']??'';$version=$post['version']??'';
+    if (!is_string($id) || (!is_string($version) && !is_int($version))) throw new RuntimeException('操作包发布参数无效');
+    $version=(string)$version;
+    if(array_key_exists('package_id',$data)) {
+        if(!is_string($data['package_id']) || !preg_match('/^[a-z0-9-]{1,32}$/D',$data['package_id']))
+            throw new RuntimeException('文件内操作包 ID 无效');
+        if($id!=='' && $id!==$data['package_id']) throw new RuntimeException('文件中的 package_id 与发布目标不一致');
+        $id=$data['package_id'];
+    }
+    if(array_key_exists('version',$data)) {
+        if(!is_int($data['version']) || $data['version']<1 || $data['version']>2147483647)
+            throw new RuntimeException('文件内版本号无效');
+        if($version!=='' && $version!==(string)$data['version']) throw new RuntimeException('文件中的 version 与发布版本不一致');
+        $version=(string)$data['version'];
+    }
+    if(!preg_match('/^[a-z0-9-]{1,32}$/D',$id)) throw new RuntimeException('请选择或填写操作包 ID');
+    if(!preg_match('/^[1-9][0-9]{0,9}$/D',$version) || (int)$version>2147483647)
+        throw new RuntimeException('操作包版本须为 1–2147483647 的整数');
+    return ['package_id'=>$id,'version'=>(int)$version];
 }
 function operation_package_toggle(int $id): array {
     require_global_admin();
@@ -202,7 +229,7 @@ function release_package_overview(): void {
       <form data-ajax="package_publish" enctype="multipart/form-data" class="package-publish-form">
         <input type="hidden" name="action" value="package_publish">
         <div class="form-grid">
-          <div class="field"><label>操作包 ID</label><input name="package_id" list="operation-package-targets" pattern="[a-z0-9-]{1,32}" maxlength="32" placeholder="douyin" required>
+          <div class="field"><label>操作包 ID</label><input name="package_id" list="operation-package-targets" pattern="[a-z0-9-]{1,32}" maxlength="32" placeholder="douyin（旧格式手填）">
             <datalist id="operation-package-targets">
               <option value="douyin" label="抖音 · 主操作包"></option>
               <option value="douyin-notification" label="抖音 · 通知操作包"></option>
@@ -212,8 +239,8 @@ function release_package_overview(): void {
               <option value="mcp-codex" label="Codex MCP"></option>
               <option value="mcp-harness" label="DeepSeek Harness MCP"></option>
             </datalist></div>
-          <div class="field"><label>新版本号（整数）</label><input name="version" type="number" min="1" max="2147483647" step="1" required placeholder="2"></div>
-          <div class="field span2"><label>加密封装 JSON（最多 12 MiB）</label><input name="file" type="file" accept=".json,application/json" required></div>
+          <div class="field"><label>新版本号（整数）</label><input name="version" type="number" min="1" max="2147483647" step="1" placeholder="2（旧格式手填）"></div>
+          <div class="field span2"><label>加密封装 JSON（最多 12 MiB）</label><input name="file" type="file" accept=".json,application/json" required><small class="muted" data-package-identity>选择文件后自动识别包 ID 和版本。</small></div>
         </div>
         <div class="editor-actions"><button class="btn primary" data-confirm-submit="确认上传并立即启用此加密操作包版本？现有客户可能开始下载新版本。">上传并发布加密操作包</button></div>
       </form>
@@ -439,7 +466,7 @@ function release_admin_view(): void {
  * Applying holds row/range locks and recomputes the exact preview. Core ZIPs
  * are quarantined before commit and restored on rollback.
  */
-function release_cleanup_plan(string $scope,bool $lock=false): array {
+function release_cleanup_plan(string $scope,bool $lock=false,?int $singleId=null): array {
     require_owner();
     if (!in_array($scope,['all','packages','core'],true)) throw new RuntimeException('清理范围无效');
     if ($lock && !db()->inTransaction()) throw new RuntimeException('清理需要数据库事务');
@@ -517,19 +544,23 @@ function release_cleanup_plan(string $scope,bool $lock=false): array {
             }
         }
     }
+    if($singleId!==null) {
+        if($scope!=='core' || $singleId<1) throw new RuntimeException('单版本清理范围无效');
+        $candidates=array_values(array_filter($candidates,static fn($r)=>$r['kind']==='core' && $r['id']===$singleId && $r['enabled']===0));
+    }
     $total=count($candidates);
     // Bound transaction and confirmation size. Remaining eligible rows require
     // a new preview, never a silent unbounded deletion.
     $batch=array_slice($candidates,0,100);
-    $snapshot=hash_hmac('sha256',json_encode([$scope,$batch,$total,$kept,$protected],JSON_THROW_ON_ERROR),csrf());
+    $snapshot=hash_hmac('sha256',json_encode([$scope,$singleId,$batch,$total,$kept,$protected],JSON_THROW_ON_ERROR),csrf());
     return ['candidates'=>$batch,'total'=>$total,'protected'=>$protected,'kept'=>$kept,'snapshot'=>$snapshot];
 }
-function release_cleanup_apply(string $scope,string $snapshot): array {
+function release_cleanup_apply(string $scope,string $snapshot,?int $singleId=null): array {
     require_owner();
     if (!preg_match('/^[a-f0-9]{64}$/D',$snapshot)) throw new RuntimeException('请先预览清理范围');
     $pdo=db();$pdo->beginTransaction();$moved=[];$packages=0;$cores=0;
     try {
-        $plan=release_cleanup_plan($scope,true);
+        $plan=release_cleanup_plan($scope,true,$singleId);
         if (!hash_equals($plan['snapshot'],$snapshot)) throw new RuntimeException('版本状态已变化，请重新预览清理');
         foreach($plan['candidates'] as $row) {
             if ($row['kind']==='package') {

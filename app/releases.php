@@ -146,6 +146,41 @@ function inspect_release_zip(string $path): void {
         }
     } finally {$zip->close();}
 }
+/**
+ * One high-water mark per exact package ID or ZIP target/channel. The row is
+ * a per-family publication mutex. Compare with existing records too so an
+ * upgraded site and historical/imported releases are covered immediately.
+ * Only successful publication advances the mark; never reset it on deletion.
+ */
+function release_version_floor(string $kind,string $target,string $channel='',bool $lock=false): string {
+    if ($kind==='package') {
+        if (!preg_match('/^[a-z0-9-]{1,32}$/D',$target)) throw new RuntimeException('操作包 ID 无效');
+        $family='package:'.$target;
+        $query='SELECT version FROM phonehub_packages WHERE package_id=?';
+        $params=[$target];
+    } elseif ($kind==='zip') {
+        $target=release_platform($target);$channel=release_channel($channel);
+        $family='zip:'.$target.':'.$channel;
+        $query='SELECT version FROM phonehub_releases WHERE platform=? AND channel=?';
+        $params=[$target,$channel];
+    } else throw new RuntimeException('版本类型无效');
+    if ($lock) {
+        if(!db()->inTransaction()) throw new RuntimeException('发布需在事务中执行');
+        sql("INSERT IGNORE INTO phonehub_release_floors(family,highest_version) VALUES(?,'')",[$family]);
+    }
+    $suffix=$lock?' FOR UPDATE':'';
+    $highest=(string)(sql('SELECT highest_version FROM phonehub_release_floors WHERE family=?'.$suffix,[$family])->fetchColumn()?:'');
+    foreach(sql($query.$suffix,$params)->fetchAll(PDO::FETCH_COLUMN) as $raw) {
+        $v=(string)$raw;
+        if ($highest==='' || ($kind==='package'?(int)$v>(int)$highest:version_compare($v,$highest,'>'))) $highest=$v;
+    }
+    return $highest;
+}
+function release_version_advance(string $kind,string $target,string $channel,string $version): void {
+    if(!db()->inTransaction()) throw new RuntimeException('版本记录需在事务中更新');
+    $family=$kind==='package'?'package:'.$target:'zip:'.$target.':'.$channel;
+    sql('UPDATE phonehub_release_floors SET highest_version=? WHERE family=?',[$version,$family]);
+}
 function release_publish(array $file,array $post): array {
     require_global_admin();
     if (!isset($file['error']) || (int)$file['error']!==UPLOAD_ERR_OK || !is_uploaded_file((string)($file['tmp_name']??'')))
@@ -181,12 +216,18 @@ function release_publish(array $file,array $post): array {
         ];
         $raw=json_encode($manifest,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         $signature=base64_encode(sodium_crypto_sign_detached($raw,$secret));
+        db()->beginTransaction();
+        $floor=release_version_floor('zip',$platform,$channel,true);
+        if ($floor!=='' && !version_compare($version,$floor,'>'))
+            throw new RuntimeException('版本必须高于历史最高版本 '.$floor);
         sql('INSERT INTO phonehub_releases(platform,channel,version,min_client,notes,filename,storage_name,size_bytes,sha256,manifest,signature) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
             [$platform,$channel,$version,$min,$notes,$original,$random,filesize($path),$hash,$raw,$signature]);
         $id=(int)db()->lastInsertId();
+        release_version_advance('zip',$platform,$channel,$version);
         audit('release_publish',$platform.'/'.$channel.' v'.$version);
+        db()->commit();
         return ['id'=>$id,'version'=>$version,'platform'=>$platform,'channel'=>$channel,'sha256'=>$hash,'public_key'=>base64_encode($pub)];
-    } catch(Throwable $e) { @unlink($path);throw $e; }
+    } catch(Throwable $e) { if(db()->inTransaction())db()->rollBack(); @unlink($path);throw $e; }
 }
 function release_toggle(int $id): array {
     require_global_admin();
@@ -206,61 +247,11 @@ function release_toggle(int $id): array {
 function release_delete_obsolete_core(int $id): array {
     require_owner();
     if ($id<1) throw new RuntimeException('旧版本 ID 不正确');
-    $pdo=db();
-    $pdo->beginTransaction();
-    $quarantine=null;$original=null;
-    try {
-        $record=sql('SELECT id,platform,channel,version,enabled,storage_name
-            FROM phonehub_releases WHERE id=? FOR UPDATE',[$id])->fetch();
-        if (!$record) throw new RuntimeException('该更新版本不存在，请刷新页面');
-        if ($record['platform']!=='core')
-            throw new RuntimeException('仅允许删除旧版 core 客户端更新包');
-        if ((int)$record['enabled']!==0)
-            throw new RuntimeException('请先停用旧版 core，再进行永久删除');
-        $others=sql("SELECT version,enabled FROM phonehub_releases
-            WHERE platform='core' AND channel=? FOR UPDATE",[$record['channel']])->fetchAll();
-        $hasNewerEnabled=false;
-        foreach ($others as $candidate) {
-            if ((int)$candidate['enabled']===1 &&
-                version_compare((string)$candidate['version'],(string)$record['version'],'>')) {
-                $hasNewerEnabled=true;break;
-            }
-        }
-        if (!$hasNewerEnabled)
-            throw new RuntimeException('同一渠道没有仍启用的更新版 core；禁止删除唯一可用或最新版本');
-        $file=(string)$record['storage_name'];
-        if (!preg_match('/^[0-9a-f]{40}\\.zip$/D',$file))
-            throw new RuntimeException('旧版 core 的更新文件路径异常，禁止删除');
-        if ((int)sql('SELECT COUNT(*) FROM phonehub_releases
-            WHERE storage_name=? AND id<>?',[$file,$id])->fetchColumn()>0)
-            throw new RuntimeException('该 ZIP 仍被其他版本引用，不允许删除');
-        $original=release_store().'/'.$file;
-        if (is_link($original) || (file_exists($original) && !is_file($original)))
-            throw new RuntimeException('旧版更新文件不是普通 ZIP 文件，禁止删除');
-        if (is_file($original)) {
-            // Move out of the published path *before* committing the database
-            // mutation. Restore the original if SQL or audit fails.
-            $quarantine=$original.'.retired-'.bin2hex(random_bytes(12));
-            if (!@rename($original,$quarantine))
-                throw new RuntimeException('更新文件无法移入临时回收位置，未删除数据库记录');
-        }
-        $deleted=sql('DELETE FROM phonehub_releases WHERE id=?',[$id])->rowCount();
-        if ($deleted!==1) throw new RuntimeException('旧版本数据库删除失败');
-        audit('release_delete','core/'.$record['channel'].' v'.$record['version'].' #'.$id);
-        $pdo->commit();
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction())$pdo->rollBack();
-        if ($quarantine!==null && is_file($quarantine) && $original!==null)
-            @rename($quarantine,$original);
-        throw $e;
-    }
-    $cleanupPending=$quarantine!==null && !@unlink($quarantine);
-    if ($cleanupPending)
-        error_log('PhoneHub retired core ZIP cleanup pending: '.basename((string)$quarantine));
-    return ['deleted'=>true,'file_cleanup_pending'=>$cleanupPending,
-        'message'=>$cleanupPending
-            ? '旧版 core 已从发布列表移除；回收文件尚未能删除，请检查服务器更新目录'
-            : '旧版 core 已永久删除（版本记录及其 ZIP）'];
+    require_once __DIR__.'/release_admin.php';
+    $plan=release_cleanup_plan('core',false,$id);
+    if (!$plan['candidates']) throw new RuntimeException('该版本不是可安全删除的已停用旧核心，请刷新后检查替代版本及文件状态');
+    $result=release_cleanup_apply('core',$plan['snapshot'],$id);
+    return ['deleted'=>$result['core_deleted']===1,'file_cleanup_pending'=>$result['file_cleanup_pending']>0,'message'=>$result['message']];
 }
 /**
  * Streaming semantic release ordering. Keeping only the highest N rows in

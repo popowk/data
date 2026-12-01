@@ -206,16 +206,15 @@ function automation_public_stage(array $row): array {
         'client_install_verified'=>false // No attested client install report is implemented.
     ];
 }
-function automation_check_version_floor(string $platform,string $channel,string $version): void {
+function automation_check_version_floor(string $platform,string $channel,string $version,bool $lock=false): void {
     // Disabled releases remain part of the version floor. A machine must not
     // republish an older version under a fresh task after a newer version
     // was already published, even if that newer release is now disabled.
-    $rows=sql('SELECT version FROM phonehub_releases WHERE platform=? AND channel=?',[$platform,$channel])->fetchAll();
-    foreach($rows as $row) {
-        if (version_compare($version,(string)$row['version'],'<'))
-            throw new AutomationHttpException('VERSION_ROLLBACK',
-                '版本号低于已发布的历史版本，拒绝回退',409);
-    }
+    $floor=release_version_floor('zip',$platform,$channel,$lock);
+    if ($floor!=='' && version_compare($version,$floor,'<'))
+        throw new AutomationHttpException('VERSION_ROLLBACK','版本号低于已发布的历史版本，拒绝回退',409);
+    if ($floor!=='' && version_compare($version,$floor,'=='))
+        throw new AutomationHttpException('VERSION_CONFLICT','版本号已发布，请使用更高版本',409);
 }
 function automation_prepare(array $token): never {
     $platform=trim((string)($_POST['platform']??''));
@@ -332,7 +331,7 @@ function automation_publish(int $id,array $token): never {
     if (sql('SELECT id FROM phonehub_releases WHERE platform=? AND channel=? AND version=?',
         [$row['platform'],$row['channel'],$row['version']])->fetch())
         automation_fail_in_transaction('VERSION_CONFLICT','版本号已由其他发布入口使用',409);
-    automation_check_version_floor($row['platform'],$row['channel'],$row['version']);
+    automation_check_version_floor($row['platform'],$row['channel'],$row['version'],true);
     $path=automation_verify_stage_file($row);
     [$secret,$pub]=release_keypair();
     $raw=json_encode([
@@ -357,6 +356,7 @@ function automation_publish(int $id,array $token): never {
         throw $e;
     }
     $publicId=(int)db()->lastInsertId();
+    release_version_advance('zip',$row['platform'],$row['channel'],$row['version']);
     sql("UPDATE phonehub_automation_releases SET status='published',published_release_id=?,published_at=UTC_TIMESTAMP() WHERE id=?",[$publicId,$id]);
     automation_event((int)$token['id'],'publish',$id,$row['platform'].'/'.$row['channel'].' v'.$row['version']);
     db()->commit();
