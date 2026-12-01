@@ -1416,19 +1416,21 @@ function phonehub_communications_view(): void {
     $filter=($_GET['status']??'')==='all'?'all':'pending';
     $q=$_GET['q']??'';
     if (!is_string($q) || strlen($q)>400 || !preg_match('//u',$q)) throw new RuntimeException('搜索内容无效，请缩短关键词');
-    $q=trim($q);$page=max(1,(int)($_GET['page']??1));
+    $q=trim($q);$page=phonehub_admin_page($_GET['page']??1);
+    $source=($_GET['source']??'')==='guest'?'guest':(($_GET['source']??'')==='account'?'account':'all');
     $where=[];$params=[];
     if ($tab==='feedback' && $filter==='pending') $where[]='f.handled_at IS NULL';
+    if ($tab==='feedback' && $source!=='all') $where[]=$source==='guest'?'f.user_id IS NULL':'f.user_id IS NOT NULL';
     if ($tab==='feedback' && $q!=='') {
         $where[]='(LOCATE(?,f.username)>0 OR LOCATE(?,f.content)>0 OR LOCATE(?,COALESCE(g.name,\'\'))>0)';
         array_push($params,$q,$q,$q);
     }
     $whereSql=$where?' WHERE '.implode(' AND ',$where):'';
     if ($tab==='feedback') {
-        if ($q==='' && $filter==='pending') {
+        if ($q==='' && $source==='all' && $filter==='pending') {
             // Reuse the badge count; the unfiltered pending total needs no joins.
             $total=$pending;
-        } elseif ($q==='' && $filter==='all') {
+        } elseif ($q==='' && $source==='all' && $filter==='all') {
             $total=(int)sql('SELECT COUNT(*) FROM phonehub_feedback')->fetchColumn();
         } else {
             $total=(int)sql('SELECT COUNT(*) FROM phonehub_feedback f
@@ -1482,19 +1484,20 @@ function phonehub_communications_view(): void {
       <?php if(!$rows): ?><p class="muted">暂无公告</p><?php endif ?>
     </div>
     <?php else:
-      $rows=sql('SELECT f.*,g.name AS group_name FROM phonehub_feedback f LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id LEFT JOIN phonehub_groups g ON g.id=m.group_id'.$whereSql.' ORDER BY f.id DESC LIMIT 20 OFFSET '.$offset,$params)->fetchAll();
+      $rows=sql('SELECT f.id,f.user_id,f.username,f.content,f.contact,f.handled_at,f.handled_by,f.handled_note,f.created_at,g.name AS group_name FROM phonehub_feedback f LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id LEFT JOIN phonehub_groups g ON g.id=m.group_id'.$whereSql.' ORDER BY f.id DESC LIMIT 20 OFFSET '.$offset,$params)->fetchAll();
     ?>
     <div class="card"><div class="card-head"><h2>客户反馈</h2><span class="count"><?=$total?> 条</span></div>
       <div class="update-actions"><a class="btn <?=$filter==='pending'?'primary':''?>" href="?view=communications&amp;tab=feedback">待处理</a><a class="btn <?=$filter==='all'?'primary':''?>" href="?view=communications&amp;tab=feedback&amp;status=all">全部</a></div>
       <form method="get" action="index.php" class="inline-form">
         <input type="hidden" name="view" value="communications"><input type="hidden" name="tab" value="feedback"><input type="hidden" name="status" value="<?=h($filter)?>">
+        <select name="source" aria-label="反馈来源"><option value="all" <?=$source==='all'?'selected':''?>>全部来源</option><option value="account" <?=$source==='account'?'selected':''?>>已登录</option><option value="guest" <?=$source==='guest'?'selected':''?>>未登录</option></select>
         <input type="search" name="q" maxlength="100" placeholder="搜索账号、分组或反馈内容" value="<?=h($q)?>">
         <button class="btn" type="submit">搜索</button>
         <?php if($q!==''): ?><a class="btn" href="?view=communications&amp;tab=feedback&amp;status=<?=h($filter)?>">清除</a><?php endif ?>
       </form>
       <?php foreach($rows as $f): ?>
-      <div class="card"><div class="card-head"><b><?=h($f['username'])?> · <?=h($f['group_name']??'未分组')?></b><span class="pill <?=$f['handled_at']?'ok':'off'?>"><?=$f['handled_at']?'已处理':'待处理'?></span></div>
-        <p class="muted"><?=h(utc_to_cn($f['created_at']))?></p><div><?=nl2br(h($f['content']),false)?></div>
+      <details class="help-details" <?=$f['handled_at']?'':'open'?>><summary><?=$f['user_id']===null?'未登录（账号未验证）':'已登录'?> · <?=h($f['username']!==''?$f['username']:'未填写账号')?><?=$f['user_id']!==null?' · '.h($f['group_name']??'未分组'):''?> · <?=$f['handled_at']?'已处理':'待处理'?></summary>
+        <p class="muted"><?=h(utc_to_cn($f['created_at']))?><?php if($f['user_id']===null && $f['contact']!==null): ?> · 联系方式（未验证）：<?=h($f['contact'])?><?php endif ?></p><div><?=nl2br(h($f['content']),false)?></div>
         <form data-ajax="feedback_handle"><input type="hidden" name="action" value="feedback_handle"><input type="hidden" name="id" value="<?=(int)$f['id']?>">
           <div class="field"><label>处理备注（内部可见）</label><textarea name="handled_note" rows="2" maxlength="1000" placeholder="记录处理结果或跟进情况"><?=h($f['handled_note']??'')?></textarea></div>
           <button class="btn <?=$f['handled_at']?'':'primary'?>" type="submit"><?=$f['handled_at']?'保存处理备注':'标记已处理并保存备注'?></button>
@@ -1502,12 +1505,12 @@ function phonehub_communications_view(): void {
         <?php if($f['handled_at']): ?><p class="muted">处理人 ID：<?=(int)$f['handled_by']?> · 处理时间：<?=h(utc_to_cn($f['handled_at']))?></p>
           <form data-ajax="feedback_reopen"><input type="hidden" name="action" value="feedback_reopen"><input type="hidden" name="id" value="<?=(int)$f['id']?>"><button class="btn" type="submit">重新打开</button></form>
         <?php endif ?>
-      </div>
+      </details>
       <?php endforeach ?>
       <?php if(!$rows): ?><p class="muted">没有符合条件的反馈</p><?php endif ?>
     </div>
     <?php endif;
-    $link=static fn(int $p):string=>'index.php?'.http_build_query(['view'=>'communications','tab'=>$tab,'status'=>$filter,'q'=>$q,'page'=>$p]);
+    $link=static fn(int $p):string=>'index.php?'.http_build_query(['view'=>'communications','tab'=>$tab,'status'=>$filter,'source'=>$source,'q'=>$q,'page'=>$p]);
     ?>
     <nav class="account-pagination"><?php if($page>1): ?><a class="btn" href="<?=h($link($page-1))?>">上一页</a><?php endif ?><span>第 <?=$page?> / <?=$pages?> 页</span><?php if($page<$pages): ?><a class="btn" href="<?=h($link($page+1))?>">下一页</a><?php endif ?></nav>
     <?php

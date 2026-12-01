@@ -85,6 +85,53 @@ function api_password_hash(string $password): string {
     if (!is_string($hash) || $hash==='') api_error('服务器密码哈希功能暂不可用',503);
     return $hash;
 }
+function api_feedback_content(array $input): string {
+    $raw=$input['content']??null;
+    if (!is_string($raw) || strlen($raw)>8000 || !preg_match('//u',$raw))
+        api_error('反馈仅支持 1–2000 字的纯文字');
+    $content=trim(str_replace(["\r\n","\r"],"\n",$raw));
+    $length=preg_match_all('/./us',$content);
+    if ($length<1 || $length>2000 || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/',$content))
+        api_error('反馈仅支持 1–2000 字的纯文字');
+    return $content;
+}
+function api_guest_feedback(array $input,array $cfg): never {
+    global $pdo;
+    $content=api_feedback_content($input);
+    $device=$input['device_id']??null;
+    $name=$input['username']??'';
+    $contact=$input['contact']??'';
+    if (!is_string($device) || !preg_match('/^[a-f0-9]{64}$/D',$device) ||
+        !is_string($name) || ($name!=='' && !preg_match('/^[A-Za-z0-9_-]{3,64}$/D',$name)) ||
+        !is_string($contact) || strlen($contact)>480 || !preg_match('//u',$contact) ||
+        preg_match('/[\x00-\x1F\x7F]/',$contact) || preg_match_all('/./us',$contact)>120)
+        api_problem('INVALID_FEEDBACK','反馈身份或联系方式格式不正确');
+    $ip=$_SERVER['REMOTE_ADDR']??'';
+    if (!filter_var($ip,FILTER_VALIDATE_IP)) api_problem('FEEDBACK_UNAVAILABLE','暂时无法提交反馈',503);
+    if (device_blacklisted_computer($pdo,$device)) api_problem('DEVICE_BLACKLISTED','此电脑已被管理员禁止访问',403);
+    $ipHash=hash('sha256','feedback-ip|'.$ip);
+    $deviceHash=hash('sha256','feedback-device|'.$device);
+    // The existing user/time index bounds this rolling guest-only window.
+    // One database-scoped lock makes IP, device and global limits atomic.
+    $lock=hash('sha256','phonehub-guest-feedback|'.$cfg['db_name']);
+    if ((int)client_sql('SELECT GET_LOCK(?,2)',[$lock])->fetchColumn()!==1)
+        api_problem('FEEDBACK_UNAVAILABLE','反馈服务繁忙，请稍后再试',503);
+    $id=null;
+    try {
+        $counts=client_sql('SELECT COUNT(*) AS total,COALESCE(SUM(guest_ip_hash=?),0) AS ip_count,
+            COALESCE(SUM(guest_device_hash=?),0) AS device_count FROM phonehub_feedback
+            WHERE user_id IS NULL AND created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)',[$ipHash,$deviceHash])->fetch();
+        if ((int)$counts['total']<100 && (int)$counts['ip_count']<3 && (int)$counts['device_count']<3) {
+            client_sql('INSERT INTO phonehub_feedback(user_id,username,content,guest_ip_hash,guest_device_hash,contact)
+                VALUES(NULL,?,?,?,?,?)',[$name,$content,$ipHash,$deviceHash,trim($contact)===''?null:trim($contact)]);
+            $id=(int)$pdo->lastInsertId();
+        }
+    } finally {
+        client_sql('SELECT RELEASE_LOCK(?)',[$lock]);
+    }
+    if ($id===null) api_problem('FEEDBACK_RATE_LIMIT','反馈提交过于频繁，请稍后再试',429);
+    api_out(['ok'=>true,'id'=>$id,'message'=>'反馈已提交'],201);
+}
 function api_announcements(array $input,?int $userId=null): never {
     $sort=$input['sort']??'id';
     if (!in_array($sort,['id','pinned'],true)) api_error('公告排序参数无效');
@@ -222,6 +269,10 @@ try {
         api_out(['ok'=>false,'error'=>'服务器升级不完整：缺少设备安全模块，请联系管理员补齐更新文件','error_code'=>'SERVER_MODULE_MISSING'],503);
     require_once dirname(__DIR__).'/app/devices.php';
     if ($action==='public_announcements') api_announcements($input);
+    // Only an explicitly unauthenticated request uses the anonymous path.
+    // A supplied invalid/expired token must still fail normal authentication.
+    if ($action==='feedback_submit' && !isset($_SERVER['HTTP_AUTHORIZATION']))
+        api_guest_feedback($input,$cfg);
     if ($action==='registration_status') {
         $policy=client_sql('SELECT r.enabled,p.plan_code FROM phonehub_registration_settings r
             LEFT JOIN phonehub_plan_templates p ON p.plan_code=r.plan_code AND p.enabled=1
@@ -467,13 +518,7 @@ try {
     $userId=(int)$session['user_id'];
     if ($action==='announcements') api_announcements($input,$userId);
     if ($action==='feedback_submit') {
-        $raw=$input['content']??null;
-        if (!is_string($raw) || strlen($raw)>8000 || !preg_match('//u',$raw))
-            api_error('反馈仅支持 1–2000 字的纯文字');
-        $content=trim(str_replace(["\r\n","\r"],"\n",$raw));
-        $length=preg_match_all('/./us',$content);
-        if ($length<1 || $length>2000 || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/',$content))
-            api_error('反馈仅支持 1–2000 字的纯文字');
+        $content=api_feedback_content($input);
         // Serialize per customer so multiple devices cannot exceed the rate limit.
         $pdo->beginTransaction();
         $account=client_sql('SELECT username,enabled,license_until FROM phonehub_users WHERE id=? FOR UPDATE',[$userId])->fetch();

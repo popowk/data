@@ -1,6 +1,6 @@
 # PhoneHub 客户端 API 接入说明（API 1）
 
-> 现行接口契约，服务端基线 v0.5.62。部署版本请以实际后台为准。管理员 Cookie 接口不供客户端使用。运维与发布管理见 [运维指南](运维备份与升级.md) 和 [自动发布 API](自动化核心更新API-v0.5.12.md)。
+> 现行接口契约，服务端基线 v0.5.65。部署版本请以实际后台为准。管理员 Cookie 接口不供客户端使用。运维与发布管理见 [运维指南](运维备份与升级.md) 和 [自动发布 API](自动化核心更新API-v0.5.12.md)。
 
 ## 一、地址与认证
 
@@ -13,6 +13,7 @@
 - `registration_status`、`register`：JSON POST，无需 Bearer；注册不自动登录。
 - `scrcpy_download`、`main_program_download`：公开只读 GET，无需 Bearer，支持 ETag / 304。
 - `public_announcements`：JSON POST，无需登录。
+- `feedback_submit`：JSON POST，支持已登录或未登录两种提交方式。
 - 其他受保护 action：POST，Content-Type: application/json，Authorization: Bearer TOKEN。
 - 所有经过认证的请求都必须传 device_id（与登录时相同的 64 位小写十六进制 SHA-256）。
 - 登录后 token 为 64 位小写十六进制，8 小时到期；expires_at 为 Unix 秒。
@@ -63,7 +64,7 @@ Authorization: Bearer <登录令牌>
 | password | old_password, new_password | 修改密码，保留当前会话，撤销其他会话 |
 | public_announcements | 可选 before_id 或 sort=pinned + cursor，无需登录 | 已发布的公开公告 |
 | announcements | 可选 before_id 或 sort=pinned + cursor | announcements、next_before_id、next_cursor |
-| feedback_submit | content | HTTP 201，反馈 ID |
+| feedback_submit | device_id, content；未登录可选 username、contact | HTTP 201，反馈 ID |
 | license_status | 无 | 授权/套餐名称 plan_name/平台权限/设备额度/能力开关/心跳参数 |
 | capabilities | 无 | 同 license_status |
 | client_config | 无 | 同 license_status |
@@ -301,7 +302,12 @@ POST ?action=update_download，成功响应为 application/zip，不是 JSON。R
 
 时间为 Unix 秒或 null。完整刷新替换本地列表，按 id + revision 识别更新；停用、未开始、过期及不匹配公告应移除。纯文字可换行，不当 HTML 渲染。
 
-`feedback_submit`：Bearer + device_id + content，1–2000 字纯文字；成功 HTTP 201 `{"ok":true,"id":1,"message":"反馈已提交"}`。每客户每小时最多 5 次成功提交，超限 429 FEEDBACK_RATE_LIMIT；不传密钥、密码或敏感日志。后台处理备注不返回客户端。
+反馈仍使用 `feedback_submit`，POST JSON，device_id 必填，content 为 1–2000 字纯文字。成功 HTTP 201 `{"ok":true,"id":1,"message":"反馈已提交"}`。
+
+- 已登录：Bearer 必须有效，自动关联真实账号；每客户每小时 5 次。
+- 未登录：完全省略 Authorization 请求头；可选 username（3–64 位英文、数字、下划线或短横线）及 contact（最多 120 字）。账号、联系方式均未经验证，不关联已有客户。每 IP、电脑 ID 各 3 次/小时，全站未登录反馈 100 次/小时，超限 429 FEEDBACK_RATE_LIMIT。被拉黑电脑拒绝提交。来源仅用实际连接 IP，不信任转发头。
+- 已提供失效或非法 Bearer 时仍返回 401，不自动降级；客户端应在用户选择未登录反馈时主动省略请求头。其他受保护接口不受影响。
+- 不提交密码、密钥或敏感日志；联系方式自愿填写。后台处理备注仅内部可见。
 
 ## 九、运行日志
 

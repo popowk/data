@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=26) return;
+        if ($ready>=27) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -582,6 +582,17 @@ function migrate(PDO $conn): void {
         if (!(int)$index->fetchColumn())
             $conn->exec("ALTER TABLE phonehub_login_attempts ADD INDEX idx_login_attempted_at(attempted_at,id), ALGORITHM=INPLACE, LOCK=NONE");
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(26,UTC_TIMESTAMP())");
+    }
+    if ($version < 27) {
+        // Anonymous feedback never impersonates or links to an existing user.
+        $columns=$conn->query("SELECT COLUMN_NAME,IS_NULLABLE FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_feedback'")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $changes=[];
+        if (($columns['user_id']??'')!=='YES') $changes[]='MODIFY user_id BIGINT UNSIGNED NULL';
+        foreach (['guest_ip_hash'=>'CHAR(64) NULL','guest_device_hash'=>'CHAR(64) NULL','contact'=>'VARCHAR(120) NULL'] as $column=>$definition)
+            if (!isset($columns[$column])) $changes[]='ADD COLUMN '.$column.' '.$definition;
+        if ($changes) $conn->exec('ALTER TABLE phonehub_feedback '.implode(',',$changes));
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(27,UTC_TIMESTAMP())");
     }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");

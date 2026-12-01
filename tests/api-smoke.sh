@@ -184,6 +184,23 @@ for i in 1 2 3 4; do
 done
 comFeedback=$(comApi feedback_submit "$comBody")
 TEST_RESPONSE="$comFeedback" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["error_code"]=="FEEDBACK_RATE_LIMIT",j'
+# Anonymous feedback must not link a claimed username to an existing customer.
+guestBody="{\"device_id\":\"$regDevice\",\"username\":\"ci_self_registered\",\"contact\":\"CI contact <test>\",\"content\":\"CI guest feedback\"}"
+guestResponse=$(curl -fsS -X POST "${regBase}feedback_submit" -H 'Content-Type: application/json' -d "$guestBody")
+guestId=$(TEST_RESPONSE="$guestResponse" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["id"])')
+GUEST_ID="$guestId" php -r 'require "app/core.php";$f=sql("SELECT * FROM phonehub_feedback WHERE id=?",[(int)getenv("GUEST_ID")])->fetch();if(!$f || $f["user_id"]!==null || $f["username"]!=="ci_self_registered" || $f["contact"]!=="CI contact <test>" || strlen($f["guest_ip_hash"])!==64 || strlen($f["guest_device_hash"])!==64)exit(1);'
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=communications&tab=feedback&source=guest' -o "$comHtml"
+grep -q '未登录（账号未验证）' "$comHtml"
+grep -q 'CI contact &lt;test&gt;' "$comHtml"
+if grep -q 'CI &lt;script&gt;' "$comHtml"; then echo 'authenticated feedback leaked into guest filter' >&2;exit 1;fi
+badGuest=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${regBase}feedback_submit" -H 'Content-Type: application/json' -H 'Authorization: Bearer invalid' -d "$guestBody")
+test "$badGuest" = 401
+for i in 1 2; do
+  curl -fsS -X POST "${regBase}feedback_submit" -H 'Content-Type: application/json' -d "$guestBody" >/dev/null
+done
+guestLimited=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${regBase}feedback_submit" -H 'Content-Type: application/json' -d "$guestBody")
+test "$guestLimited" = 429
+php -r 'require "app/core.php";sql("DELETE FROM phonehub_feedback WHERE user_id IS NULL AND content=?",["CI guest feedback"]);'
 comUnauthorized=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${regBase}announcements" -H 'Content-Type: application/json' -d "{}")
 test "$comUnauthorized" = 401
 comPublic=$(comAdmin --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI public' --data-urlencode 'content=Guest can read this' --data-urlencode 'scope=public' --data-urlencode 'enabled=1')
