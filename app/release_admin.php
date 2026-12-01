@@ -315,11 +315,12 @@ function release_download_history_view(): void {
         $params=[$pattern,$pattern];
         $total=(int)sql('SELECT COUNT(*)'.$from,$params)->fetchColumn();
     }
-    $pages=max(1,(int)ceil($total/50));
-    $page=min($pages,max(1,(int)($_GET['download_page']??1)));
-    $offset=($page-1)*50;
+    $pageSize=10;
+    $pages=max(1,(int)ceil($total/$pageSize));
+    $page=min($pages,phonehub_admin_page($_GET['download_page']??1));
+    $offset=($page-1)*$pageSize;
     $idFrom=$keyword===''?' FROM phonehub_package_downloads d':$from;
-    $ids=phonehub_admin_page_ids('d.id',$idFrom,50,$offset);
+    $ids=phonehub_admin_page_ids('d.id',$idFrom,$pageSize,$offset);
     $rows=sql('SELECT d.id,d.package_id,d.downloaded_at,u.username FROM '.$ids.
         ' JOIN phonehub_package_downloads d ON d.id=page_ids.page_id
           LEFT JOIN phonehub_users u ON u.id=d.user_id ORDER BY d.id DESC',$params)->fetchAll();
@@ -327,12 +328,10 @@ function release_download_history_view(): void {
         'view'=>'releases','download_q'=>$keyword,'download_page'=>$n]).'#operation-download-history';
     ?>
     <section class="card" id="operation-download-history">
-      <div class="card-head"><h2>操作包下载记录</h2><span class="count">共 <?=$total?> 条 · 每页 50 条</span></div>
-      <p class="muted">仅统计加密操作包下载；旧记录不包含具体版本号。</p>
+      <div class="card-head"><h2>操作包下载记录</h2><span class="count">共 <?=$total?> 条</span></div>
       <form class="device-search-form" method="get" action="index.php">
         <input type="hidden" name="view" value="releases">
-        <label for="operation-download-q">客户账号 / 操作包 ID</label>
-        <input id="operation-download-q" name="download_q" maxlength="64"
+        <input id="operation-download-q" aria-label="客户账号 / 操作包 ID" name="download_q" maxlength="64"
           value="<?=h($keyword)?>" placeholder="搜索客户或包 ID">
         <button class="btn" type="submit">查询</button>
       </form>
