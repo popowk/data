@@ -306,10 +306,11 @@ try {
             'device_limit'=>$pc,'mobile_limit'=>$mobile,'license_until'=>$until],201);
     }
     if ($action==='login') {
-        $name=(string)($input['username']??'');
-        $password=(string)($input['password']??'');
-        $device=(string)($input['device_id']??'');
-        if (!preg_match('/^[a-zA-Z0-9_-]{3,64}$/D',$name) || !preg_match('/^[a-f0-9]{64}$/D',$device) || strlen($password)>256)
+        $name=$input['username']??null;
+        $password=$input['password']??null;
+        $device=$input['device_id']??null;
+        if (!is_string($name) || !is_string($password) || !is_string($device) ||
+            !preg_match('/^[a-zA-Z0-9_-]{3,64}$/D',$name) || !preg_match('/^[a-f0-9]{64}$/D',$device) || strlen($password)>256)
             api_error('登录信息格式不正确');
         if (preg_match('/\p{Han}/u',$password)) api_error('密码不能包含中文。如需重置旧密码，请联系管理员。');
         $bucket=hash('sha256',strtolower($name).'|'.($_SERVER['REMOTE_ADDR']??''));
@@ -318,10 +319,24 @@ try {
         // existing (bucket,attempted_at) index bounds the range and avoids
         // a global table scan/lock. Other expired buckets are maintained
         // independently via the existing history-cleanup screen.
-        client_sql('DELETE FROM phonehub_login_attempts WHERE bucket=? AND attempted_at < DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR) LIMIT 200',[$bucket]);
-        $attempts=(int)client_sql('SELECT COUNT(*) FROM phonehub_login_attempts WHERE bucket=? AND attempted_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)',[$bucket])->fetchColumn();
-        if ($attempts>=10) api_error('登录尝试过多，请十五分钟后再试',429);
-        client_sql('INSERT INTO phonehub_login_attempts(bucket,attempted_at) VALUES(?,UTC_TIMESTAMP())',[$bucket]);
+        // Serialize only the short reservation of an attempt, never password
+        // hashing or the account transaction. MySQL 5.7 named locks are
+        // connection scoped and released when the connection closes.
+        $throttleLock=hash('sha256',"phonehub-client-login|".$cfg['db_name']."|".$bucket);
+        if ((int)client_sql('SELECT GET_LOCK(?,2)',[$throttleLock])->fetchColumn()!==1)
+            api_error('登录请求繁忙，请稍后重试',503);
+        $attemptId=null;
+        try {
+            client_sql('DELETE FROM phonehub_login_attempts WHERE bucket=? AND attempted_at < DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR) LIMIT 200',[$bucket]);
+            $attempts=(int)client_sql('SELECT COUNT(*) FROM phonehub_login_attempts WHERE bucket=? AND attempted_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)',[$bucket])->fetchColumn();
+            if ($attempts<10) {
+                client_sql('INSERT INTO phonehub_login_attempts(bucket,attempted_at) VALUES(?,UTC_TIMESTAMP())',[$bucket]);
+                $attemptId=(string)$pdo->lastInsertId();
+            }
+        } finally {
+            client_sql('SELECT RELEASE_LOCK(?)',[$throttleLock])->fetchColumn();
+        }
+        if ($attemptId===null) api_error('登录尝试过多，请十五分钟后再试',429);
         $account=client_sql('SELECT id,password_hash,enabled,license_until FROM phonehub_users WHERE username=?',[$name])->fetch();
         $dummy='$2y$12$Opl.I2mSCM0yvkJqMD4I1eTUpr3Z1dPRqaY51Jcz9OqJRDCqTWX7i';
         $passwordStarted=hrtime(true);
@@ -372,7 +387,8 @@ try {
         // Re-login of the same computer consumes its existing slot. If quota
         // was reduced meanwhile, evict other computers until it fits again.
         $toEvict=max(0,count($occupied)+($alreadyLoggedIn?0:1)-$limit);
-        $explicit=(string)($input['replace_device_id']??'');
+        $explicit=$input['replace_device_id']??'';
+        if (!is_string($explicit)) $explicit='';
         if ($toEvict>0 && preg_match('/^[a-f0-9]{64}$/D',$explicit) && $explicit!==$device) {
             $position=array_search($explicit,$candidates,true);
             if ($position!==false) {
@@ -410,7 +426,14 @@ try {
         }
         $pdo->commit();
         api_perf_phase('transaction',$transactionStarted);
-        client_sql('DELETE FROM phonehub_login_attempts WHERE bucket=?',[$bucket]);
+        // A valid login resets prior attempts, but must not erase attempts
+        // reserved later by concurrent requests. Cleanup is not part of the
+        // already committed authorization transaction.
+        try {
+            client_sql('DELETE FROM phonehub_login_attempts WHERE bucket=? AND id<=?',[$bucket,$attemptId]);
+        } catch (Throwable $e) {
+            error_log('PhoneHub login attempt cleanup: '.get_class($e));
+        }
         api_out(['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$locked['username'],
             'license_until'=>$locked['license_until'],'entitlements'=>json_decode($locked['entitlements'],true),
             'replaced_devices'=>$replacedDevices,
