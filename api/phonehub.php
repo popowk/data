@@ -317,8 +317,9 @@ try {
         }
         client_sql('DELETE FROM phonehub_sessions WHERE user_id=? AND device_id=?',[$account['id'],$device]);
         $token=bin2hex(random_bytes(32));$expires=time()+28800;
-        client_sql('INSERT INTO phonehub_sessions(user_id,device_id,token_hash,expires_at) VALUES(?,?,?,?)',
+        client_sql('INSERT INTO phonehub_sessions(user_id,device_id,token_hash,expires_at,last_seen) VALUES(?,?,?,?,UTC_TIMESTAMP())',
             [$account['id'],$device,hash('sha256',$token),gmdate('Y-m-d H:i:s',$expires)]);
+        client_sql('UPDATE phonehub_users SET last_active_at=UTC_TIMESTAMP() WHERE id=?',[$account['id']]);
         $frequentReplacement=false;
         if ($replacedDevices>0) {
             // One audit entry for this successful replacement transaction;

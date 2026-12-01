@@ -102,6 +102,9 @@ comApi() {
   local action="$1";shift
   curl -sS -X POST "${regBase}$action" -H 'Content-Type: application/json' -H "Authorization: Bearer $comToken" -d "$*"
 }
+comHeartbeat=$(comApi client_heartbeat "{\"device_id\":\"$regDevice\"}")
+TEST_RESPONSE="$comHeartbeat" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["last_active_at"]>0 and j["settings"]["client_heartbeat_seconds"]==120,j'
+COM_USER="ci_self_registered" php -r 'require "app/core.php";$u=sql("SELECT last_active_at FROM phonehub_users WHERE username=?",[getenv("COM_USER")])->fetchColumn();$s=sql("SELECT MAX(last_seen) FROM phonehub_sessions WHERE user_id=(SELECT id FROM phonehub_users WHERE username=?)",[getenv("COM_USER")])->fetchColumn();if(!$u || !$s)exit(1);'
 comList=$(comApi announcements "{\"device_id\":\"$regDevice\"}")
 TEST_RESPONSE="$comList" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and [x["title"] for x in j["announcements"]]==["CI newest global","CI global"],j'
 COM_GROUP="$comGroup" php -r 'require "app/core.php";sql("UPDATE phonehub_user_meta m JOIN phonehub_users u ON u.id=m.user_id SET m.group_id=? WHERE u.username=?",[(int)getenv("COM_GROUP"),"ci_self_registered"]);'

@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=22) return;
+        if ($ready>=23) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -529,6 +529,25 @@ function migrate(PDO $conn): void {
             SELECT id,group_id FROM phonehub_announcements WHERE scope='group' AND group_id IS NOT NULL");
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(22,UTC_TIMESTAMP())");
     }
+    if ($version < 23) {
+        $column=$conn->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?");
+        foreach([
+            ['phonehub_users','last_active_at','DATETIME NULL'],
+            ['phonehub_sessions','last_seen','DATETIME NULL']
+        ] as [$table,$name,$definition]) {
+            $column->execute([$table,$name]);
+            if (!(int)$column->fetchColumn()) $conn->exec("ALTER TABLE ".$table." ADD COLUMN ".$name." ".$definition);
+        }
+        $index=$conn->prepare("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?");
+        foreach([
+            ['phonehub_users','idx_last_active_at',"ALTER TABLE phonehub_users ADD INDEX idx_last_active_at(last_active_at)"],
+            ['phonehub_sessions','idx_user_last_seen',"ALTER TABLE phonehub_sessions ADD INDEX idx_user_last_seen(user_id,last_seen)"]
+        ] as [$table,$name,$ddl]) {
+            $index->execute([$table,$name]);
+            if (!(int)$index->fetchColumn()) $conn->exec($ddl);
+        }
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(23,UTC_TIMESTAMP())");
+    }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");
     }
@@ -670,6 +689,8 @@ function phonehub_account_filters(array $query): array {
     if (!in_array($usage,['pc80','mobile80'],true))$usage='all';
     $plan=$field('plan');
     if ($plan!=='legacy' && !preg_match('/^[A-Za-z0-9_-]{1,24}$/D',$plan)) $plan='all';
+    $activity=$field('activity');
+    if (!in_array($activity,['active7','active30','inactive30','never'],true)) $activity='all';
     $page=$field('page');
     $page=(ctype_digit($page) && strlen($page)<=6 && (int)$page>0)?min((int)$page,100000):1;
     $conditions=[];$params=[];
@@ -700,9 +721,13 @@ function phonehub_account_filters(array $query): array {
     }
     if ($plan==='legacy') $conditions[]='m.opening_plan_code IS NULL';
     elseif ($plan!=='all') {$conditions[]='m.opening_plan_code=?';$params[]=$plan;}
+    if ($activity==='active7') $conditions[]='u.last_active_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 7 DAY)';
+    elseif ($activity==='active30') $conditions[]='u.last_active_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY)';
+    elseif ($activity==='inactive30') $conditions[]='u.last_active_at IS NOT NULL AND u.last_active_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY)';
+    elseif ($activity==='never') $conditions[]='u.last_active_at IS NULL';
     return ['where'=>$conditions?' WHERE '.implode(' AND ',$conditions):'',
         'params'=>$params,'q'=>$q,'group'=>$group,'status'=>$status,
-        'expiry'=>$expiry,'usage'=>$usage,'plan'=>$plan,'page'=>$page];
+        'expiry'=>$expiry,'usage'=>$usage,'plan'=>$plan,'activity'=>$activity,'page'=>$page];
 }
 function phonehub_opening_plans(bool $activeOnly=true,?PDO $connection=null): array {
     // A supplied connection supports pre-install migration tests without

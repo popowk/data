@@ -299,12 +299,23 @@ function api_extra(string $action,array $input,array $session,int $userId): void
         ];
         // Only an opt-in client_heartbeat changes shape. All old callers and
         // license_status/capabilities/client_config keep their prior schema.
-        if ($action==='client_heartbeat' && array_key_exists('batch',$input)) {
-            if (!is_array($input['batch']) ||
-                ($input['batch']!==[] && array_is_list($input['batch'])))
-                api_problem('INVALID_HEARTBEAT_BATCH','batch 必须为 JSON 对象');
-            $response['batch']=api_heartbeat_batch($input['batch'],$session,$userId,$quota,$cloudFlags);
+        if ($action==='client_heartbeat') {
+            // Coalesce heartbeat writes to at most one per five minutes per
+            // session/account; login still records the initial activity.
+            client_sql('UPDATE phonehub_sessions SET last_seen=UTC_TIMESTAMP()
+                WHERE id=? AND user_id=? AND (last_seen IS NULL OR last_seen<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE))',
+                [(int)$session['id'],$userId]);
+            client_sql('UPDATE phonehub_users SET last_active_at=UTC_TIMESTAMP()
+                WHERE id=? AND (last_active_at IS NULL OR last_active_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE))',[$userId]);
+            if (array_key_exists('batch',$input)) {
+                if (!is_array($input['batch']) ||
+                    ($input['batch']!==[] && array_is_list($input['batch'])))
+                    api_problem('INVALID_HEARTBEAT_BATCH','batch 必须为 JSON 对象');
+                $response['batch']=api_heartbeat_batch($input['batch'],$session,$userId,$quota,$cloudFlags);
+            }
+            $response['last_active_at']=time();
         }
+        $response['settings']['client_heartbeat_seconds']=120;
         api_out($response);
     }
     if ($action==='device_list') {
@@ -346,6 +357,8 @@ function api_extra(string $action,array $input,array $session,int $userId): void
             client_sql("UPDATE phonehub_mobile_devices
                 SET last_seen=UTC_TIMESTAMP(), phone_model=COALESCE(NULLIF(phone_model,''),NULLIF(?,'')) WHERE id=? AND user_id=?",
                 [$model,(int)$found['id'],$userId]);
+            client_sql('UPDATE phonehub_users SET last_active_at=UTC_TIMESTAMP()
+                WHERE id=? AND (last_active_at IS NULL OR last_active_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE))',[$userId]);
         }
         api_out(['ok'=>true,'phone_id'=>$phone,'bound'=>$bound,
             'display_name'=>$found['display_name']??null]+$quota);
