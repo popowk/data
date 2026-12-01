@@ -132,6 +132,30 @@ ipBound=$(curl -sS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php'
 IPTOKEN=$(TEST_RESPONSE="$ipBound" python3 -c 'import os,json;print(json.loads(os.environ["TEST_RESPONSE"])["token"])')
 wrongIp=$(curl -sS "$AUTO"releases -H "Authorization: Bearer $IPTOKEN")
 TEST_RESPONSE="$wrongIp" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert not j["ok"] and j["error_code"]=="SOURCE_DENIED",j'
+# The active filter must not hide older valid tokens behind inactive history.
+php -r '
+require "app/core.php";
+foreach(range(1,12) as $i) {
+    sql("INSERT INTO phonehub_automation_tokens(label,token_hash,platforms,channels,permissions,expires_at,created_by)
+        VALUES(?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 DAY),1)",
+        ["ci-active-token-".$i,hash("sha256","ci-active-token-".$i),"core","beta","release:read"]);
+}
+foreach(range(1,12) as $i) {
+    sql("INSERT INTO phonehub_automation_tokens(label,token_hash,platforms,channels,permissions,expires_at,created_by)
+        VALUES(?,?,?,?,?,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY),1)",
+        ["ci-expired-token-".$i,hash("sha256","ci-expired-token-".$i),"core","beta","release:read"]);
+}
+'
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases' -o "$adminHtml"
+grep -q 'ci-active-token-12' "$adminHtml"
+if grep -q 'ci-expired-token-' "$adminHtml"; then echo 'expired token in default list' >&2;exit 1; fi
+test "$(grep -c 'ci-active-token-' "$adminHtml")" = 10
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases&token_page=2' -o "$adminHtml"
+grep -q 'ci-active-token-1<' "$adminHtml"
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases&token_status=all' -o "$adminHtml"
+grep -q 'ci-expired-token-12' "$adminHtml"
+if grep -q 'ci-active-token-' "$adminHtml"; then echo 'token history exceeds ten rows' >&2;exit 1; fi
+php -r 'require "app/core.php";sql("DELETE FROM phonehub_automation_tokens WHERE label LIKE ? OR label LIKE ?",["ci-active-token-%","ci-expired-token-%"]);'
 # Audit tables must identify task events but never hold the raw machine token.
 php -r '
 require "app/core.php";

@@ -366,10 +366,12 @@ for($i=1001;$i<=1055;$i++)$insert->execute(["ci-history",$i,"{}","ci-placeholder
 '
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases&pkg_q=ci-history&pkg_page=1' -o "$adminHtml"
 grep -q '共 55 个版本' "$adminHtml"
-grep -q '第 1 / 2 页' "$adminHtml"
+grep -q '第 1 / 6 页' "$adminHtml"
 grep -q '版本总数' "$adminHtml"
-curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases&pkg_q=ci-history&pkg_page=2' -o "$adminHtml"
-grep -q '第 2 / 2 页' "$adminHtml"
+grep -q 'v1055' "$adminHtml"
+if grep -q 'v1045' "$adminHtml"; then echo 'package history exceeds ten rows' >&2; exit 1; fi
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases&pkg_q=ci-history&pkg_page=6' -o "$adminHtml"
+grep -q '第 6 / 6 页' "$adminHtml"
 grep -q 'v1001' "$adminHtml"
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases&release_q=ci-nonexistent-release' -o "$adminHtml"
 grep -q '0 个版本' "$adminHtml"

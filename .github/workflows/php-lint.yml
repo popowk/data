@@ -52,7 +52,7 @@ jobs:
       - name: Probe China mirror ZIP endpoint (informational)
         continue-on-error: true
         run: |
-          curl -fLsS --max-time 35 'https://git.wksite.cn/popowk/data/archive/refs/heads/main.zip' -o /tmp/phonehub-proxy.zip
+          curl -fLsS --max-time 35 'https://git.wksite.cn/popowk/data/archive/refs/heads/stable.zip' -o /tmp/phonehub-proxy.zip
           php -r '$z=new ZipArchive; if ($z->open("/tmp/phonehub-proxy.zip")!==true) exit(1); echo "Mirror archive: ".$z->numFiles." entries\n"; $z->close();'
 
   mysql57-smoke:

@@ -432,8 +432,19 @@ function automation_api(): never {
 function automation_admin_view(): void {
     require_global_admin();
     $canOperate=admin_role()==='owner';
-    $tokens=sql('SELECT id,label,platforms,channels,permissions,source_ip,expires_at,revoked_at,last_used_at
-        FROM phonehub_automation_tokens ORDER BY id DESC LIMIT 50')->fetchAll();
+    $tokenFilter=($_GET['token_status']??'')==='all'?'all':'active';
+    $tokenWhere=" WHERE revoked_at IS NULL AND expires_at>UTC_TIMESTAMP()";
+    $tokenActive=(int)sql('SELECT COUNT(*) FROM phonehub_automation_tokens'.$tokenWhere)->fetchColumn();
+    $tokenTotal=$tokenFilter==='all'?(int)sql('SELECT COUNT(*) FROM phonehub_automation_tokens')->fetchColumn():$tokenActive;
+    $tokenSize=10;
+    $tokenPages=max(1,(int)ceil($tokenTotal/$tokenSize));
+    $tokenPage=min($tokenPages,phonehub_admin_page($_GET['token_page']??1));
+    $tokenOffset=($tokenPage-1)*$tokenSize;
+    $tokenIds=phonehub_admin_page_ids('id',' FROM phonehub_automation_tokens'.($tokenFilter==='all'?'':$tokenWhere),$tokenSize,$tokenOffset);
+    $tokens=sql('SELECT t.id,t.label,t.platforms,t.channels,t.permissions,t.source_ip,t.expires_at,t.revoked_at,t.last_used_at
+        FROM '.$tokenIds.' JOIN phonehub_automation_tokens t ON t.id=page_ids.page_id ORDER BY t.id DESC')->fetchAll();
+    $tokenLink=static fn(string $filter,int $page): string=>'index.php?'.http_build_query([
+        'view'=>'releases','token_status'=>$filter,'token_page'=>$page]).'#automation-tokens';
     // Default to actionable/prepared tasks; older history remains accessible
     // without loading a long table of completed rows on the release page.
     $stageFilter=($_GET['stage_status']??'')==='all'?'all':'pending';
@@ -451,9 +462,10 @@ function automation_admin_view(): void {
     $stageLink=static fn(string $filter,int $page): string=>'index.php?'.http_build_query([
         'view'=>'releases','stage_status'=>$filter,'stage_page'=>$page]).'#automation-release-tasks';
     ?>
-    <div class="card"><div class="card-head"><h2>AI / CI 专用发布令牌</h2></div>
+    <section class="card" id="automation-tokens"><div class="card-head"><h2>AI / CI 专用发布令牌</h2><span class="count"><?=$tokenActive?> 个有效</span></div>
+      <?php if($canOperate): ?><details class="help-details" <?=$tokenActive===0?'open':''?>><summary>生成发布令牌</summary>
       <p class="muted">令牌仅显示一次，正式版发布需主账号审批。</p>
-      <?php if($canOperate): ?><form data-ajax="automation_token_create">
+      <form data-ajax="automation_token_create">
         <div class="form-grid">
           <div class="field"><label>令牌名称</label><input name="label" required maxlength="64" placeholder="CI beta 发布机器人"></div>
           <div class="field"><label>有效期（天）</label><input name="expires_days" type="number" min="1" max="365" value="30" required></div>
@@ -471,7 +483,8 @@ function automation_admin_view(): void {
             <label><input type="checkbox" name="permissions[]" value="<?=h($p)?>" checked> <?=h($p)?></label>
             <?php endforeach ?></div></div>
         </div><div class="editor-actions"><button class="btn primary">生成一次性令牌</button></div>
-      </form><?php endif ?>
+      </form></details><?php endif ?>
+      <div class="update-actions"><a class="btn <?=$tokenFilter==='active'?'primary':''?>" href="<?=h($tokenLink('active',1))?>">有效令牌</a><a class="btn <?=$tokenFilter==='all'?'primary':''?>" href="<?=h($tokenLink('all',1))?>">全部记录</a></div>
       <div class="table-scroll"><table><thead><tr><th>令牌</th><th>范围与权限</th><th>到期 / 最近使用</th><th>状态</th><th>操作</th></tr></thead><tbody>
       <?php foreach($tokens as $t): ?>
       <tr><td><b>#<?=(int)$t['id']?> <?=h($t['label'])?></b></td>
@@ -482,8 +495,15 @@ function automation_admin_view(): void {
         <button class="small-link" data-action="automation-token-rotate" data-id="<?=(int)$t['id']?>">轮换</button>
         <button class="small-link" data-action="automation-token-revoke" data-id="<?=(int)$t['id']?>">撤销</button>
       <?php endif ?></td></tr>
-      <?php endforeach ?></tbody></table></div>
-    </div>
+      <?php endforeach ?>
+      <?php if(!$tokens): ?><tr><td colspan="5"><?=$tokenFilter==='active'?'暂无有效令牌':'暂无令牌记录'?></td></tr><?php endif ?>
+      </tbody></table></div>
+      <?php if($tokenPages>1): ?><nav class="device-pager" aria-label="发布令牌分页">
+        <?php if($tokenPage>1): ?><a class="btn" href="<?=h($tokenLink($tokenFilter,$tokenPage-1))?>">上一页</a><?php endif ?>
+        <span>第 <?=$tokenPage?> / <?=$tokenPages?> 页</span>
+        <?php if($tokenPage<$tokenPages): ?><a class="btn" href="<?=h($tokenLink($tokenFilter,$tokenPage+1))?>">下一页</a><?php endif ?>
+      </nav><?php endif ?>
+    </section>
     <section class="card" id="automation-release-tasks"><div class="card-head"><h2>待发布任务与稳定版审批</h2><span class="count"><?=$pendingCount?> 个待发布</span></div>
       <div class="update-actions"><a class="btn <?=$stageFilter==='pending'?'primary':''?>" href="<?=h($stageLink('pending',1))?>">待发布</a><a class="btn <?=$stageFilter==='all'?'primary':''?>" href="<?=h($stageLink('all',1))?>">全部记录</a></div>
       <div class="table-scroll"><table><thead><tr><th>任务 / 来源</th><th>发布目标</th><th>状态 / 审批</th><th>操作</th></tr></thead><tbody>
