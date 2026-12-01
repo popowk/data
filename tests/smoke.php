@@ -508,7 +508,10 @@ $buildReleaseZip=static function(array $entries,bool $symlink=false) use ($zipFi
     if ($archive->open($zipFixture,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)
         throw new RuntimeException('could not create release ZIP');
     foreach ($entries as $name=>$bytes) {
-        if (!$archive->addFromString($name,$bytes)) throw new RuntimeException('could not add ZIP fixture entry');
+        $added=str_ends_with($name,'/') && $bytes===''
+            ?$archive->addEmptyDir(substr($name,0,-1))
+            :$archive->addFromString($name,$bytes);
+        if (!$added) throw new RuntimeException('could not add ZIP fixture entry');
     }
     if ($symlink && !$archive->setExternalAttributesName('link',ZipArchive::OPSYS_UNIX,0120777<<16))
         throw new RuntimeException('could not mark ZIP symlink fixture');
