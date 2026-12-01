@@ -1510,13 +1510,24 @@ if grep -Fq "$TOKEN" /tmp/phonehub-ci-server.log; then echo 'Bearer leaked to ti
 oldClientPassword='ci-api-old-password-123'
 newClientPassword='ci-api-new-password-456'
 passwordDevice='ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
-php -r 'require "app/core.php";sql("INSERT INTO phonehub_users(username,password_hash,entitlements) VALUES(?,?,?)",["ci_api_password",password_hash_safe("ci-api-old-password-123"),"[]"]);'
+php -r 'require "app/core.php";sql("INSERT INTO phonehub_users(username,password_hash,entitlements,device_limit) VALUES(?,?,?,2)",["ci_api_password",password_hash_safe("ci-api-old-password-123"),"[]"]);'
 passwordLoginBody=$(printf '{"username":"ci_api_password","password":"%s","device_id":"%s"}' "$oldClientPassword" "$passwordDevice")
 passwordLogin=$(curl -fsS -X POST "$BASE""login" -H 'Content-Type: application/json' --data "$passwordLoginBody")
 TOKEN=$(TEST_LOGIN="$passwordLogin" python3 -c 'import os,json;x=json.loads(os.environ["TEST_LOGIN"]);assert x["ok"],x;print(x["token"])')
+passwordOtherDevice=$(php -r 'echo hash("sha256","ci-password-other-device");')
+passwordOtherBody=$(printf '{"username":"ci_api_password","password":"%s","device_id":"%s"}' "$oldClientPassword" "$passwordOtherDevice")
+passwordOtherLogin=$(curl -fsS -X POST "$BASE""login" -H 'Content-Type: application/json' --data "$passwordOtherBody")
+passwordOtherToken=$(TEST_LOGIN="$passwordOtherLogin" python3 -c 'import os,json;x=json.loads(os.environ["TEST_LOGIN"]);assert x["ok"],x;print(x["token"])')
+invalidPasswordBody=$(printf '{"device_id":"%s","old_password":"%s","new_password":[]}' "$passwordDevice" "$oldClientPassword")
+invalidPassword=$(curl -sS -X POST "$BASE""password" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" --data "$invalidPasswordBody")
+TEST_RESPONSE="$invalidPassword" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert not x["ok"],x'
 passwordChangeBody=$(printf '{"device_id":"%s","old_password":"%s","new_password":"%s"}' "$passwordDevice" "$oldClientPassword" "$newClientPassword")
 passwordChanged=$(api password "$passwordChangeBody")
 TEST_RESPONSE="$passwordChanged" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert x["ok"],x'
+passwordCurrentSession=$(api session "$(printf '{"device_id":"%s"}' "$passwordDevice")")
+TEST_RESPONSE="$passwordCurrentSession" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert x["ok"],x'
+passwordOtherSession=$(curl -sS -X POST "$BASE""session" -H 'Content-Type: application/json' -H "Authorization: Bearer $passwordOtherToken" --data "$(printf '{"device_id":"%s"}' "$passwordOtherDevice")")
+TEST_RESPONSE="$passwordOtherSession" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert not x["ok"],x'
 PASSWORD_USER='ci_api_password' NEW_PASSWORD="$newClientPassword" php -r 'require "app/core.php";$h=(string)sql("SELECT password_hash FROM phonehub_users WHERE username=?",[getenv("PASSWORD_USER")])->fetchColumn();if(!$h || $h===getenv("NEW_PASSWORD") || !password_verify(getenv("NEW_PASSWORD"),$h))exit(1);'
 oldPasswordLogin=$(curl -sS -X POST "$BASE""login" -H 'Content-Type: application/json' --data "$passwordLoginBody")
 TEST_RESPONSE="$oldPasswordLogin" python3 -c 'import os,json;x=json.loads(os.environ["TEST_RESPONSE"]);assert not x["ok"],x'
