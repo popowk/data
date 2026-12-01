@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=23) return;
+        if ($ready>=24) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -547,6 +547,19 @@ function migrate(PDO $conn): void {
             if (!(int)$index->fetchColumn()) $conn->exec($ddl);
         }
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(23,UTC_TIMESTAMP())");
+    }
+    if ($version < 24) {
+        // Cover the two high-volume admin lookups with composite, covering
+        // indexes. InnoDB builds secondary indexes online on MySQL 5.7.
+        $hasIndex=static function(string $table,string $name) use ($conn): bool {
+            $stmt=$conn->prepare("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?");
+            $stmt->execute([$table,$name]);return (int)$stmt->fetchColumn()>0;
+        };
+        if (!$hasIndex('phonehub_package_downloads','idx_package_date'))
+            $conn->exec("ALTER TABLE phonehub_package_downloads ADD INDEX idx_package_date(package_id,downloaded_at), ALGORITHM=INPLACE, LOCK=NONE");
+        if (!$hasIndex('phonehub_sessions','idx_expiry_user_device'))
+            $conn->exec("ALTER TABLE phonehub_sessions ADD INDEX idx_expiry_user_device(expires_at,user_id,device_id), ALGORITHM=INPLACE, LOCK=NONE");
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(24,UTC_TIMESTAMP())");
     }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");

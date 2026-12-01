@@ -186,6 +186,32 @@ function release_admin_action(string $action): never {
     throw new RuntimeException('未知发布管理操作');
 }
 /**
+ * Aggregate only package IDs present in the current overview filter. The
+ * package_id/downloaded_at index keeps historical statistics off a full-table
+ * scan when the download log grows.
+ */
+function operation_package_download_stats(array $packageIds,?PDO $connection=null): array {
+    $ids=array_values(array_unique(array_filter($packageIds,static fn($id)=>
+        is_string($id) && preg_match('/^[a-z0-9-]{1,32}$/D',$id))));
+    $stats=[];
+    $query=static function(string $statement,array $params) use ($connection): PDOStatement {
+        if ($connection instanceof PDO) {
+            $prepared=$connection->prepare($statement);$prepared->execute($params);return $prepared;
+        }
+        return sql($statement,$params);
+    };
+    foreach(array_chunk($ids,500) as $chunk) {
+        $slots=implode(',',array_fill(0,count($chunk),'?'));
+        $rows=$query('SELECT package_id,COUNT(*) AS total,
+            SUM(downloaded_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY)) AS last30,
+            MAX(downloaded_at) AS latest
+            FROM phonehub_package_downloads WHERE package_id IN ('.$slots.')
+            GROUP BY package_id',$chunk)->fetchAll();
+        foreach($rows as $row) $stats[(string)$row['package_id']]=$row;
+    }
+    return $stats;
+}
+/**
  * Display latest usable version per type, all-time and 30-day download counts
  * PER PACKAGE ID (historical download records did not store package version).
  * Read-only roles can view metadata without receiving any envelope/key bytes.
@@ -201,16 +227,13 @@ function release_package_overview(): void {
     $rows=sql('SELECT id,package_id,version,enabled,created_at FROM phonehub_packages
         WHERE package_id LIKE ? ORDER BY package_id ASC,version DESC,id DESC LIMIT 50 OFFSET '.$pkgOffset,
         [$pattern])->fetchAll();
-    $counts=sql('SELECT package_id,COUNT(*) AS total,
-        SUM(downloaded_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY)) AS last30,
-        MAX(downloaded_at) AS latest
-        FROM phonehub_package_downloads GROUP BY package_id')->fetchAll();
-    $stats=[];foreach ($counts as $c) $stats[$c['package_id']]=$c;
     // Summary always counts all versions, not just 50 visible history rows.
     $summaryRows=sql('SELECT package_id,COUNT(*) AS versions,MAX(version) AS latest_version,
         MAX(CASE WHEN enabled=1 THEN version ELSE NULL END) AS latest_enabled
         FROM phonehub_packages WHERE package_id LIKE ? GROUP BY package_id ORDER BY package_id',
         [$pattern])->fetchAll();
+    $stats=operation_package_download_stats(array_map(
+        static fn($row)=>(string)$row['package_id'],$summaryRows));
     $groups=[];$categories=[];
     foreach ($summaryRows as $entry) {
         $id=(string)$entry['package_id'];
@@ -293,10 +316,17 @@ function release_download_history_view(): void {
     if (utf8_length($keyword)>64) $keyword=utf8_limit($keyword,64);
     $pattern='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$keyword).'%';
     $from=' FROM phonehub_package_downloads d
-      LEFT JOIN phonehub_users u ON u.id=d.user_id
-      WHERE d.package_id LIKE ? OR u.username LIKE ?';
-    $params=[$pattern,$pattern];
-    $total=(int)sql('SELECT COUNT(*)'.$from,$params)->fetchColumn();
+      LEFT JOIN phonehub_users u ON u.id=d.user_id';
+    $params=[];
+    if ($keyword==='') {
+        // Count directly from the event table; avoid joining every historical
+        // download just to render the unfiltered page total.
+        $total=(int)sql('SELECT COUNT(*) FROM phonehub_package_downloads')->fetchColumn();
+    } else {
+        $from.=' WHERE d.package_id LIKE ? OR u.username LIKE ?';
+        $params=[$pattern,$pattern];
+        $total=(int)sql('SELECT COUNT(*)'.$from,$params)->fetchColumn();
+    }
     $pages=max(1,(int)ceil($total/50));
     $page=min($pages,max(1,(int)($_GET['download_page']??1)));
     $offset=($page-1)*50;
