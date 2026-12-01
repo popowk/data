@@ -83,10 +83,11 @@ function device_admin_view(): void {
         $total=(int)sql("SELECT COUNT(DISTINCT s.user_id,s.device_id)".$from,$params)->fetchColumn();
         $page=min($page,max(1,(int)ceil($total/$size)));
         $offset=($page-1)*$size;
-        $computers=sql("SELECT MIN(s.id) AS id,s.user_id,u.username,s.device_id,
-            MAX(s.expires_at) AS expires_at,COUNT(*) AS sessions".$from.
-            " GROUP BY s.user_id,s.device_id,u.username
-              ORDER BY id DESC LIMIT ".$size." OFFSET ".$offset,$params)->fetchAll();
+        $computers=sql("SELECT p.id,p.user_id,u.username,p.device_id,p.expires_at,p.sessions
+            FROM (SELECT MIN(s.id) AS id,s.user_id,s.device_id,
+              MAX(s.expires_at) AS expires_at,COUNT(*) AS sessions".$from.
+            " GROUP BY s.user_id,s.device_id ORDER BY id DESC LIMIT ".$size." OFFSET ".$offset.
+            ") p JOIN phonehub_users u ON u.id=p.user_id ORDER BY p.id DESC",$params)->fetchAll();
         $replacementWarnings=sql("SELECT u.username,COUNT(*) AS event_count,
               SUM(e.replaced_count) AS displaced_total,MAX(e.created_at) AS latest_at
             FROM phonehub_computer_replacement_events e
@@ -100,13 +101,15 @@ function device_admin_view(): void {
         $total=(int)sql("SELECT COUNT(*)".$from,$params)->fetchColumn();
         $page=min($page,max(1,(int)ceil($total/$size)));
         $offset=($page-1)*$size;
+        $ids=phonehub_admin_page_ids('d.id',$from,$size,$offset);
         $phones=sql("SELECT d.id,d.user_id,u.username,d.phone_id,d.display_name,
             d.phone_model,d.enabled,d.last_seen,d.created_at,
             EXISTS(SELECT 1 FROM phonehub_mobile_blacklist b WHERE b.enabled=1 AND
                 ((b.identifier_type='phone_id' AND b.identifier_hash=d.phone_id) OR
                  (b.identifier_type='imei_hash' AND d.imei_hash IS NOT NULL AND b.identifier_hash=d.imei_hash) OR
                  (b.identifier_type='phone_hash' AND d.phone_number_hash IS NOT NULL AND b.identifier_hash=d.phone_number_hash))) AS blacklisted
-            ".$from." ORDER BY d.id DESC LIMIT ".$size." OFFSET ".$offset,$params)->fetchAll();
+            FROM ".$ids." JOIN phonehub_mobile_devices d ON d.id=page_ids.page_id
+            JOIN phonehub_users u ON u.id=d.user_id ORDER BY d.id DESC",$params)->fetchAll();
         if (utf8_length($mobileCustomerQ)>=2) {
             $customerLike='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$mobileCustomerQ).'%';
             $users=sql("SELECT u.id,u.username,COALESCE(m.mobile_limit,0) AS mobile_limit
@@ -120,8 +123,9 @@ function device_admin_view(): void {
         $total=(int)sql("SELECT COUNT(*)".$from,$params)->fetchColumn();
         $page=min($page,max(1,(int)ceil($total/$size)));
         $offset=($page-1)*$size;
-        $blacklist=sql("SELECT b.id,b.identifier_type,b.identifier_hash,b.reason,b.created_at".
-            $from." ORDER BY b.id DESC LIMIT ".$size." OFFSET ".$offset,$params)->fetchAll();
+        $ids=phonehub_admin_page_ids('b.id',$from,$size,$offset);
+        $blacklist=sql("SELECT b.id,b.identifier_type,b.identifier_hash,b.reason,b.created_at FROM ".$ids.
+            " JOIN phonehub_mobile_blacklist b ON b.id=page_ids.page_id ORDER BY b.id DESC",$params)->fetchAll();
     }
     $pages=max(1,(int)ceil($total/$size));
     $pageLink=static function(int $target) use ($tab,$search,$mobileCustomerQ): string {

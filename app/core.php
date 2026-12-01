@@ -696,6 +696,16 @@ function require_owner(): void {
     if (admin_role()!=='owner') throw new PhoneHubPermissionException('仅主管理员可以执行此操作');
 }
 /**
+ * Select only primary keys for deep admin pages before hydrating wide rows.
+ * SQL fragments must be fixed application-owned clauses; bind filter values
+ * on the final statement. LIMIT in the derived query prevents MySQL 5.7
+ * from merging it into the outer query. Keep the outer ORDER BY explicit.
+ */
+function phonehub_admin_page_ids(string $id,string $from,int $size,int $offset): string {
+    if ($size<1 || $size>100 || $offset<0) throw new InvalidArgumentException('Invalid admin pagination bounds');
+    return '(SELECT '.$id.' AS page_id'.$from.' ORDER BY '.$id.' DESC LIMIT '.$size.' OFFSET '.$offset.') AS page_ids';
+}
+/**
  * Build bounded, parameterized customer list filters. No untrusted GET field
  * may enter SQL syntax or LIMIT/OFFSET.
  */

@@ -13,6 +13,33 @@ $pdo=new PDO('mysql:host=127.0.0.1;port=3306;dbname=phonehub_ci;charset=utf8mb4'
     PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false
 ]);
 $pdo->exec("SET time_zone = '+00:00'");
+// Compare deferred hydration with the original query at deep offsets, including
+// filtered and orphaned records. Dedicated CI fixtures leave application tables alone.
+$pdo->exec("DROP TABLE IF EXISTS ci_page_events,ci_page_users");
+$pdo->exec("CREATE TABLE ci_page_events (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,body VARCHAR(2000) NOT NULL)");
+$pdo->exec("CREATE TABLE ci_page_users (id INT PRIMARY KEY,username VARCHAR(64) NOT NULL)");
+$pdo->exec("INSERT INTO ci_page_users VALUES (1,'alice'),(2,'bob')");
+$pdo->exec("INSERT INTO ci_page_events(user_id,body) VALUES (1,REPEAT('a',1000)),(2,REPEAT('b',1000)),(3,REPEAT('c',1000))");
+for ($i=0;$i<12;$i++) $pdo->exec("INSERT INTO ci_page_events(user_id,body) SELECT user_id,body FROM ci_page_events ORDER BY id");
+foreach (['JOIN','LEFT JOIN'] as $join) {
+    foreach ([''=>[], ' WHERE u.username=?'=>['alice']] as $where=>$bindings) {
+        $from=" FROM ci_page_events e ".$join." ci_page_users u ON u.id=e.user_id".$where;
+        foreach ([0,50,1500,3500,12000,15000] as $offset) {
+            $old=$pdo->prepare("SELECT e.id,e.body,u.username".$from." ORDER BY e.id DESC LIMIT 50 OFFSET ".$offset);
+            $old->execute($bindings);
+            $new=$pdo->prepare("SELECT e.id,e.body,u.username FROM ".phonehub_admin_page_ids('e.id',$from,50,$offset).
+                " JOIN ci_page_events e ON e.id=page_ids.page_id ".$join." ci_page_users u ON u.id=e.user_id ORDER BY e.id DESC");
+            $new->execute($bindings);
+            if ($old->fetchAll(PDO::FETCH_ASSOC)!==$new->fetchAll(PDO::FETCH_ASSOC))
+                throw new RuntimeException('Deferred admin pagination result mismatch: '.$join.' '.$offset);
+        }
+    }
+}
+$pdo->exec("DROP TABLE ci_page_events,ci_page_users");
+try {phonehub_admin_page_ids('id',' FROM invalid',0,0);throw new RuntimeException('Invalid page size accepted');}
+catch (InvalidArgumentException $expected) {}
+try {phonehub_admin_page_ids('id',' FROM invalid',50,-1);throw new RuntimeException('Negative page offset accepted');}
+catch (InvalidArgumentException $expected) {}
 migrate($pdo);
 migrate($pdo);
 $lockConn=new PDO('mysql:host=127.0.0.1;port=3306;dbname=phonehub_ci;charset=utf8mb4','root','ci_password');
