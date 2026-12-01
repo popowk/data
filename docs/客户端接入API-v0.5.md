@@ -732,6 +732,12 @@ PY
 
 POST action=announcements 仍要求 Bearer Token 与 device_id。默认响应保留原 before_id/next_before_id ID 降序分页，新增 pinned（布尔）、starts_at 和 expires_at（Unix 秒或 null）字段。新客户端如需置顶优先排序，首请求传 sort="pinned"，后续使用 next_cursor 字符串作为 cursor；不要与 before_id 混用。服务端只返回已启用、已到开始时间且未超过结束时间的公告，并按账号当前所属分组匹配多分组定向公告。全局公告对所有授权账号可见。反馈 action=feedback_submit 保持纯文字与限流规则不变；后台处理备注仅内部可见，不通过客户端 API 返回。
 
+## v0.5.53 未登录公告与客户密码
+
+未登录客户端可调用 `POST action=public_announcements`，首请求发送 `{}`，无需 Bearer Token 或 `device_id`。分页和响应字段与 `announcements` 一致，只返回后台选择「公开（未登录可见）」且在发布有效期内的公告。登录后的 `announcements` 同时返回公开公告、全局公告和当前客户匹配的分组公告。
+
+客户账号沿用英文字母、数字、下划线或短横线规则。客户端注册、登录、设置新密码和后台创建客户时拒绝含汉字的密码。已有中文密码的客户可以请管理员重置，持有有效会话时也可用原密码验证并换成新密码。
+
 
 ## v0.5.43 心跳活跃时间
 

@@ -1286,7 +1286,7 @@ function phonehub_communications_action(string $action,int $id): never {
         $content=phonehub_announcement_text($_POST['content']??null,4000);
         if (str_contains($title,"\n")) throw new RuntimeException('标题只能填写一行');
         $scope=$_POST['scope']??'';
-        if (!in_array($scope,['global','group'],true)) throw new RuntimeException('请选择发布范围');
+        if (!in_array($scope,['public','global','group'],true)) throw new RuntimeException('请选择发布范围');
         $groupIds=[];
         if ($scope==='group') {
             $raw=$_POST['group_ids']??[];
@@ -1394,10 +1394,10 @@ function phonehub_announcement_form(array $groups,array $a=[]): void {
     <form data-ajax="announcement_save"><input type="hidden" name="action" value="announcement_save"><input type="hidden" name="id" value="<?=$id?>">
       <div class="form-grid">
         <div class="field span2"><label>标题</label><input name="title" maxlength="100" required value="<?=h($a['title']??'')?>"></div>
-        <div class="field"><label>发布范围</label><select name="scope"><option value="global" <?=$scope==='global'?'selected':''?>>全局</option><option value="group" <?=$scope==='group'?'selected':''?>>指定分组</option></select></div>
+        <div class="field"><label>发布范围</label><select name="scope"><option value="global" <?=$scope==='global'?'selected':''?>>全局（登录后可见）</option><option value="public" <?=$scope==='public'?'selected':''?>>公开（未登录可见）</option><option value="group" <?=$scope==='group'?'selected':''?>>指定分组</option></select></div>
         <div class="field span2"><label>目标客户分组（可多选）</label><select name="group_ids[]" multiple size="4" aria-label="目标客户分组">
         <?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>" <?=in_array((int)$g['id'],$groupIds,true)?'selected':''?>><?=h($g['name'])?></option><?php endforeach ?>
-        </select><span class="footnote">按住 Ctrl / Command 可多选；全局公告无需选择分组。</span></div>
+        </select><span class="footnote">按住 Ctrl / Command 可多选。</span></div>
         <div class="field span2"><label>公告内容</label><textarea name="content" rows="4" maxlength="4000" required><?=h($a['content']??'')?></textarea></div>
         <div class="field"><label>开始显示（北京时间，可留空）</label><input type="datetime-local" name="starts_at" step="1" value="<?=h(utc_to_input($a['starts_at']??null))?>"></div>
         <div class="field"><label>结束显示（北京时间，可留空）</label><input type="datetime-local" name="expires_at" step="1" value="<?=h(utc_to_input($a['expires_at']??null))?>"></div>
@@ -1466,7 +1466,11 @@ function phonehub_communications_view(): void {
       <?php foreach($rows as $a):
         $now=time();$startTs=$a['starts_at']?strtotime($a['starts_at'].' UTC'):null;$endTs=$a['expires_at']?strtotime($a['expires_at'].' UTC'):null;
         $state=!(int)$a['enabled']?'已停用':($endTs!==null && $endTs<=$now?'已过期':($startTs!==null && $startTs>$now?'待开始':'已发布'));
-        $groupLabel=$a['scope']==='global'?'全局':implode('、',$a['group_names']);
+        $groupLabel=match($a['scope']) {
+            'public'=>'公开（未登录可见）',
+            'global'=>'全局（登录后可见）',
+            default=>implode('、',$a['group_names']),
+        };
       ?>
         <details class="help-details"><summary><?=!empty($a['pinned'])?'[置顶] ':''?><?=h($a['title'])?> · <?=h($groupLabel?:'未配置分组')?> · <?=h($state)?></summary>
           <p class="muted"><?=h(utc_to_cn($a['updated_at']))?><?php if($a['expires_at']): ?> · 截止 <?=h(utc_to_cn($a['expires_at']))?><?php endif ?></p>
