@@ -202,7 +202,7 @@ function automation_public_stage(array $row): array {
         'submitted_at'=>$row['created_at'],'approved'=>(bool)$row['approved_at'],
         'approved_at'=>$row['approved_at'],
         'release_id'=>$row['published_release_id']===null?null:(int)$row['published_release_id'],
-        'published_enabled'=>isset($row['public_enabled'])?((int)$row['public_enabled']===1):null,
+        'published_enabled'=>isset($row['public_enabled'])?((int)$row['public_enabled']===1):($row['status']==='disabled'?false:null),
         'client_install_verified'=>false // No attested client install report is implemented.
     ];
 }
