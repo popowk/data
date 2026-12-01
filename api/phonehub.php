@@ -222,7 +222,7 @@ try {
         $password=$input['password']??null;
         $device=$input['device_id']??null;
         if (!is_string($name) || !preg_match('/^[A-Za-z0-9_-]{3,64}$/D',$name) ||
-            !is_string($password) || strlen($password)<12 || strlen($password)>72 || str_contains($password,chr(0)) ||
+            !is_string($password) || strlen($password)<9 || strlen($password)>72 || str_contains($password,chr(0)) ||
             !is_string($device) || !preg_match('/^[a-f0-9]{64}$/D',$device))
             api_out(['ok'=>false,'error'=>'注册信息格式不正确','error_code'=>'INVALID_REGISTRATION'],400);
         if (preg_match('/\p{Han}/u',$password))
@@ -484,8 +484,8 @@ try {
     if ($action==='password') {
         $old=$input['old_password']??null;$new=$input['new_password']??null;
         if (!is_string($old) || strlen($old)>256 || str_contains($old,chr(0)) ||
-            !is_string($new) || strlen($new)<12 || strlen($new)>128 || str_contains($new,chr(0)))
-            api_error('密码格式不正确，新密码应为 12–128 字节');
+            !is_string($new) || strlen($new)<9 || strlen($new)>128 || str_contains($new,chr(0)))
+            api_error('密码格式不正确，新密码应为 9–128 字节');
         if (preg_match('/\p{Han}/u',$new)) api_error('新密码不能包含中文');
         // Verify the credential before hashing the replacement, then lock and
         // revalidate both account and session to reject concurrent resets.
