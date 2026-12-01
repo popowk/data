@@ -758,3 +758,8 @@ client_heartbeat 继续沿用原请求和响应字段，新增 last_active_at（
 ## v0.5.43 心跳活跃时间
 
 client_heartbeat 继续沿用原请求和响应字段，新增 last_active_at（Unix 秒）和 settings.client_heartbeat_seconds=120。服务器会记录电脑会话 last_seen 和客户 last_active_at，更新频率最多每5分钟一次。mobile_heartbeat 在设备绑定且未超额时同步更新客户 last_active_at；手机自身 last_seen 继续沿用原字段。客户端无需改变认证方式或必需请求字段。
+
+
+## v0.5.59 批量手机黑名单查询优化
+
+client_heartbeat.batch 最多 8 台手机的黑名单查询合并为一次数据库请求，仍逐项按标识类型核对手机指纹及历史已保存的摘要；未绑定但被拉黑的手机仍返回 blacklisted。保持返回顺序、设备额度、心跳写入及实际下载独立鉴权不变。不新增表或协议字段。数据库往返减少，生产实际耗时待测。
