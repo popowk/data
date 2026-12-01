@@ -2,50 +2,35 @@
   const $ = (selector, root=document) => root.querySelector(selector);
   const token = () => $('meta[name="csrf"]')?.content || '';
   let updateAvailable = false;
-  let activeDeviceTab = 'computers';
-  function setDeviceTab(tab) {
-    activeDeviceTab=tab;
-    document.querySelectorAll('[data-device-tab]').forEach(b=>{
-      const chosen=b.dataset.deviceTab===tab;
-      b.classList.toggle('active',chosen);
-      b.setAttribute('aria-selected',String(chosen));
-    });
-    document.querySelectorAll('[data-device-panel]').forEach(p=>{
-      p.hidden=p.dataset.devicePanel!==tab;
-    });
-  }
-  function showPassword(username, password) {
+  function showSecret({titleText,description,value,copyLabel,closeLabel,copiedMessage,copyError}) {
     const overlay=document.createElement('div');overlay.className='secret-overlay';
     const dialog=document.createElement('section');dialog.className='secret-dialog';
     dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
-    const title=document.createElement('h2');title.textContent='随机密码（仅显示一次）';
-    const description=document.createElement('p');description.textContent='账号：'+username+'。请立即复制并安全交付，关闭后无法再次查看原密码。';
-    const secret=document.createElement('code');secret.className='secret-value';secret.textContent=password;
+    const title=document.createElement('h2');title.textContent=titleText;
+    const note=document.createElement('p');note.textContent=description;
+    const secret=document.createElement('code');secret.className='secret-value';secret.textContent=value;
     const actions=document.createElement('div');actions.className='secret-buttons';
-    const copy=document.createElement('button');copy.type='button';copy.className='btn primary';copy.textContent='复制密码';
-    const close=document.createElement('button');close.type='button';close.className='btn';close.textContent='已保存，关闭';
-    copy.addEventListener('click',async()=> {
-      try { await navigator.clipboard.writeText(password);toast('密码已复制');}
-      catch(e) { toast('复制失败，请手动选择密码复制',true); }
+    const copy=document.createElement('button');copy.type='button';copy.className='btn primary';copy.textContent=copyLabel;
+    const close=document.createElement('button');close.type='button';close.className='btn';close.textContent=closeLabel;
+    copy.addEventListener('click',async()=>{
+      try{await navigator.clipboard.writeText(value);toast(copiedMessage);}
+      catch(error){toast(copyError,true);}
     });
     close.addEventListener('click',()=>overlay.remove());
-    actions.append(copy,close);dialog.append(title,description,secret,actions);overlay.append(dialog);document.body.append(overlay);
+    actions.append(copy,close);dialog.append(title,note,secret,actions);overlay.append(dialog);document.body.append(overlay);
     close.focus();
+  }
+  function showPassword(username,password) {
+    showSecret({titleText:'随机密码（仅显示一次）',
+      description:'账号：'+username+'。请立即复制并安全交付，关闭后无法再次查看原密码。',
+      value:password,copyLabel:'复制密码',closeLabel:'已保存，关闭',
+      copiedMessage:'密码已复制',copyError:'复制失败，请手动选择密码复制'});
   }
   function showAutomationToken(value,expires) {
-    const overlay=document.createElement('div');overlay.className='secret-overlay';
-    const dialog=document.createElement('section');dialog.className='secret-dialog';
-    dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
-    const title=document.createElement('h2');title.textContent='发布令牌（仅显示一次）';
-    const note=document.createElement('p');note.textContent='立即复制并保存到 CI 的安全密钥库；到期：'+(expires||'未知')+' UTC。不要发送到聊天、日志或 Git 仓库。';
-    const valueEl=document.createElement('code');valueEl.className='secret-value';valueEl.textContent=value;
-    const actions=document.createElement('div');actions.className='secret-buttons';
-    const copy=document.createElement('button');copy.type='button';copy.className='btn primary';copy.textContent='复制令牌';
-    const close=document.createElement('button');close.type='button';close.className='btn';close.textContent='已安全保存，关闭';
-    copy.addEventListener('click',()=>navigator.clipboard.writeText(value).then(()=>toast('令牌已复制')).catch(()=>toast('复制失败',true)));
-    close.addEventListener('click',()=>overlay.remove());
-    actions.append(copy,close);dialog.append(title,note,valueEl,actions);overlay.append(dialog);document.body.append(overlay);
-    close.focus();
+    showSecret({titleText:'发布令牌（仅显示一次）',
+      description:'立即保存到 CI 安全密钥库；到期：'+(expires||'未知')+' UTC。不要发送到聊天、日志或 Git 仓库。',
+      value,copyLabel:'复制令牌',closeLabel:'已安全保存，关闭',
+      copiedMessage:'令牌已复制',copyError:'复制失败'});
   }
   function toast(message, error=false) {
     const el = $('#toast');
@@ -70,7 +55,6 @@
     const updated = $('#content',doc);
     if (updated) {
       root.replaceWith(updated);
-      if (document.querySelector('[data-device-tab]')) setDeviceTab(activeDeviceTab);
     }
   }
   async function refreshAfterSuccess() {
@@ -457,8 +441,6 @@
     finally{trigger.disabled=false;}
   });
   document.addEventListener('click',event=>{
-    const tab=event.target.closest('[data-device-tab]');
-    if(tab) {setDeviceTab(tab.dataset.deviceTab);return;}
     const copy=event.target.closest('[data-device-copy]');
     if(copy) {
       navigator.clipboard.writeText(copy.dataset.deviceCopy||'')
