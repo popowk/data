@@ -505,6 +505,7 @@ function update_install_files(array $files,string $root,string $store,?callable 
     $root=rtrim($root,'/');
     $store=rtrim($store,'/');
     if (update_recovery_pending($store)) throw new RuntimeException('存在未恢复的更新任务，请先恢复');
+    if (is_link($store.'/backups')) throw new RuntimeException('更新备份目录不能是符号链接');
     $nonce=bin2hex(random_bytes(6));
     $stage=$store.'/update-stage-'.$nonce;
     $backup=$store.'/backups/'.gmdate('Ymd-His').'-'.$nonce;
@@ -637,7 +638,7 @@ function update_install_files(array $files,string $root,string $store,?callable 
     }
 }
 function apply_update(): array {
-    if (!is_dir(APP_STORE)) throw new RuntimeException('storage 目录不存在');
+    if (!is_dir(APP_STORE) || is_link(APP_STORE.'/update.lock')) throw new RuntimeException('更新存储或锁路径异常');
     $lock=fopen(APP_STORE.'/update.lock','c+');
     if (!$lock || !flock($lock,LOCK_EX|LOCK_NB))
         throw new RuntimeException('另一个更新任务正在执行');
