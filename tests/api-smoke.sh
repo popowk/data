@@ -1260,7 +1260,7 @@ TEST_RESPONSE="$otherDenied" python3 -c 'import os,json;j=json.loads(os.environ[
 notificationDownload=$(api package "{\"device_id\":\"$DEVICE\",\"package_id\":\"douyin-notification\"}")
 TEST_RESPONSE="$notificationDownload" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["envelope"] and j["content_key"],j'
 notificationBatch=$(api client_heartbeat "{\"device_id\":\"$DEVICE\",\"batch\":{\"phones\":[{\"phone_id\":\"$PHONE\"}],\"package_versions\":{\"douyin\":0,\"douyin-notification\":0}}}")
-TEST_RESPONSE="$notificationBatch" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);packs={x["package_id"]:x for x in j["batch"]["packages"]};assert j["ok"] and "douyin-notification" in packs and packs["douyin-notification"]["update_available"] and packs["douyin-notification"]["download_allowed"] and "douyin-other" not in packs,j'
+TEST_RESPONSE="$notificationBatch" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j.get("ok") and "batch" in j,j;packs={x["package_id"]:x for x in j["batch"]["packages"]};assert j["ok"] and "douyin-notification" in packs and packs["douyin-notification"]["update_available"] and packs["douyin-notification"]["download_allowed"] and "douyin-other" not in packs,j'
 # Earlier scenarios intentionally remove the owner cookie. Re-authenticate
 # for this late UI check rather than accidentally testing the login page.
 groupingCookies=$(mktemp);groupingHtml=$(mktemp)
