@@ -16,6 +16,8 @@ function delete_fixture(string $directory): void {
     foreach ($it as $f) $f->isDir()&&!$f->isLink()?rmdir($f->getPathname()):unlink($f->getPathname());
     rmdir($directory);
 }
+verify(UPDATE_ARCHIVE==='https://git.wksite.cn/popowk/data/archive/refs/heads/stable.zip',
+    'server updater must use the signed stable release channel');
 $root=sys_get_temp_dir().'/phonehub-updater-ci-'.bin2hex(random_bytes(5));
 $store=$root.'/storage';
 mkdir($store,0700,true);
