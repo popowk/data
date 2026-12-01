@@ -180,7 +180,21 @@ try {
     $repeat=update_install_files($future,$root,$store,null,$removals);
     verify($repeat['installed_count']===count($future) && !file_exists($gateway),
         'repeat signed migration was not idempotent');
-    echo "PASS: staged updater, nested directory creation, parent symlink/blocker rejection, rollback cleanup, hashes, signed gateway removal/rollback and README/storage preservation\n";
+    $candidate=['version'=>'9.9.9','files'=>$future,'remove'=>$removals];
+    $state=update_candidate_state($candidate,'9.9.9',$root);
+    verify(!$state['available'] && !$state['repair'],'intact same-version installation should not need repair');
+    file_put_contents($root.'/assets/app.js','damaged fixture');
+    unlink($root.'/app/accounts.php');
+    $state=update_candidate_state($candidate,'9.9.9',$root);
+    verify($state['available'] && $state['repair'] &&
+        in_array('assets/app.js',$state['repair_files'],true) &&
+        in_array('app/accounts.php',$state['missing_modules'],true),'same-version drift repair not detected');
+    $state=update_candidate_state($candidate,'10.0.0',$root);
+    verify(!$state['available'] && $state['mirror_older'] && !$state['repair'],'older mirror enabled repair/downgrade');
+    verify(update_candidate_state($candidate,'9.9.8',$root)['available'],'newer version not installable');
+    update_install_files($future,$root,$store,null,$removals);
+    verify(!update_candidate_state($candidate,'9.9.9',$root)['available'],'same-version repair did not restore signed files');
+    echo "PASS: staged updater, nested directory creation, parent symlink/blocker rejection, rollback cleanup, hashes, signed gateway removal/rollback, same-version repair and README/storage preservation\n";
 } finally {
     delete_fixture($root);
 }

@@ -303,14 +303,15 @@
     if(button)button.disabled=true; updateAvailable=false;
     try {
       const info=await request('update_check');
-      updateAvailable=!!info.available;
+      updateAvailable=!!info.available && !!info.signature_verified;
       if(button)button.disabled=!updateAvailable;
-      if (button) button.textContent=info.repair ? '补齐缺失模块' : '下载并安装更新';
+      if (button) button.textContent=info.repair ? '修复程序文件' : '下载并安装更新';
       const trustLabel=info.signature_verified
         ? ' · Ed25519 独立签名验证通过'
-        : ' · 提醒：尚未配置固定签名公钥，目前仅校验 HTTPS 镜像';
-      el.textContent=(info.repair ? ('检测到首次升级尚缺少 '+(info.missing_modules?.length||0)+' 个模块，点击补齐即可，无需手工上传') :
-        (info.available ? ('发现新版本 v'+info.latest+'（当前 v'+info.current+'），可下载安装') : ('当前已是最新版本 v'+info.current)))+trustLabel;
+        : ' · 未通过独立验签，禁止安装';
+      el.textContent=(info.mirror_older ? ('镜像版本 v'+info.latest+' 低于当前 v'+info.current+'，已禁止降级') :
+        info.repair ? ('检测到 '+(info.repair_files?.length||0)+' 个签名文件缺失、变更或待清理：'+(info.repair_files||[]).join('、')+'。确认后备份并修复') :
+        info.available ? ('发现新版本 v'+info.latest+'（当前 v'+info.current+'），可下载安装') : ('当前已是最新版本 v'+info.current+'，签名文件完整'))+trustLabel;
     } catch(err){el.textContent='检查失败：'+err.message;toast(err.message,true);}
   }
   document.addEventListener('click',async event=>{

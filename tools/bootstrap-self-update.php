@@ -85,32 +85,7 @@ function bootstrap_verify_mirror(string $publicKey): string {
     if ($temp===false) throw new RuntimeException('无法建立更新包验证缓存');
     try {
         update_download($temp);
-        $zip=new ZipArchive();
-        if ($zip->open($temp)!==true) throw new RuntimeException('国内镜像没有返回有效 ZIP');
-        try {
-            $prefix=null;
-            for($i=0;$i<$zip->numFiles;$i++) {
-                $name=$zip->getNameIndex($i);
-                if (is_string($name) && preg_match('~^[A-Za-z0-9_.-]+/version\.json$~D',$name)) {
-                    $prefix=substr($name,0,-strlen('version.json'));break;
-                }
-            }
-            if($prefix===null) throw new RuntimeException('国内镜像更新包缺少版本文件');
-            $versionBytes=$zip->getFromName($prefix.'version.json');
-            $number=is_string($versionBytes)?json_decode($versionBytes,true,512,JSON_THROW_ON_ERROR)['version']??null:null;
-            if (!is_string($number)) throw new RuntimeException('镜像版本格式错误');
-            $v3=update_v3_verify_catalog($number,
-                $zip->getFromName($prefix.'deploy/self-update-manifest-v3.json')?:null,
-                $zip->getFromName($prefix.'deploy/self-update-manifest-v3.sig')?:null,$publicKey);
-            $files=[];
-            foreach (array_keys($v3['files']) as $path) {
-                $data=$zip->getFromName($prefix.$path);
-                if (!is_string($data)) throw new RuntimeException('镜像发布包缺少必需文件：'.$path);
-                $files[$path]=$data;
-            }
-            update_v3_verify_files($files,$v3);
-            return $number;
-        } finally {$zip->close();}
+        return update_read_signed_zip($temp,$publicKey)['version'];
     } finally {@unlink($temp);}
 }
 try {
