@@ -5,6 +5,10 @@ declare(strict_types=1);
 // GitHub Actions job which generates and commits the signed manifest.
 require dirname(__DIR__).'/app/core.php';
 require dirname(__DIR__).'/app/updater.php';
+if (UPDATE_ARCHIVE!=='https://git.wksite.cn/popowk/data/archive/refs/heads/stable.zip')
+    throw new RuntimeException('Production updater must use the signed stable channel');
+passthru('bash '.escapeshellarg(__DIR__.'/publish-self-update-smoke.sh'),$publishStatus);
+if ($publishStatus!==0) throw new RuntimeException('Signed release branch publication regression');
 
 $files=[];
 foreach (UPDATE_FILES as $path) {
