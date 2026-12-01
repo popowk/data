@@ -47,31 +47,29 @@ function device_admin_view(): void {
     $canBlock=phonehub_role_can_action(admin_role(),'device_blacklist_add');
     $tab=(string)($_GET['device_tab']??'computers');
     if (!in_array($tab,['computers','mobiles','blacklist'],true)) $tab='computers';
-    $search=trim((string)($_GET['device_q']??''));
-    if (utf8_length($search)>80) $search=utf8_limit($search,80);
+    $search=phonehub_admin_search_text($_GET['device_q']??null,80);
     // Escape SQL LIKE wildcards as literal text. All untrusted values remain
     // parameterized; LIMIT/OFFSET are clamped integers, never user SQL.
-    $like='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$search).'%';
+    $like=phonehub_admin_like($search);
     $page=max(1,min(10000,(int)($_GET['device_page']??1)));
     $size=30;
     $params=[]; $where='';
     if ($search!=='') {
         if ($tab==='computers') {
-            $where=" AND (u.username LIKE ? OR s.device_id LIKE ?)";
+            $where=" AND (u.username LIKE ? ESCAPE '!' OR s.device_id LIKE ? ESCAPE '!')";
             $params=[$like,$like];
         } elseif ($tab==='mobiles') {
-            $where=" AND (u.username LIKE ? OR d.phone_id LIKE ? OR d.phone_model LIKE ? OR d.display_name LIKE ?)";
+            $where=" AND (u.username LIKE ? ESCAPE '!' OR d.phone_id LIKE ? ESCAPE '!' OR d.phone_model LIKE ? ESCAPE '!' OR d.display_name LIKE ? ESCAPE '!')";
             $params=[$like,$like,$like,$like];
         } else {
-            $where=" AND (b.identifier_hash LIKE ? OR b.reason LIKE ?)";
+            $where=" AND (b.identifier_hash LIKE ? ESCAPE '!' OR b.reason LIKE ? ESCAPE '!')";
             $params=[$like,$like];
         }
     }
     $computers=[];$phones=[];$blacklist=[];$users=[];$replacementWarnings=[];
     // Always search customers server-side. A fixed 1000-user dropdown silently
     // hid valid customers on large deployments.
-    $mobileCustomerQ=trim((string)($_GET['mobile_customer_q']??''));
-    if (utf8_length($mobileCustomerQ)>64) $mobileCustomerQ=utf8_limit($mobileCustomerQ,64);
+    $mobileCustomerQ=phonehub_admin_search_text($_GET['mobile_customer_q']??null,64);
     $computerCount=(int)sql("SELECT COUNT(DISTINCT s.user_id,s.device_id)
         FROM phonehub_sessions s WHERE s.expires_at>UTC_TIMESTAMP()")->fetchColumn();
     $mobileCount=(int)sql('SELECT COUNT(*) FROM phonehub_mobile_devices')->fetchColumn();
@@ -111,10 +109,10 @@ function device_admin_view(): void {
             FROM ".$ids." JOIN phonehub_mobile_devices d ON d.id=page_ids.page_id
             JOIN phonehub_users u ON u.id=d.user_id ORDER BY d.id DESC",$params)->fetchAll();
         if (utf8_length($mobileCustomerQ)>=2) {
-            $customerLike='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$mobileCustomerQ).'%';
+            $customerLike=phonehub_admin_like($mobileCustomerQ);
             $users=sql("SELECT u.id,u.username,COALESCE(m.mobile_limit,0) AS mobile_limit
               FROM phonehub_users u LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
-              WHERE u.username LIKE ? ORDER BY (u.username=?) DESC,u.username ASC LIMIT 25",
+              WHERE u.username LIKE ? ESCAPE '!' ORDER BY (u.username=?) DESC,u.username ASC LIMIT 25",
               [$customerLike,$mobileCustomerQ])->fetchAll();
         }
     } else {
@@ -134,8 +132,7 @@ function device_admin_view(): void {
         return 'index.php?'.http_build_query($query);
     };
     ?>
-    <div class="page-title"><div><h1>设备管理</h1>
-      <p>电脑、手机和黑名单</p></div></div>
+    <div class="page-title"><div><h1>设备管理</h1></div></div>
     <div class="device-summary">
       <div class="device-summary-card"><span>有效电脑会话</span><strong><?=$computerCount?></strong><small>不是实时在线数</small></div>
       <div class="device-summary-card"><span>手机记录</span><strong><?=$mobileCount?></strong><small>包含已解绑</small></div>
@@ -155,7 +152,7 @@ function device_admin_view(): void {
       <span class="muted">匹配 <?=$total?> 条；第 <?=$page?> / <?=$pages?> 页</span>
     </form>
     <?php if($tab==='computers'): ?>
-    <section data-device-panel="computers">
+    <section>
       <div class="card"><div class="card-head"><h2>电脑设备与会话</h2></div>
         <div class="table-scroll"><table><thead><tr><th>客户账号</th><th>电脑 ID（完整值可复制）</th><th>有效会话</th><th>会话到期</th><th>管理操作</th></tr></thead><tbody>
         <?php foreach($computers as $d): ?>
@@ -179,7 +176,7 @@ function device_admin_view(): void {
     <?php endif ?>
     <?php endif ?>
     <?php if($tab==='mobiles'): ?>
-    <section data-device-panel="mobiles">
+    <section>
       <div class="card"><div class="card-head"><h2>安卓手机绑定</h2><span class="count">通过设备指纹绑定手机，不采集 IMEI 或手机号</span></div>
         <div class="table-scroll"><table><thead><tr><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>管理操作</th></tr></thead><tbody>
         <?php foreach($phones as $d): ?>
@@ -219,7 +216,7 @@ function device_admin_view(): void {
     </section>
     <?php endif ?>
     <?php if($tab==='blacklist'): ?>
-    <section data-device-panel="blacklist">
+    <section>
       <?php if($canBlock): ?><div class="card"><div class="card-head"><h2>单独禁止指定标识</h2></div>
         <form data-ajax="device_blacklist_add" data-confirm-submit="确认独立拉黑此标识？匹配电脑会话或手机绑定将立即撤销。">
           <input type="hidden" name="action" value="device_blacklist_add">
