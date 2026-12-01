@@ -698,6 +698,11 @@ if((int)sql('SELECT COUNT(*) FROM phonehub_account_change_events WHERE user_id=?
 unset($_SESSION['admin_id'],$_SESSION['auth_version'],$_SESSION['admin_user']);
 @unlink(APP_STORE.'/config.php');
 
+if (phonehub_plan_label(null,[])!=='原有授权' ||
+    phonehub_plan_label('custom',[])!=='自定义' ||
+    phonehub_plan_label('ci-plan',['ci-plan'=>['label'=>'CI 测试套餐']])!=='CI 测试套餐' ||
+    phonehub_plan_label('missing',[])!=='已停用或未知套餐')
+    throw new RuntimeException('customer plan label lookup compatibility failed');
 $hash=password_hash_safe('test-secret-123456');
 if (!password_verify('test-secret-123456',$hash)) throw new RuntimeException('password hash failed');
 $pdo->prepare('INSERT INTO phonehub_users(username,password_hash,entitlements) VALUES(?,?,?)')->execute(['phonehub_ci_user',$hash,'["douyin"]']);

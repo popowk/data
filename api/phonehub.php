@@ -63,6 +63,16 @@ function api_out(array $data,int $status=200): never {
     exit;
 }
 function api_error(string $message,int $code=400): never {api_out(['ok'=>false,'error'=>$message],$code);}
+function api_password_hash(string $password): string {
+    // Keep client password changes compatible with PHP builds without Argon2id.
+    $argon2id=in_array('argon2id',password_algos(),true);
+    if (!$argon2id && strlen($password)>72)
+        api_error('当前服务器不支持超过 72 字节的密码',400);
+    $algorithm=$argon2id?PASSWORD_ARGON2ID:PASSWORD_DEFAULT;
+    $hash=password_hash($password,$algorithm);
+    if (!is_string($hash) || $hash==='') api_error('服务器密码哈希功能暂不可用',503);
+    return $hash;
+}
 try {
     $action=(string)($_GET['action']??'health');
     if (in_array($action,['scrcpy_download','main_program_download'],true)) {
@@ -213,8 +223,7 @@ try {
             $pdo->commit();
             api_out(['ok'=>false,'error'=>'账号无法注册，请更换账号名','error_code'=>'REGISTRATION_REJECTED'],409);
         }
-        $algorithm=in_array('argon2id',password_algos(),true)?PASSWORD_ARGON2ID:PASSWORD_DEFAULT;
-        $hash=password_hash($password,$algorithm);
+        $hash=api_password_hash($password);
         $pdo->exec('SAVEPOINT register_account');
         try {
             client_sql("INSERT INTO phonehub_users(username,password_hash,enabled,device_limit,license_until,entitlements,ai_enabled,allow_client_ai_key,ai_daily_limit)
@@ -433,7 +442,8 @@ try {
         if (strlen($new)<12 || strlen($new)>128) api_error('新密码应为 12–128 字节');
         $stored=client_sql('SELECT password_hash FROM phonehub_users WHERE id=?',[$userId])->fetchColumn();
         if (!password_verify($old,(string)$stored)) api_error('原密码错误',403);
-        client_sql('UPDATE phonehub_users SET password_hash=? WHERE id=?',[password_hash($new,PASSWORD_ARGON2ID),$userId]);
+        $newHash=api_password_hash($new);
+        client_sql('UPDATE phonehub_users SET password_hash=? WHERE id=?',[$newHash,$userId]);
         client_sql('DELETE FROM phonehub_sessions WHERE user_id=? AND token_hash<>?',[$userId,$tokenHash]);
         api_out(['ok'=>true]);
     }
