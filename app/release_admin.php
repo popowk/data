@@ -257,7 +257,7 @@ function release_package_overview(): void {
         </div>
         <div class="editor-actions"><button class="btn primary" data-confirm-submit="确认上传并立即启用此加密操作包版本？现有客户可能开始下载新版本。">上传并发布加密操作包</button></div>
       </form>
-      <details class="help-details"><summary>操作包格式与授权说明</summary>
+      <details class="help-details" data-refresh-key="package-help"><summary>操作包格式与授权说明</summary>
         <p>抖音主包与通知包共用“抖音”授权，但各自独立发布；客户端仍按原包 ID 下载。</p>
         <p>仅接受加密工具生成的 JSON：<code>{"envelope":{"manifest":"Base64","signature":"Base64","nonce":"Base64","ciphertext":"Base64"},"content_key":"Base64"}</code>。版本不可覆盖，发布后默认使用已启用的最高版本。</p>
       </details>

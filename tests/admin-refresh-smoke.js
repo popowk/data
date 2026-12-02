@@ -1,0 +1,36 @@
+// Exercise the actual browser closure in a small DOM fixture, with no dependencies.
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const fs=require('node:fs');
+const source=fs.readFileSync('assets/app.js','utf8');
+const marker='  if ($(\'#update-status\')) checkUpdate();';
+assert.ok(source.includes(marker));
+const instrumented=source.replace(marker,'  globalThis.testHooks={preserveDetails,refreshContent};');
+const item=(key,open)=>({dataset:{refreshKey:key},open});
+let live;
+const root=items=>({isConnected:true,querySelectorAll:()=>items,replaceWith(next){assert.equal(this,live);this.isConnected=false;live=next;}});
+const pending=[];
+const context={document:{addEventListener(){},querySelector(){return live;}},location:{href:'index.php?view=communications'},fetch(){return new Promise(resolve=>pending.push(resolve));},DOMParser:class{parseFromString(body){return {querySelector:()=>body};}}};
+vm.createContext(context);vm.runInContext(instrumented,context);
+const {preserveDetails,refreshContent}=context.testHooks;
+const old=[item('announcement-1',true),item('feedback-4-pending',true),item('help',false)];
+const fresh=[item('announcement-1',false),item('feedback-4-handled',false),item('help',true),item('new',true)];
+preserveDetails(root(old),root(fresh));
+assert.deepEqual(fresh.map(x=>x.open),[true,false,false,true]);
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+  live=root([item('help',true)]);
+  const first=refreshContent(),second=refreshContent();
+  await tick();assert.equal(pending.length,1);
+  const next=root([item('help',false)]);
+  pending.shift()({ok:true,text:async()=>next});
+  await first;await tick();assert.equal(live,next);assert.equal(next.querySelectorAll()[0].open,true);assert.equal(pending.length,1);
+  const final=root([item('help',false)]);
+  pending.shift()({ok:true,text:async()=>final});await second;
+  assert.equal(live,final);assert.equal(final.querySelectorAll()[0].open,true);
+  const bad=refreshContent(),retry=refreshContent();
+  await tick();pending.shift()({ok:false});
+  await assert.rejects(bad);await tick();assert.equal(pending.length,1);
+  const recovered=root([]);pending.shift()({ok:true,text:async()=>recovered});await retry;assert.equal(live,recovered);
+  console.log('PASS: keyed disclosure state, changed record defaults, serialized refresh and recovery');
+})().catch(e=>{console.error(e);process.exitCode=1;});

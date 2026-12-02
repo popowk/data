@@ -38,7 +38,7 @@ jobs:
         run: find . -type f -name '*.php' -not -path './storage/*' -print0 | xargs -0 -n1 php -l
       - name: JavaScript syntax check
         if: needs.change-scope.outputs.readme_only != 'true'
-        run: node --check assets/app.js
+        run: node --check assets/app.js && node tests/admin-refresh-smoke.js
       - name: Check production code for debug leftovers
         if: needs.change-scope.outputs.readme_only != 'true'
         run: |

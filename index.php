@@ -558,7 +558,7 @@ if ($signingModuleReady) {
 <?php else: ?>
 <div class="card">
  <div class="card-head"><h2>Ed25519 签名密钥管理</h2><span class="pill <?=$signing['state']==='active'?'ok':'off'?>"><?=$signing['state']==='active'?'强制验签已启用':($signing['state']==='pending'?'等待发布签名':'尚未初始化')?></span></div>
- <details class="help-details"><summary>签名密钥说明</summary><p>首次初始化需使用 GitHub 一次性 Token。系统生成 Ed25519 签名密钥并配置 GitHub Actions；服务器只保留固定公钥。不要向他人提供 Token 或私钥。</p></details>
+ <details class="help-details" data-refresh-key="signing-help"><summary>签名密钥说明</summary><p>首次初始化需使用 GitHub 一次性 Token。系统生成 Ed25519 签名密钥并配置 GitHub Actions；服务器只保留固定公钥。不要向他人提供 Token 或私钥。</p></details>
  <?php if(isset($signing['fingerprint'])): ?><p class="muted">公钥 SHA-256 指纹：<code><?=h($signing['fingerprint'])?></code></p><?php endif ?>
  <?php if($adminRole!=='owner'): ?>
  <p class="muted">安装更新和管理签名密钥仅限主账号。</p>
@@ -576,7 +576,7 @@ if ($signingModuleReady) {
  <?php endif ?>
  </div>
 <?php endif ?>
-<details class="help-details help-card"><summary>更新与回滚说明</summary><p>安装前自动备份程序文件；校验或写入失败会报错，写入失败时尝试回滚。更新不删除客户、会话或数据库。</p></details>
+<details class="help-details help-card" data-refresh-key="update-help"><summary>更新与回滚说明</summary><p>安装前自动备份程序文件；校验或写入失败会报错，写入失败时尝试回滚。更新不删除客户、会话或数据库。</p></details>
 <?php
 require_once __DIR__.'/app/features.php';
 history_cleanup_admin_view();
