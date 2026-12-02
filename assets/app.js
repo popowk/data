@@ -48,15 +48,34 @@
     if (!response.ok || !payload.ok) throw new Error(payload.error || '操作失败');
     return payload;
   }
-  async function refreshContent() {
-    const root = $('#content');
-    if (!root) throw new Error('页面内容不存在');
-    const response=await fetch(location.href,{credentials:'same-origin',cache:'no-store'});
-    if (!response.ok) throw new Error('页面数据获取失败');
-    const doc = new DOMParser().parseFromString(await response.text(),'text/html');
-    const updated = $('#content',doc);
-    if (!updated) throw new Error('页面会话可能已失效');
-    if (root.isConnected) root.replaceWith(updated);
+  // Preserve only explicitly keyed disclosure state, never form values,
+  // credentials or stale markup. A changed key uses the new server default.
+  function preserveDetails(current,updated) {
+    const states=new Map();
+    current.querySelectorAll('details[data-refresh-key]').forEach(el=>{
+      states.set(el.dataset.refreshKey,el.open);
+    });
+    updated.querySelectorAll('details[data-refresh-key]').forEach(el=>{
+      if(states.has(el.dataset.refreshKey))el.open=states.get(el.dataset.refreshKey);
+    });
+  }
+  let refreshQueue=Promise.resolve();
+  function refreshContent() {
+    // Serialize refreshes so overlapping saves cannot replace a detached root
+    // or let an older response overwrite a more recent one.
+    const refresh=refreshQueue.catch(()=>{}).then(async()=>{
+      const root=$('#content');
+      if(!root)throw new Error('页面内容不存在');
+      const response=await fetch(location.href,{credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)throw new Error('页面数据获取失败');
+      const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+      const updated=$('#content',doc);
+      if(!updated || !root.isConnected)throw new Error('页面会话可能已失效');
+      preserveDetails(root,updated);
+      root.replaceWith(updated);
+    });
+    refreshQueue=refresh;
+    return refresh;
   }
   async function refreshAfterSuccess() {
     try { await refreshContent(); }

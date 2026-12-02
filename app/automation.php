@@ -463,7 +463,7 @@ function automation_admin_view(): void {
         'view'=>'releases','stage_status'=>$filter,'stage_page'=>$page]).'#automation-release-tasks';
     ?>
     <section class="card" id="automation-tokens"><div class="card-head"><h2>AI / CI 专用发布令牌</h2><span class="count"><?=$tokenActive?> 个有效</span></div>
-      <?php if($canOperate): ?><details class="help-details" <?=$tokenActive===0?'open':''?>><summary>生成发布令牌</summary>
+      <?php if($canOperate): ?><details class="help-details" data-refresh-key="token-create-<?=$tokenActive===0?'empty':'active'?>" <?=$tokenActive===0?'open':''?>><summary>生成发布令牌</summary>
       <p class="muted">令牌仅显示一次，正式版发布需主账号审批。</p>
       <form data-ajax="automation_token_create">
         <div class="form-grid">
@@ -525,7 +525,7 @@ function automation_admin_view(): void {
         <span>第 <?=$stagePage?> / <?=$stagePages?> 页</span>
         <?php if($stagePage<$stagePages): ?><a class="btn" href="<?=h($stageLink($stageFilter,$stagePage+1))?>">下一页</a><?php endif ?>
       </nav><?php endif ?>
-      <details class="help-details"><summary>自动发布接口说明</summary><p>测试版可自动发布，正式版需主账号审批；审批不等于客户端安装验证。配置方法见 <code>docs/自动化核心更新API-v0.5.12.md</code>。Nginx 未设置路由时，可使用 <code>automation/v1/index.php?route=releases/...</code>。</p></details>
+      <details class="help-details" data-refresh-key="automation-help"><summary>自动发布接口说明</summary><p>测试版可自动发布，正式版需主账号审批；审批不等于客户端安装验证。配置方法见 <code>docs/自动化核心更新API-v0.5.12.md</code>。Nginx 未设置路由时，可使用 <code>automation/v1/index.php?route=releases/...</code>。</p></details>
     </section>
     <?php
 }
