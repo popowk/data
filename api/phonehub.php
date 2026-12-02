@@ -618,6 +618,7 @@ try {
             require_once __DIR__.'/extensions.php';
             api_require_cloud_feature($id,$session);
         }
+        $xhsHost=$id==='xiaohongshu'?api_reported_client_version($input):null;
         $pdo->beginTransaction();
         try {
             client_sql('SELECT id FROM phonehub_users WHERE id=? FOR UPDATE',[$userId])->fetch();
@@ -627,7 +628,8 @@ try {
                 $pdo->rollBack();
                 api_error('请先绑定已授权的安卓手机，再下载操作包',403);
             }
-            $package=client_sql('SELECT envelope,content_key FROM phonehub_packages WHERE package_id=? AND enabled=1 ORDER BY version DESC LIMIT 1',[$id])->fetch();
+            $package=$id==='xiaohongshu'?api_xhs_operation($xhsHost):
+                client_sql('SELECT envelope,content_key FROM phonehub_packages WHERE package_id=? AND enabled=1 ORDER BY version DESC LIMIT 1',[$id])->fetch();
             if (!$package) {
                 $pdo->rollBack();
                 api_error('此平台操作包尚未上架',404);

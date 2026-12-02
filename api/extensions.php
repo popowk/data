@@ -121,6 +121,28 @@ function api_reported_client_version(array $input): ?string {
         api_problem('INVALID_CLIENT_VERSION','Windows 客户端版本号无效');
     return $version;
 }
+/** Select the newest Xiaohongshu envelope compatible with the reported host. */
+function api_select_xhs_operation(iterable $rows, ?string $clientVersion): ?array {
+    // Clients through 0.17.34 did not send a host version on package requests.
+    $host=$clientVersion??'0.17.33';
+    foreach ($rows as $row) {
+        $envelope=json_decode((string)$row['envelope'],true,32);
+        $encoded=$envelope['manifest']??null;
+        $raw=is_string($encoded)?base64_decode($encoded,true):false;
+        $manifest=$raw===false?null:json_decode($raw,true,32);
+        $minimum=$manifest['min_host']??null;
+        if (!is_string($minimum) || !valid_version($minimum)
+            || ($manifest['package_id']??null)!=='xiaohongshu'
+            || ($manifest['version']??null)!==(int)$row['version']) continue;
+        if (version_compare($host,$minimum,'>=')) return $row;
+    }
+    return null;
+}
+function api_xhs_operation(?string $clientVersion): ?array {
+    $rows=client_sql('SELECT version,envelope,content_key FROM phonehub_packages
+        WHERE package_id=? AND enabled=1 ORDER BY version DESC',['xiaohongshu'])->fetchAll();
+    return api_select_xhs_operation($rows,$clientVersion);
+}
 function api_release_client_compatibility(array $release,?string $clientVersion): array {
     if ($clientVersion===null) return [];
     $required=(string)$release['min_client'];
@@ -138,7 +160,7 @@ function api_latest_release(string $platform,string $channel): ?array {
  * This never returns a package envelope, content key, upstream API key, or
  * mobile identity HMAC/encrypted original.
  */
-function api_heartbeat_batch(array $batch,array $session,int $userId,array $quota,array $cloudFlags=[]): array {
+function api_heartbeat_batch(array $batch,array $session,int $userId,array $quota,array $cloudFlags=[],?string $clientVersion=null): array {
     global $pdo;
     if (array_diff(array_keys($batch),['phones','package_versions']))
         api_problem('INVALID_HEARTBEAT_BATCH','批量心跳包含未知字段');
@@ -258,6 +280,11 @@ function api_heartbeat_batch(array $batch,array $session,int $userId,array $quot
              (in_array($id,['mcp-codex','mcp-harness'],true) && !in_array('mcp',$permitted,true))))
             continue;
         $latest=(int)$p['latest_version'];
+        if ($id==='xiaohongshu') {
+            $compatible=api_xhs_operation($clientVersion);
+            if (!$compatible) continue;
+            $latest=(int)$compatible['version'];
+        }
         $clientVersion=$versions[$id]??null;
         $packageResults[]=['package_id'=>$id,'version'=>$latest,
             'download_allowed'=>$mobileReady,
@@ -340,7 +367,7 @@ function api_extra(string $action,array $input,array $session,int $userId): void
                 if (!is_array($input['batch']) ||
                     ($input['batch']!==[] && array_is_list($input['batch'])))
                     api_problem('INVALID_HEARTBEAT_BATCH','batch 必须为 JSON 对象');
-                $response['batch']=api_heartbeat_batch($input['batch'],$session,$userId,$quota,$cloudFlags);
+                $response['batch']=api_heartbeat_batch($input['batch'],$session,$userId,$quota,$cloudFlags,api_reported_client_version($input));
             }
             $response['last_active_at']=time();
             $response['settings']['client_heartbeat_seconds']=120;
@@ -412,11 +439,19 @@ function api_extra(string $action,array $input,array $session,int $userId): void
         $ready=$quota['mobile_limit']>0 && $quota['active_count']>0;
         $rows=client_sql('SELECT package_id,version FROM phonehub_packages WHERE enabled=1 ORDER BY version DESC')->fetchAll();
         $result=[];
+        $xhsChecked=false;
         foreach($rows as $row) {
             $pid=(string)$row['package_id'];
             if (!phonehub_operation_package_allowed($pid,is_array($allowed)?$allowed:[]) || isset($result[$pid])) continue;
             if (in_array($pid,['mcp','skill','mcp-codex','mcp-harness'],true) && !api_cloud_feature_enabled($pid)) continue;
-            $result[$pid]=['package_id'=>$pid,'version'=>(int)$row['version'],'download_allowed'=>$ready];
+            if ($pid==='xiaohongshu') {
+                if ($xhsChecked) continue;
+                $xhsChecked=true;
+                $compatible=api_xhs_operation(api_reported_client_version($input));
+                if ($compatible) $result[$pid]=['package_id'=>$pid,'version'=>(int)$compatible['version'],'download_allowed'=>$ready];
+            } else {
+                $result[$pid]=['package_id'=>$pid,'version'=>(int)$row['version'],'download_allowed'=>$ready];
+            }
         }
         api_out(['ok'=>true,'mobile_required'=>true,'mobile_ready'=>$ready,'packages'=>array_values($result)]);
     }
@@ -427,7 +462,8 @@ function api_extra(string $action,array $input,array $session,int $userId): void
         if (in_array($id,['mcp','skill','mcp-codex','mcp-harness'],true)) api_require_cloud_feature($id,$session);
         if (!phonehub_operation_package_allowed($id,is_array($allowed)?$allowed:[]))
             api_problem('NOT_ENTITLED','未授权此操作包',403);
-        $row=client_sql('SELECT version FROM phonehub_packages WHERE package_id=? AND enabled=1 ORDER BY version DESC LIMIT 1',[$id])->fetch();
+        $row=$id==='xiaohongshu'?api_xhs_operation(api_reported_client_version($input)):
+            client_sql('SELECT version FROM phonehub_packages WHERE package_id=? AND enabled=1 ORDER BY version DESC LIMIT 1',[$id])->fetch();
         if (!$row) api_problem('NOT_FOUND','未发布此操作包',404);
         $quota=api_mobile_quota($userId);
         api_out(['ok'=>true,'package_id'=>$id,'version'=>(int)$row['version'],
