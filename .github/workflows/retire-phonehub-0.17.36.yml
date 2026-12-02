@@ -1,0 +1,39 @@
+name: Retire unpublished PhoneHub 0.17.36 candidate
+on:
+  push:
+    branches: [phonehub-retire-0.17.36]
+permissions:
+  actions: write
+  contents: write
+jobs:
+  retire:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - shell: bash
+        run: |
+          set -euo pipefail
+          state=$(gh api "repos/$GH_REPO/actions/runs/46836575062" --jq .status)
+          if [[ "$state" != completed ]]; then
+            gh api -X POST "repos/$GH_REPO/actions/runs/46836575062/cancel"
+            for n in $(seq 1 20); do
+              state=$(gh api "repos/$GH_REPO/actions/runs/46836575062" --jq .status)
+              [[ "$state" == completed ]] && break
+              sleep 2
+            done
+          fi
+          test "$state" = completed
+          active=$(gh api "repos/$GH_REPO/releases/tags/phonehub-latest" --jq '.assets[] | select(.name=="latest.json") | .digest')
+          test "$active" = sha256:cabd41afc01d9200abcd286a635d5f9b4836be22d51f7401286188462e3a43e2
+          launcher=phonehub-bootstrap-0.17.36
+          if gh release view "$launcher" >/dev/null 2>&1; then
+            gh release delete "$launcher" --yes --cleanup-tag
+          fi
+          digest=3d43d1e7fceab546386b26dfdc5c8d50a1ce174b8fe66fe3bbd5cc61ea110e62
+          asset="runtime-$digest.zip"
+          tag=phonehub-components
+          if gh api "repos/$GH_REPO/releases/tags/$tag" --jq '.assets[].name' | grep -Fxq "$asset"; then
+            gh release delete-asset "$tag" "$asset" --yes
+          fi
