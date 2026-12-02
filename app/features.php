@@ -761,7 +761,7 @@ function feature_view(string $view,bool $embedded=false): void {
         <?php if($canManageAdmins): ?>
         <div class="card"><div class="card-head"><h2>创建管理员</h2></div>
         <form data-ajax="admin_create" class="inline-form admin-create-form"><input name="action" type="hidden" value="admin_create"><input name="username" placeholder="管理员登录名（3–64 位英文字符）" required minlength="3"><select name="role" aria-label="管理员角色" required><option value="admin">普通管理员</option><option value="global">全局管理员</option></select><button class="btn primary">创建并生成密码</button></form>
-        <details class="help-details"><summary>角色权限说明</summary><p>普通管理员管理客户、设备、套餐和日志；全局管理员还可管理发布与审计。系统安装、签名密钥和管理员权限仅主账号可操作。</p></details></div>
+        <details class="help-details" data-refresh-key="roles-help"><summary>角色权限说明</summary><p>普通管理员管理客户、设备、套餐和日志；全局管理员还可管理发布与审计。系统安装、签名密钥和管理员权限仅主账号可操作。</p></details></div>
         <?php endif ?>
         <div class="card"><div class="card-head"><h2>管理员列表</h2></div><div class="table-scroll"><table><thead><tr><th>管理员</th><th>权限</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
         <?php foreach($admins as $a): ?><tr><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_role_label((string)$a['role']))?><?= $a['role']==='owner'?'（受保护）':'' ?></td><td><span class="pill <?=(int)$a['enabled']?'ok':'off'?>"><?=(int)$a['enabled']?'正常':'已停用'?></span></td><td><?=h(utc_to_cn($a['created_at']))?></td><td>
@@ -825,7 +825,7 @@ function feature_view(string $view,bool $embedded=false): void {
             </div>
           </section>
         </div>
-        <details class="help-details"><summary>会话影响说明</summary><p>停用账号、收回权限、授权提前到期或降额超出占用时，才撤销相关电脑会话。手机额度变更不会主动解绑。</p></details>
+        <details class="help-details" data-refresh-key="bulk-session-help"><summary>会话影响说明</summary><p>停用账号、收回权限、授权提前到期或降额超出占用时，才撤销相关电脑会话。手机额度变更不会主动解绑。</p></details>
         <div class="bulk-submit"><div><strong id="bulk-summary">尚未选择修改项</strong><small>确认前预览差异；成员或原授权值变化时须重新预览</small></div><button class="btn primary" type="submit" data-confirm-submit="此操作将批量修改所选分组的指定授权字段，确认继续？">应用批量配置</button></div>
         </form>
         <?php
@@ -845,7 +845,7 @@ function feature_view(string $view,bool $embedded=false): void {
         <section class="card" id="bulk-job-history">
           <div class="card-head"><h2>分批任务</h2><span class="count">最近 12 条</span></div>
           <p class="footnote">超过 100 人时分批处理（每批最多 40 人）。关闭页面后可手动继续，取消不会撤销已完成的修改。</p>
-          <details class="help-details"><summary>恢复与冲突规则</summary><p>同一分组只能运行一个任务；冲突客户会跳过，需重新预览。已完成批次不会重复执行，也不会因取消而自动回滚。</p></details>
+          <details class="help-details" data-refresh-key="bulk-recovery-help"><summary>恢复与冲突规则</summary><p>同一分组只能运行一个任务；冲突客户会跳过，需重新预览。已完成批次不会重复执行，也不会因取消而自动回滚。</p></details>
           <p id="bulk-job-live" class="muted" role="status" aria-live="polite"></p>
           <div class="table-scroll"><table><thead><tr><th>任务 / 分组</th><th>创建人</th><th>处理进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
           <?php foreach($jobs as $job):
@@ -907,7 +907,7 @@ function feature_view(string $view,bool $embedded=false): void {
         </div>
           <div class="cloud-savebar"><div><strong>修改云端开放策略</strong><small>保存后立即影响后续授权检查与下载请求</small></div><button class="btn primary" type="submit">保存设置</button></div>
         </form>
-        <details class="help-details"><summary>客户端权限生效规则</summary><p>权限需要全局开关、客户授权和已启用版本同时满足。关闭后阻止后续查询与下载，不能远程删除已下载文件；客户端仍须定期校验授权。</p></details>
+        <details class="help-details" data-refresh-key="cloud-help"><summary>客户端权限生效规则</summary><p>权限需要全局开关、客户授权和已启用版本同时满足。关闭后阻止后续查询与下载，不能远程删除已下载文件；客户端仍须定期校验授权。</p></details>
         <?php
         if (is_file(__DIR__.'/ai.php')) {
             require_once __DIR__.'/ai.php';
@@ -1270,7 +1270,7 @@ function backup_admin_view(bool $embedded=false): void {
           <p class="footnote">请将下载的 32 字节 .key 文件放入独立的加密离线存储，并确认保存成功后再创建备份。不要上传 GitHub 或发送到聊天窗口。该私钥与 Ed25519 签名密钥完全不同。</p>
         <?php endif ?>
     </div>
-    <details class="help-details help-card"><summary>备份与恢复说明</summary><p>生成密钥不会自动执行备份。请使用 PHP CLI 工具导出加密备份，并在隔离环境使用离线私钥恢复。</p></details>
+    <details class="help-details help-card" data-refresh-key="backup-help"><summary>备份与恢复说明</summary><p>生成密钥不会自动执行备份。请使用 PHP CLI 工具导出加密备份，并在隔离环境使用离线私钥恢复。</p></details>
     <?php
 }
 
@@ -1478,7 +1478,7 @@ function phonehub_communications_view(): void {
             default=>implode('、',$a['group_names']),
         };
       ?>
-        <details class="help-details"><summary><?=!empty($a['pinned'])?'[置顶] ':''?><?=h($a['title'])?> · <?=h($groupLabel?:'未配置分组')?> · <?=h($state)?></summary>
+        <details class="help-details" data-refresh-key="announcement-<?=(int)$a['id']?>"><summary><?=!empty($a['pinned'])?'[置顶] ':''?><?=h($a['title'])?> · <?=h($groupLabel?:'未配置分组')?> · <?=h($state)?></summary>
           <p class="muted"><?=h(utc_to_cn($a['updated_at']))?><?php if($a['expires_at']): ?> · 截止 <?=h(utc_to_cn($a['expires_at']))?><?php endif ?></p>
           <?php phonehub_announcement_form($groups,$a); ?>
           <?php if((int)$a['enabled']): ?><form data-ajax="announcement_toggle"><input type="hidden" name="action" value="announcement_toggle"><input type="hidden" name="id" value="<?=(int)$a['id']?>"><input type="hidden" name="enabled" value="0"><button class="btn" type="submit">停用公告</button></form><?php endif ?>
@@ -1499,7 +1499,7 @@ function phonehub_communications_view(): void {
         <?php if($q!==''): ?><a class="btn" href="?view=communications&amp;tab=feedback&amp;status=<?=h($filter)?>">清除</a><?php endif ?>
       </form>
       <?php foreach($rows as $f): ?>
-      <details class="help-details" <?=$f['handled_at']?'':'open'?>><summary><?=$f['user_id']===null?'未登录（账号未验证）':'已登录'?> · <?=h($f['username']!==''?$f['username']:'未填写账号')?><?=$f['user_id']!==null?' · '.h($f['group_name']??'未分组'):''?> · <?=$f['handled_at']?'已处理':'待处理'?></summary>
+      <details class="help-details" data-refresh-key="feedback-<?=(int)$f['id']?>-<?=$f['handled_at']?'handled':'pending'?>" <?=$f['handled_at']?'':'open'?>><summary><?=$f['user_id']===null?'未登录（账号未验证）':'已登录'?> · <?=h($f['username']!==''?$f['username']:'未填写账号')?><?=$f['user_id']!==null?' · '.h($f['group_name']??'未分组'):''?> · <?=$f['handled_at']?'已处理':'待处理'?></summary>
         <p class="muted"><?=h(utc_to_cn($f['created_at']))?><?php if($f['user_id']===null && $f['contact']!==null): ?> · 联系方式（未验证）：<?=h($f['contact'])?><?php endif ?></p><div><?=nl2br(h($f['content']),false)?></div>
         <form data-ajax="feedback_handle"><input type="hidden" name="action" value="feedback_handle"><input type="hidden" name="id" value="<?=(int)$f['id']?>">
           <div class="field"><label>处理备注（内部可见）</label><textarea name="handled_note" rows="2" maxlength="1000" placeholder="记录处理结果或跟进情况"><?=h($f['handled_note']??'')?></textarea></div>

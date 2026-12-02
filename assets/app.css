@@ -82,7 +82,7 @@ input[readonly]{background:#f7f8fb;color:#9099a6}
 .device-summary-card strong{font-size:27px;color:#294b72}
 .device-summary-card small{font-size:11px;color:#96a1b0;line-height:1.6}
 .device-tabs{display:flex;gap:5px;margin-bottom:17px;padding:5px;background:#edf2f9;border-radius:12px;max-width:520px}
-.device-tab{flex:1;border:0;border-radius:9px;background:transparent;padding:11px 13px;color:#667b96;font-size:13px;font-weight:700;cursor:pointer}
+.device-tab{display:flex;justify-content:center;align-items:center;text-align:center;text-decoration:none;flex:1;border:0;border-radius:9px;background:transparent;padding:11px 13px;color:#667b96;font-size:13px;font-weight:700;cursor:pointer}
 .device-tab.active{background:#fff;color:#3268d8;box-shadow:0 2px 7px #253d5712}
 .device-tab:focus-visible{outline:2px solid #3974de;outline-offset:2px}
 .device-commands{min-width:230px}
@@ -121,7 +121,8 @@ input[readonly]{background:#f7f8fb;color:#9099a6}
 
 /* Viewer/operator role selection (v0.5.8). */
 .admin-create-form{max-width:900px;flex-wrap:wrap}
-.admin-create-form select{min-height:42px;border:1px solid #dce3ef;border-radius:8px;padding:10px;color:#263c55;background:#fff;flex:1;min-width:220px}
+.inline-form select{min-height:42px;border:1px solid #dce3ef;border-radius:8px;padding:10px;color:#263c55;background:#fff;max-width:100%}
+.admin-create-form select{flex:1;min-width:220px}
 
 /* One card contains a package summary AND a version history.
    The shared .table-scroll negative bottom bleed is only suitable for terminal tables. */
@@ -139,7 +140,6 @@ input[readonly]{background:#f7f8fb;color:#9099a6}
 }
 
 /* Device management: server-backed filters, pagination and link-based tabs. */
-.device-tabs .device-tab{display:flex;justify-content:center;align-items:center;text-align:center;text-decoration:none}
 .device-search-form{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px;padding:14px 16px;background:var(--surface,#fff);border:1px solid #e4e9f1;border-radius:12px}
 .device-search-form label{font-size:12px;font-weight:650;color:#526987}
 .device-search-form input{min-width:200px;flex:1;padding:10px 12px;border:1px solid #d8dfeb;border-radius:9px}
