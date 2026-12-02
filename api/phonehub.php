@@ -322,9 +322,10 @@ try {
         $until=$days?gmdate('Y-m-d H:i:s',time()+$days*86400):null;
         $ip=hash('sha256','registration-ip|'.($_SERVER['REMOTE_ADDR']??''));
         $deviceHash=hash('sha256','registration-device|'.$device);
-        client_sql('DELETE FROM phonehub_registration_attempts WHERE attempted_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)');
+        client_sql('DELETE FROM phonehub_registration_attempts WHERE attempted_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR) ORDER BY attempted_at,id LIMIT 200');
         $counts=client_sql('SELECT COUNT(*) AS total,COALESCE(SUM(ip_hash=?),0) AS ip_count,
-            COALESCE(SUM(device_hash=?),0) AS device_count FROM phonehub_registration_attempts',[$ip,$deviceHash])->fetch();
+            COALESCE(SUM(device_hash=?),0) AS device_count FROM phonehub_registration_attempts
+            WHERE attempted_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)',[$ip,$deviceHash])->fetch();
         if ((int)$counts['total']>=100 || (int)$counts['ip_count']>=5 || (int)$counts['device_count']>=5) {
             $pdo->commit();
             api_out(['ok'=>false,'error'=>'注册尝试过多，请稍后再试','error_code'=>'REGISTRATION_RATE_LIMIT'],429);
