@@ -8,6 +8,17 @@ require_once dirname(__DIR__).'/app/release_admin.php';
 require dirname(__DIR__).'/app/accounts.php';
 require_once dirname(__DIR__).'/app/features.php';
 require dirname(__DIR__).'/app/updater.php';
+require_once dirname(__DIR__).'/api/extensions.php';
+
+$xhsRow=static function (int $version,string $minimum): array {
+    $manifest=json_encode(['package_id'=>'xiaohongshu','version'=>$version,'min_host'=>$minimum],JSON_THROW_ON_ERROR);
+    return ['version'=>$version,'envelope'=>json_encode(['manifest'=>base64_encode($manifest)],JSON_THROW_ON_ERROR)];
+};
+$xhsVersions=[$xhsRow(6,'invalid'),$xhsRow(5,'0.17.40'),$xhsRow(4,'0.17.34'),$xhsRow(2,'0.17.33')];
+foreach ([[null,2],['0.17.33',2],['0.17.34',4],['0.17.35',4],['0.17.40',5],['0.17.32',null]] as [$host,$expected]) {
+    if ((api_select_xhs_operation($xhsVersions,$host)['version']??null)!==$expected)
+        throw new RuntimeException('Incorrect compatible Xiaohongshu operation version');
+}
 
 $pdo=new PDO('mysql:host=127.0.0.1;port=3306;dbname=phonehub_ci;charset=utf8mb4','root','ci_password',[
     PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false
