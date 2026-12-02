@@ -343,7 +343,10 @@ function phonehub_history_cleanup_targets(): array {
       'package_downloads'=>['label'=>'操作包下载历史','table'=>'phonehub_package_downloads','date'=>'downloaded_at','min'=>90,'default'=>365],
       'admin_audit'=>['label'=>'管理员操作审计（仅主账号）','table'=>'phonehub_admin_audit','date'=>'created_at','min'=>365,'default'=>730],
       'api_perf'=>['label'=>'接口性能采样','table'=>'phonehub_api_perf_samples','date'=>'created_at','min'=>7,'default'=>30],
-      'login_attempts'=>['label'=>'过期登录尝试','table'=>'phonehub_login_attempts','date'=>'attempted_at','min'=>1,'default'=>7]
+      'login_attempts'=>['label'=>'过期客户端登录尝试','table'=>'phonehub_login_attempts','date'=>'attempted_at','min'=>1,'default'=>7],
+      'admin_attempts'=>['label'=>'过期后台登录尝试','table'=>'phonehub_admin_attempts','date'=>'attempted_at','min'=>1,'default'=>7],
+      'registration_attempts'=>['label'=>'过期注册尝试','table'=>'phonehub_registration_attempts','date'=>'attempted_at','min'=>1,'default'=>7],
+      'expired_sessions'=>['label'=>'已过期电脑会话','table'=>'phonehub_sessions','date'=>'expires_at','min'=>1,'default'=>7]
     ];
 }
 function phonehub_history_cleanup_action(string $action): never {

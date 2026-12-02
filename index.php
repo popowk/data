@@ -13,18 +13,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         check_csrf();
         $action = (string)($_POST['action'] ?? '');
         if ($action === 'login') {
-            $name = trim((string)($_POST['username'] ?? ''));
-            $pass = (string)($_POST['password'] ?? '');
-            $bucket = hash('sha256',strtolower($name).'|'.($_SERVER['REMOTE_ADDR'] ?? ''));
-            sql("DELETE FROM phonehub_admin_attempts WHERE attempted_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR)");
-            if ((int)sql("SELECT COUNT(*) FROM phonehub_admin_attempts WHERE bucket=? AND attempted_at>DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)",[$bucket])->fetchColumn() >= 10) {
-                throw new RuntimeException('尝试次数过多，请 15 分钟后再试');
-            }
-            sql('INSERT INTO phonehub_admin_attempts(bucket,attempted_at) VALUES(?,UTC_TIMESTAMP())',[$bucket]);
+            $rawName=$_POST['username']??null;$pass=$_POST['password']??null;
+            if (!is_string($rawName) || !is_string($pass) || strlen($rawName)>256 || strlen($pass)>1024)
+                throw new RuntimeException('管理员账号或密码格式错误');
+            $name=trim($rawName);
+            $bucket=hash('sha256',strtolower($name).'|'.($_SERVER['REMOTE_ADDR']??''));
+            $lock=hash('sha256','phonehub-admin-login|'.db()->query('SELECT DATABASE()')->fetchColumn().'|'.$bucket);
+            if ((int)sql('SELECT GET_LOCK(?,2)',[$lock])->fetchColumn()!==1)
+                throw new RuntimeException('登录繁忙，请稍后再试');
+            try {
+                sql("DELETE FROM phonehub_admin_attempts WHERE bucket=? AND attempted_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR) LIMIT 200",[$bucket]);
+                if ((int)sql("SELECT COUNT(*) FROM phonehub_admin_attempts WHERE bucket=? AND attempted_at>DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)",[$bucket])->fetchColumn()>=10)
+                    throw new RuntimeException('尝试次数过多，请 15 分钟后再试');
+                sql('INSERT INTO phonehub_admin_attempts(bucket,attempted_at) VALUES(?,UTC_TIMESTAMP())',[$bucket]);
+                $attemptId=(string)db()->lastInsertId();
+            } finally { sql('SELECT RELEASE_LOCK(?)',[$lock]); }
             $admin = sql('SELECT id,password_hash,enabled,auth_version FROM phonehub_admins WHERE username=?',[$name])->fetch();
             $dummy = '$2y$12$Opl.I2mSCM0yvkJqMD4I1eTUpr3Z1dPRqaY51Jcz9OqJRDCqTWX7i';
-            if (!$admin || !(int)$admin['enabled'] || !password_verify($pass,(string)($admin['password_hash'] ?? $dummy))) throw new RuntimeException('管理员账号或密码错误');
-            sql('DELETE FROM phonehub_admin_attempts WHERE bucket=?',[$bucket]);
+            $verified=password_verify($pass,(string)($admin['password_hash']??$dummy));
+            if (!$admin || !(int)$admin['enabled'] || !$verified) throw new RuntimeException('管理员账号或密码错误');
+            // Preserve attempts that started after this successful request.
+            try { sql('DELETE FROM phonehub_admin_attempts WHERE bucket=? AND id<=?',[$bucket,$attemptId]); }
+            catch(Throwable $e) { error_log('PhoneHub admin login cleanup: '.get_class($e)); }
             session_regenerate_id(true); $_SESSION['admin_id']=(int)$admin['id']; $_SESSION['admin_user']=$name; $_SESSION['auth_version']=(int)$admin['auth_version'];
             json_response(['ok'=>true]);
         }
@@ -350,16 +360,13 @@ $accounts=[];
 $accountTotal=0;$accountPage=1;$accountPages=1;
 $accountFilters=['q'=>'','group'=>'all','status'=>'all','expiry'=>'all','usage'=>'all','plan'=>'all','activity'=>'all','page'=>1];
 $accountPlanTemplates=$view==='accounts'?phonehub_opening_plans(false):[];
-$accountSelect="SELECT u.id,u.username,u.enabled,u.device_limit,u.license_until,u.entitlements,
+$accountFields="SELECT u.id,u.username,u.enabled,u.device_limit,u.license_until,u.entitlements,
     u.ai_enabled,u.allow_client_ai_key,u.ai_daily_limit,m.group_id,COALESCE(m.mobile_limit,0) AS mobile_limit,
     m.opening_plan_code,COALESCE(m.notes,'') AS notes,g.name AS group_name,u.last_active_at,
     (SELECT COUNT(DISTINCT s.device_id) FROM phonehub_sessions s
       WHERE s.user_id=u.id AND s.expires_at>UTC_TIMESTAMP()) AS active_devices,
     (SELECT COUNT(*) FROM phonehub_mobile_devices d
-      WHERE d.user_id=u.id AND d.enabled=1) AS active_mobiles
-    FROM phonehub_users u
-    LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
-    LEFT JOIN phonehub_groups g ON g.id=m.group_id";
+      WHERE d.user_id=u.id AND d.enabled=1) AS active_mobiles";
 if ($view==='dashboard') {
     // All customer-only counters share one aggregate scan and UTC snapshot.
     $dashboardSummary=sql("SELECT COUNT(*) AS total,
@@ -378,7 +385,8 @@ if ($view==='dashboard') {
     $expiryAlerts=$activitySummary=$dashboardSummary;
     $groupCount=(int)sql('SELECT COUNT(*) FROM phonehub_groups')->fetchColumn();
     $devices=(int)sql('SELECT COUNT(DISTINCT user_id,device_id) FROM phonehub_sessions WHERE expires_at>UTC_TIMESTAMP()')->fetchColumn();
-    $accounts=sql($accountSelect.' ORDER BY u.id DESC LIMIT 8')->fetchAll();
+    $accounts=sql($accountFields.' FROM '.phonehub_admin_page_ids('u.id',' FROM phonehub_users u',8,0).
+        ' JOIN phonehub_users u ON u.id=page_ids.page_id LEFT JOIN phonehub_user_meta m ON m.user_id=u.id LEFT JOIN phonehub_groups g ON g.id=m.group_id ORDER BY u.id DESC')->fetchAll();
     $quotaAlerts=sql("SELECT
        COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
          AND u.device_limit>0 AND COALESCE(s.used_pc,0)*5>=u.device_limit*4 THEN 1 ELSE 0 END),0) AS pc80,
@@ -394,13 +402,16 @@ if ($view==='dashboard') {
 if ($view==='accounts') {
     $accountFilters=phonehub_account_filters($_GET);
     $where=$accountFilters['where'];$params=$accountFilters['params'];
-    $countFrom='SELECT COUNT(*) FROM phonehub_users u';
-    if ($accountFilters['needs_meta']) $countFrom.=' LEFT JOIN phonehub_user_meta m ON m.user_id=u.id';
-    $accountTotal=(int)sql($countFrom.$where,$params)->fetchColumn();
+    $filterFrom=' FROM phonehub_users u';
+    if ($accountFilters['needs_meta']) $filterFrom.=' LEFT JOIN phonehub_user_meta m ON m.user_id=u.id';
+    $accountTotal=(int)sql('SELECT COUNT(*)'.$filterFrom.$where,$params)->fetchColumn();
     $accountPages=max(1,(int)ceil($accountTotal/30));
     $accountPage=min($accountFilters['page'],$accountPages);
     $offset=($accountPage-1)*30;
-    $accounts=sql($accountSelect.$where.' ORDER BY u.id DESC LIMIT 30 OFFSET '.$offset,$params)->fetchAll();
+    // Materialize matching primary keys first; hydrate only the visible rows.
+    $pageIds=phonehub_admin_page_ids('u.id',$filterFrom.$where,30,$offset);
+    $accounts=$accountTotal>0?sql($accountFields.' FROM '.$pageIds.
+        ' JOIN phonehub_users u ON u.id=page_ids.page_id LEFT JOIN phonehub_user_meta m ON m.user_id=u.id LEFT JOIN phonehub_groups g ON g.id=m.group_id ORDER BY u.id DESC',$params)->fetchAll():[];
 }
 $nav=[
 'dashboard'=>['概览','▦'],
