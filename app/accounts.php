@@ -27,3 +27,33 @@ function account_reset_password(int $userId): array {
         throw $e;
     }
 }
+
+
+/**
+ * Delete only live customer authorization and bindings. Historical downloads,
+ * feedback, usage, bulk job snapshots and audit remain keyed to the old ID.
+ * Customer-row lock serializes with login, bind, password reset and bulk jobs.
+ */
+function account_delete(int $userId,string $confirmedName): array {
+    require_global_admin();
+    if ($userId<1 || $confirmedName==='' || strlen($confirmedName)>256)
+        throw new RuntimeException('请确认要删除的客户账号');
+    $pdo=db();
+    $pdo->beginTransaction();
+    try {
+        $target=sql('SELECT id,username FROM phonehub_users WHERE id=? FOR UPDATE',[$userId])->fetch();
+        if (!$target || !hash_equals((string)$target['username'],$confirmedName))
+            throw new RuntimeException('客户不存在或账号已变更，请刷新后重新确认');
+        $sessions=sql('DELETE FROM phonehub_sessions WHERE user_id=?',[$userId])->rowCount();
+        $mobiles=sql('DELETE FROM phonehub_mobile_devices WHERE user_id=?',[$userId])->rowCount();
+        sql('DELETE FROM phonehub_user_meta WHERE user_id=?',[$userId]);
+        if (sql('DELETE FROM phonehub_users WHERE id=?',[$userId])->rowCount()!==1)
+            throw new RuntimeException('客户删除失败');
+        audit('account_delete','id='.$userId.' username='.$target['username']);
+        $pdo->commit();
+        return ['revoked_sessions'=>$sessions,'removed_mobiles'=>$mobiles];
+    } catch(Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}

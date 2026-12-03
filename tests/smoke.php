@@ -275,13 +275,16 @@ foreach (['owner','global','admin','viewer','not_a_role'] as $role)
         phonehub_role_can_action($role,'unregistered_action'))
         throw new RuntimeException('unknown backend permission was granted');
 foreach (['admin','viewer','not_a_role'] as $role)
-    foreach (['group_create','group_bulk_preview','release_publish','release_toggle','package_publish','package_toggle','logs_purge',
+    foreach (['account_delete','group_rename','group_create','group_bulk_preview','release_publish','release_toggle','package_publish','package_toggle','logs_purge',
         'release_delete','release_cleanup_preview','release_cleanup_apply','backup_key_generate',
         'update_apply','admin_create','admin_role_change','automation_token_create',
         'cloud_features_save','main_program_url_save','group_bulk_job_step',
         'group_bulk_job_status','group_bulk_job_cancel'] as $action)
         if (phonehub_role_can_action($role,$action))
             throw new RuntimeException('staff operator can use '.$action);
+foreach (['owner','global'] as $role)
+    foreach (['account_delete','group_rename'] as $action)
+        if (!phonehub_role_can_action($role,$action)) throw new RuntimeException('missing management permission: '.$role.' / '.$action);
 foreach (['global','admin','viewer','not_a_role'] as $role)
     foreach (['signing_generate','signing_activate','backup_key_generate','update_apply','logs_purge',
         'admin_create','admin_role_change','automation_token_rotate',

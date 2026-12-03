@@ -418,6 +418,34 @@
       finally {trigger.disabled=false;}
       return;
     }
+    if (action==='rename-group') {
+      const name=prompt('修改分组名称',trigger.dataset.label||'');
+      if(name===null)return;
+      const trimmed=name.trim();
+      if(!trimmed || Array.from(trimmed).length>100){toast('请输入 1–100 字的分组名称',true);return;}
+      if(trimmed===trigger.dataset.label)return;
+      trigger.disabled=true;
+      try {
+        const result=await request('group_rename',{id,name:trimmed});
+        toast(result.message||'分组名称已保存');await refreshAfterSuccess();
+      }catch(err){toast(err.message,true);}
+      finally{trigger.disabled=false;}
+      return;
+    }
+    if (action==='delete-account') {
+      const label=trigger.dataset.label||'';
+      if(!label || !confirm('永久删除客户【'+label+'】？\n客户将无法登录，所有电脑会话及手机绑定将被删除。历史记录及黑名单仍保留。'))return;
+      const typed=prompt('请输入完整客户账号确认删除：'+label,'');
+      if(typed===null)return;
+      if(typed!==label){toast('账号不一致，已取消删除',true);return;}
+      trigger.disabled=true;
+      try {
+        const result=await request('account_delete',{id,confirm_username:typed});
+        toast(result.message||'客户已删除');await refreshAfterSuccess();
+      }catch(err){toast(err.message,true);}
+      finally{trigger.disabled=false;}
+      return;
+    }
     if (action==='release-delete') {
       const label=trigger.dataset.label||'该旧版 core';
       if(!confirm('确认永久删除【'+label+'】？\n将删除版本记录及服务器中的旧 ZIP 文件，无法从后台恢复。仅可删除已停用且有更新版本仍启用的 core。'))return;
