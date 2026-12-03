@@ -143,6 +143,14 @@
     if(submit)submit.disabled=true;
     try {
       const fields=new FormData(form);
+      if(action==='account_bulk'){
+        const ids=fields.getAll('ids[]');
+        if(!ids.length){toast('请先选择客户',true);return;}
+        const op=fields.get('operation');
+        const label=op==='move'?'移至 '+(form.elements.group_id.selectedOptions[0]?.textContent||'未分组'):op==='enable'?'启用':'停用并撤销会话';
+        if(!confirm('确认对所选 '+ids.length+' 位客户执行：'+label+'？'))return;
+        fields.set('confirmed','1');
+      }
       if(action==='release_cleanup_apply'){
         const preview=await request('release_cleanup_preview',fields);
         if(!Array.isArray(preview.items)||!Number.isInteger(preview.total)||typeof preview.snapshot!=='string')
@@ -418,6 +426,17 @@
       finally {trigger.disabled=false;}
       return;
     }
+    if (action==='delete-announcement' || action==='delete-feedback') {
+      const label=action==='delete-announcement'?'已停用公告':'反馈';
+      if(!confirm('确认永久删除'+label+' #'+id+'？此操作不可撤销。'))return;
+      trigger.disabled=true;
+      try{
+        const result=await request(action==='delete-announcement'?'announcement_delete':'feedback_delete',{id,confirmed:'1'});
+        toast(result.message||'记录已删除');await refreshAfterSuccess();
+      }catch(err){toast(err.message,true);}
+      finally{trigger.disabled=false;}
+      return;
+    }
     if (action==='rename-group') {
       const name=prompt('修改分组名称',trigger.dataset.label||'');
       if(name===null)return;
@@ -504,6 +523,15 @@
   });
   // Group bulk form: only submit values for options the administrator explicitly enables.
   document.addEventListener('change',event=>{
+    if(event.target.matches('[data-account-select-all]')){
+      document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]').forEach(el=>{el.checked=event.target.checked;});
+      return;
+    }
+    if(event.target.matches('#customer-bulk-form select[name="operation"]')){
+      const group=event.target.form.elements.group_id;
+      if(group)group.disabled=event.target.value!=='move';
+      return;
+    }
     if(event.target.id==='opening-plan') {
       const editor=$('#account-editor form');
       if(editor) applyOpeningPlan(editor,true);

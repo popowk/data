@@ -72,3 +72,46 @@ function account_delete(int $userId,string $confirmedName): array {
         throw $e;
     }
 }
+
+/** Bounded explicit selection; no bulk deletion or entitlement changes. */
+function account_bulk(array $input): array {
+    require_global_admin();
+    $raw=$input['ids']??null;$operation=$input['operation']??null;
+    if (!is_array($raw) || count($raw)<1 || count($raw)>100 || !in_array($operation,['enable','disable','move'],true))
+        throw new RuntimeException('请选择 1–100 位客户及有效操作');
+    $ids=[];
+    foreach($raw as $value) {
+        $id=filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($id===false) throw new RuntimeException('客户 ID 无效');
+        $ids[]=$id;
+    }
+    $ids=array_values(array_unique($ids));sort($ids,SORT_NUMERIC);
+    if (count($ids)!==count($raw) || ($input['confirmed']??'')!=='1')
+        throw new RuntimeException('请重新确认所选客户');
+    $group=0;
+    if ($operation==='move') {
+        $group=filter_var($input['group_id']??null,FILTER_VALIDATE_INT);
+        if (!is_int($group) || $group<0) throw new RuntimeException('目标分组无效');
+    }
+    $pdo=db();$pdo->beginTransaction();
+    try {
+        if ($operation==='move' && $group && !sql('SELECT id FROM phonehub_groups WHERE id=? FOR UPDATE',[$group])->fetch())
+            throw new RuntimeException('目标分组不存在');
+        $slots=implode(',',array_fill(0,count($ids),'?'));
+        $locked=array_map('intval',sql('SELECT id FROM phonehub_users WHERE id IN ('.$slots.') ORDER BY id FOR UPDATE',$ids)->fetchAll(PDO::FETCH_COLUMN));
+        if ($locked!==$ids) throw new RuntimeException('部分客户已不存在，请重新选择');
+        $before=phonehub_account_history_snapshots($ids);
+        $revoked=0;
+        if ($operation==='move') {
+            foreach($ids as $id) sql('INSERT INTO phonehub_user_meta(user_id,group_id) VALUES(?,?) ON DUPLICATE KEY UPDATE group_id=VALUES(group_id)',[$id,$group?:null]);
+        } else {
+            sql('UPDATE phonehub_users SET enabled=? WHERE id IN ('.$slots.')',array_merge([$operation==='enable'?1:0],$ids));
+            if ($operation==='disable') $revoked=sql('DELETE FROM phonehub_sessions WHERE user_id IN ('.$slots.')',$ids)->rowCount();
+        }
+        $after=phonehub_account_history_snapshots($ids);$changed=0;
+        foreach($ids as $id) if(phonehub_account_history_record($id,'account_bulk',$before[$id]??[],$after[$id]??[]))$changed++;
+        audit('account_bulk',$operation.' selected='.count($ids).' changed='.$changed.' revoked='.$revoked);
+        $pdo->commit();
+        return ['changed'=>$changed,'revoked_sessions'=>$revoked];
+    } catch(Throwable $e) {if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+}
