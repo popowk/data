@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=28) return;
+        if ($ready>=29) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -601,6 +601,19 @@ function migrate(PDO $conn): void {
             $conn->exec("ALTER TABLE phonehub_admin_attempts ADD INDEX idx_admin_attempted_at(attempted_at,id), ALGORITHM=INPLACE, LOCK=NONE");
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(28,UTC_TIMESTAMP())");
     }
+    if ($version < 29) {
+        $conn->exec("CREATE TABLE IF NOT EXISTS phonehub_deleted_customers (
+          user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY, username VARCHAR(64) NOT NULL,
+          deleted_at DATETIME NOT NULL, INDEX idx_deleted_username(username,user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $conn->exec("INSERT IGNORE INTO phonehub_deleted_customers(user_id,username,deleted_at)
+          SELECT d.user_id,d.username,d.created_at FROM (
+            SELECT CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(target,' username=',1),'=',-1) AS UNSIGNED) AS user_id,
+              SUBSTRING(target,LOCATE(' username=',target)+10) AS username,created_at
+            FROM phonehub_admin_audit WHERE action='account_delete' AND target REGEXP '^id=[0-9]{1,18} username=[A-Za-z0-9_-]{3,64}$'
+          ) d LEFT JOIN phonehub_users u ON u.id=d.user_id WHERE u.id IS NULL AND d.user_id>0");
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(29,UTC_TIMESTAMP())");
+    }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");
     }
@@ -900,10 +913,10 @@ function phonehub_account_history_snapshots(array $ids): array {
 function phonehub_account_history_record(int $userId,string $source,array $before,array $after): bool {
     if (!db()->inTransaction())
         throw new RuntimeException('授权变更明细必须与授权更新在同一数据库事务内');
-    if ($userId<1 || !in_array($source,['create','update','group_bulk','password_reset'],true))
+    if ($userId<1 || !in_array($source,['create','update','group_bulk','account_bulk','password_reset','delete'],true))
         throw new RuntimeException('授权变更明细参数无效');
     $changes=[];
-    if ($source!=='password_reset') {
+    if (!in_array($source,['password_reset','delete'],true)) {
         foreach (phonehub_account_history_fields() as $field=>$label) {
             $from=$before[$field]??null;
             $to=$after[$field]??null;
@@ -918,7 +931,7 @@ function phonehub_account_history_record(int $userId,string $source,array $befor
     }
     // A reset has no field-level values. Persist an empty JSON object rather
     // than an array to preserve the structured-diff schema.
-    $encoded=$source==='password_reset'?'{}':
+    $encoded=in_array($source,['password_reset','delete'],true)?'{}':
         json_encode($changes,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
     if (strlen($encoded)>16384) throw new RuntimeException('授权变更内容异常，请联系管理员');
     $actorId=admin_id();
@@ -989,4 +1002,15 @@ function password_hash_safe(string $password): string {
 function app_version(): string {
     $data = json_decode((string)file_get_contents(APP_ROOT.'/version.json'), true);
     return (string)($data['version'] ?? '0.0.0');
+}
+
+/** Historical lookup never grants access to deleted accounts. */
+function phonehub_history_customer(int $id): ?array {
+    $row=sql('SELECT id,username,0 AS deleted FROM phonehub_users WHERE id=?',[$id])->fetch();
+    if ($row) return $row;
+    $row=sql('SELECT user_id AS id,username,1 AS deleted FROM phonehub_deleted_customers WHERE user_id=?',[$id])->fetch();
+    if ($row) return $row;
+    if (sql('SELECT id FROM phonehub_account_change_events WHERE user_id=? LIMIT 1',[$id])->fetch())
+        return ['id'=>$id,'username'=>'历史客户 #'.$id,'deleted'=>1];
+    return null;
 }

@@ -562,12 +562,31 @@ curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=accounts&q=
 grep -q 'data-action="delete-account"' "$globalHtml"
 curl -fsS -b "$normalCookies" 'http://127.0.0.1:18765/index.php?view=accounts&q=ci_delete_customer' -o "$normalHtml"
 if grep -q 'data-action="delete-account"' "$normalHtml"; then echo 'ordinary admin sees delete button' >&2;exit 1;fi
+FIXTURE_USER="$fixtureUser" php -r 'require "app/core.php";$id=(int)getenv("FIXTURE_USER");$hash=hash("sha256","ci-delete-legacy");sql("UPDATE phonehub_mobile_devices SET imei_hash=? WHERE user_id=?",[$hash,$id]);sql("INSERT INTO phonehub_mobile_blacklist(identifier_type,identifier_hash,reason,enabled,created_by) VALUES(?,?,?,1,0)",["imei_hash",$hash,"CI delete legacy"]);sql("INSERT INTO phonehub_client_logs(user_id,device_id,level,event,message) VALUES(?,?,?,?,?)",[$id,str_repeat("b",64),"error","ci_deleted_log","CI retained log"]);'
 wrongDelete=$(curl -sS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_delete' --data-urlencode "id=$fixtureUser" --data-urlencode 'confirm_username=wrong')
 TEST_RESPONSE="$wrongDelete" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 deleteResult=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_delete' --data-urlencode "id=$fixtureUser" --data-urlencode 'confirm_username=ci_delete_customer')
 TEST_RESPONSE="$deleteResult" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["revoked_sessions"]==1 and j["removed_mobiles"]==1,j'
 deletedSession=$(curl -sS -o /dev/null -w '%{http_code}' -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=session' -H 'Content-Type: application/json' -H "Authorization: Bearer $fixtureToken" -d '{"device_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}')
 test "$deletedSession" = 401
+curl -fsS -b "$globalCookies" "http://127.0.0.1:18765/index.php?view=account_history&user_id=$fixtureUser" -o "$globalHtml"
+grep -q '客户已删除' "$globalHtml"
+curl -fsS -b "$globalCookies" "http://127.0.0.1:18765/index.php?view=account_history&user_id=$fixtureUser&export=csv" -o "$globalHtml"
+grep -q '客户已删除' "$globalHtml"
+curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=client_logs&search_by=username&q=ci_delete_customer' -o "$globalHtml"
+grep -q 'CI retained log' "$globalHtml"
+curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=account_history&q=ci_delete_customer' -o "$globalHtml"
+grep -q 'ci_delete_customer' "$globalHtml"
+FIXTURE_USER="$fixtureUser" php -r 'require "app/core.php";require "app/mobile.php";if(!mobile_blacklist_match(db(),str_repeat("c",64),null))exit(1);sql("DELETE FROM phonehub_mobile_blacklist WHERE identifier_hash IN (?,?)",[str_repeat("c",64),hash("sha256","ci-delete-legacy")]);sql("DELETE FROM phonehub_client_logs WHERE user_id=?",[(int)getenv("FIXTURE_USER")]);'
+# A group-only announcement must remain group-only after the last target is removed.
+fixtureAnnouncement=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI group removal' --data-urlencode 'content=Group only' --data-urlencode 'scope=group' --data-urlencode "group_ids[]=$fixtureGroup" --data-urlencode "group_ids[]=$fixtureOtherGroup" --data-urlencode 'enabled=1')
+fixtureAnnouncementId=$(TEST_RESPONSE="$fixtureAnnouncement" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["id"])')
+for group in "$fixtureGroup" "$fixtureOtherGroup"; do
+  result=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=group_delete' --data-urlencode "id=$group")
+  TEST_RESPONSE="$result" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+  FIXTURE_A="$fixtureAnnouncementId" FIXTURE_G="$group" FIXTURE_OTHER="$fixtureOtherGroup" php -r 'require "app/core.php";$id=(int)getenv("FIXTURE_A");$a=sql("SELECT scope,enabled,group_id FROM phonehub_announcements WHERE id=?",[$id])->fetch();if($a["scope"]!=="group")exit(1);if(getenv("FIXTURE_G")===getenv("FIXTURE_OTHER")){if((int)$a["enabled"]!==0 || $a["group_id"]!==null)exit(2);}else{if((int)$a["enabled"]!==1 || (int)$a["group_id"]!==(int)getenv("FIXTURE_OTHER"))exit(3);}if((int)sql("SELECT COUNT(*) FROM phonehub_announcement_groups WHERE group_id=?",[(int)getenv("FIXTURE_G")])->fetchColumn())exit(4);'
+done
+FIXTURE_A="$fixtureAnnouncementId" php -r 'require "app/core.php";sql("DELETE FROM phonehub_announcements WHERE id=?",[(int)getenv("FIXTURE_A")]);'
 FIXTURE_GROUP="$fixtureGroup" FIXTURE_OTHER_GROUP="$fixtureOtherGroup" FIXTURE_USER="$fixtureUser" php -r 'require "app/core.php";$id=(int)getenv("FIXTURE_USER");if(sql("SELECT id FROM phonehub_users WHERE id=?",[$id])->fetch())exit(1);foreach(["phonehub_sessions","phonehub_mobile_devices","phonehub_user_meta"] as $t)if((int)sql("SELECT COUNT(*) FROM ".$t." WHERE user_id=?",[$id])->fetchColumn())exit(2);foreach(["phonehub_package_downloads","phonehub_feedback"] as $t)if((int)sql("SELECT COUNT(*) FROM ".$t." WHERE user_id=?",[$id])->fetchColumn()!==1)exit(3);if(!(int)sql("SELECT COUNT(*) FROM phonehub_admin_audit WHERE action=? AND target=?",["account_delete","id=".$id." username=ci_delete_customer"])->fetchColumn())exit(4);sql("DELETE FROM phonehub_feedback WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_package_downloads WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_groups WHERE id IN (?,?)",[(int)getenv("FIXTURE_GROUP"),(int)getenv("FIXTURE_OTHER_GROUP")]);'
 # Legacy viewers may be reassigned by the protected owner, with session invalidation.
 php -r 'require "app/core.php"; db()->prepare("INSERT INTO phonehub_admins(username,password_hash,role,enabled) VALUES(?,?,?,1)")->execute(["ci_legacy_viewer",password_hash("ci-viewer-test-123456",PASSWORD_BCRYPT),"viewer"]);'
