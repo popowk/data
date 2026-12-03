@@ -79,7 +79,7 @@ if (!in_array('opening_plan_code',$metaColumns,true))
     throw new RuntimeException('opening plan migration missing');
 $planTable=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_plan_templates'")->fetchColumn();
 if($planTable!==1) throw new RuntimeException('plan migration table missing');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==28)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==29)
     throw new RuntimeException('latest schema migration version incorrect');
 $activityUserColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_users'")->fetchAll(PDO::FETCH_COLUMN);
 if(!in_array('last_active_at',$activityUserColumns,true)) throw new RuntimeException('customer last activity column missing');
@@ -102,7 +102,7 @@ if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resou
     throw new RuntimeException('scrcpy migration seeded duplicate rows');
 if((int)$pdo->query("SELECT COUNT(*) FROM phonehub_download_settings WHERE resource='main_program'")->fetchColumn()!==1)
     throw new RuntimeException('main program migration seeded duplicate rows');
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==28)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==29)
     throw new RuntimeException('activity migration version incorrect');
 $announcementColumns=$pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_announcements'")->fetchAll(PDO::FETCH_COLUMN);
 foreach(['pinned','starts_at','expires_at'] as $field) if(!in_array($field,$announcementColumns,true)) throw new RuntimeException('announcement column missing: '.$field);
@@ -126,7 +126,7 @@ if($backfilled!==1) throw new RuntimeException('legacy announcement group backfi
 $pdo->exec("DELETE FROM phonehub_announcement_groups WHERE announcement_id=".$legacyAnnouncement);
 $pdo->exec("DELETE FROM phonehub_announcements WHERE id=".$legacyAnnouncement);
 $pdo->exec("DELETE FROM phonehub_groups WHERE id=".$legacyGroup);
-if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==28)
+if((int)$pdo->query("SELECT MAX(version) FROM phonehub_admin_migrations")->fetchColumn()!==29)
     throw new RuntimeException('activity migration idempotence failed');
 $loginAttemptIndex=$pdo->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS
     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='phonehub_login_attempts' AND INDEX_NAME='idx_login_attempted_at'
@@ -375,7 +375,7 @@ $logs=phonehub_client_log_filters(['search_by'=>'error']);
 if ($logs['where']!==" WHERE l.level='error'" || $logs['params']!==[])
     throw new RuntimeException('error-only log filter must support a blank query');
 $logs=phonehub_client_log_filters(['q'=>'abc','search_by'=>'username','page'=>'21']);
-if ($logs['where']!==" WHERE u.username LIKE ? ESCAPE '!'" ||
+if ($logs['where']!==" WHERE COALESCE(u.username,dc.username,CONCAT('历史客户 #',l.user_id)) LIKE ? ESCAPE '!'" ||
     $logs['params']!==['%abc%'] || $logs['page']!==21)
     throw new RuntimeException('username-only client log filter invalid');
 $logs=phonehub_client_log_filters(['q'=>['malicious'],'search_by'=>['error'],'page'=>['1']]);
