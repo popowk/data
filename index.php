@@ -87,6 +87,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ((int)sql('SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=?',[$id])->fetchColumn()>0) throw new RuntimeException('请先将客户移出此分组');
                 $closed=sql('UPDATE phonehub_registration_settings SET enabled=0,group_id=NULL WHERE id=1 AND group_id=?',[$id])->rowCount();
                 if($closed) audit('registration_auto_close','group='.$id);
+                $affected=sql("SELECT a.id FROM phonehub_announcements a WHERE a.scope='group'
+                    AND (a.group_id=? OR EXISTS(SELECT 1 FROM phonehub_announcement_groups ag WHERE ag.announcement_id=a.id AND ag.group_id=?))
+                    ORDER BY a.id FOR UPDATE",[$id,$id])->fetchAll(PDO::FETCH_COLUMN);
+                sql('DELETE FROM phonehub_announcement_groups WHERE group_id=?',[$id]);
+                foreach($affected as $announcementId) {
+                    $next=sql('SELECT MIN(ag.group_id) FROM phonehub_announcement_groups ag JOIN phonehub_groups g ON g.id=ag.group_id WHERE ag.announcement_id=?',[$announcementId])->fetchColumn();
+                    sql("UPDATE phonehub_announcements SET group_id=?,enabled=IF(? IS NULL,0,enabled),revision=revision+1,updated_at=UTC_TIMESTAMP() WHERE id=? AND scope='group'",
+                        [$next,$next,$announcementId]);
+                }
                 sql('DELETE FROM phonehub_groups WHERE id=?',[$id]);
                 audit('group_delete',(string)$id);
                 db()->commit();
@@ -166,6 +175,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 : '';
             $newPasswordHash=$creating?password_hash_safe($newPassword):'';
             db()->beginTransaction();
+            if ($group && !sql('SELECT id FROM phonehub_groups WHERE id=? FOR UPDATE',[$group])->fetch())
+                throw new RuntimeException('分组不存在');
             $historyBefore=[];
             if ($id) {
                 $old=sql('SELECT username,enabled,device_limit FROM phonehub_users WHERE id=? FOR UPDATE',[$id])->fetch();
@@ -335,7 +346,7 @@ if ($view==='account_history' && ($_GET['export']??'')==='csv') {
     require_global_admin();
     $customerId=filter_var($_GET['user_id']??null,FILTER_VALIDATE_INT);
     if(!is_int($customerId) || $customerId<1 ||
-       !(int)sql('SELECT COUNT(*) FROM phonehub_users WHERE id=?',[$customerId])->fetchColumn()) {
+       !phonehub_history_customer($customerId)) {
         http_response_code(404);exit('客户记录不存在');
     }
     header('Content-Type: text/csv; charset=UTF-8');
@@ -356,7 +367,7 @@ if ($view==='account_history' && ($_GET['export']??'')==='csv') {
     $csvWrite(['记录ID','北京时间','操作管理员','操作类型','变更字段','修改前','修改后']);
     $labels=phonehub_account_history_fields();
     $types=['create'=>'创建客户','client_register'=>'客户端注册','update'=>'编辑授权',
-        'group_bulk'=>'分组批量修改','password_reset'=>'密码重置'];
+        'group_bulk'=>'分组批量修改','account_bulk'=>'客户批量管理','delete'=>'删除客户','password_reset'=>'密码重置'];
     $beforeId=PHP_INT_MAX;
     do {
         $events=sql('SELECT id,source,actor_name,created_at,changes_json
@@ -368,7 +379,7 @@ if ($view==='account_history' && ($_GET['export']??'')==='csv') {
                 $event['actor_name'],$types[$event['source']]??$event['source']];
             $changes=json_decode((string)$event['changes_json'],true);
             if(!is_array($changes) || !$changes) {
-                $csvWrite(array_merge($prefix,['密码重置（不记录凭据）','','']));
+                $csvWrite(array_merge($prefix,[$event['source']==='delete'?'客户已删除':'密码重置（不记录凭据）','','']));
                 continue;
             }
             foreach($changes as $field=>$change) {
@@ -548,7 +559,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
       '', '&', PHP_QUERY_RFC3986);
 };
 ?>
-<div class="card"><div class="card-head"><h2>客户列表</h2><span class="count">匹配 <?=$accountTotal?> 位 · 第 <?=$accountPage?> / <?=$accountPages?> 页（每页 30 位）</span></div>
+<div class="card"><div class="card-head"><h2>客户列表</h2><?php if(phonehub_role_can_view($adminRole,'account_history')): ?><a class="small-link" href="?view=account_history">已删除客户</a><?php endif ?><span class="count">匹配 <?=$accountTotal?> 位 · 第 <?=$accountPage?> / <?=$accountPages?> 页（每页 30 位）</span></div>
 <div class="table-scroll"><table><thead><tr><th>客户账号</th><th>客户套餐</th><th>分组</th><th>电脑名额</th><th>手机额度</th><th>最后活跃（北京时间）</th><th>授权截止（北京时间）</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
 <?php foreach($accounts as $a): $payload=['id'=>(int)$a['id'],'username'=>$a['username'],'group_id'=>(int)$a['group_id'],'device_limit'=>(int)$a['device_limit'],'mobile_limit'=>(int)$a['mobile_limit'],'opening_plan_code'=>$a['opening_plan_code']??null,'license_until'=>utc_to_input($a['license_until']),'entitlements'=>json_decode((string)$a['entitlements'],true)?:[],'notes'=>$a['notes'],'enabled'=>(bool)$a['enabled'],'ai_enabled'=>(bool)$a['ai_enabled'],'allow_client_ai_key'=>(bool)$a['allow_client_ai_key'],'ai_daily_limit'=>(int)$a['ai_daily_limit']]; ?>
 <tr><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><?=h(implode('、',array_map(static fn($x)=>['douyin'=>'抖音','xiaohongshu'=>'小红书','mcp'=>'MCP','skill'=>'Skill','mcp-codex'=>'Codex MCP','mcp-harness'=>'DeepSeek Harness MCP'][$x]??$x,json_decode((string)$a['entitlements'],true)?:[])))?></td>
@@ -619,11 +630,27 @@ require_once __DIR__.'/app/features.php';
 history_cleanup_admin_view();
 if($adminRole==='owner') backup_admin_view(true);
 ?>
+<?php elseif($view==='account_history' && !isset($_GET['user_id'])):
+phonehub_require_view('account_history');
+$archiveQ=phonehub_admin_search_text($_GET['q']??null,64);
+$archiveWhere=$archiveQ!==''?" WHERE username LIKE ? ESCAPE '!'":'';
+$archiveParams=$archiveQ!==''?[phonehub_admin_like($archiveQ)]:[];
+$archiveTotal=(int)sql('SELECT COUNT(*) FROM phonehub_deleted_customers'.$archiveWhere,$archiveParams)->fetchColumn();
+$archivePages=max(1,(int)ceil($archiveTotal/30));$archivePage=min($archivePages,phonehub_admin_page($_GET['page']??1));
+$archiveRows=sql('SELECT user_id,username,deleted_at FROM phonehub_deleted_customers'.$archiveWhere.' ORDER BY user_id DESC LIMIT 30 OFFSET '.(($archivePage-1)*30),$archiveParams)->fetchAll();
+$archiveLink=static fn($page)=>'index.php?'.http_build_query(['view'=>'account_history','q'=>$archiveQ,'page'=>$page]);
+?>
+<div class="page-title"><div><h1>已删除客户</h1></div><a class="btn" href="?view=accounts">返回客户列表</a></div>
+<div class="card"><form class="inline-form" method="get"><input type="hidden" name="view" value="account_history"><input name="q" value="<?=h($archiveQ)?>" placeholder="搜索原客户账号"><button class="btn">查询</button></form>
+<div class="table-scroll"><table><thead><tr><th>原账号</th><th>删除时间</th><th>历史记录</th></tr></thead><tbody>
+<?php foreach($archiveRows as $row): ?><tr><td><?=h($row['username'])?> #<?=(int)$row['user_id']?></td><td><?=h(utc_to_cn($row['deleted_at']))?></td><td><a class="small-link" href="?view=account_history&amp;user_id=<?=(int)$row['user_id']?>">授权明细</a> · <a class="small-link" href="?view=client_logs&amp;search_by=username&amp;q=<?=h(rawurlencode($row['username']))?>">运行日志</a></td></tr><?php endforeach ?>
+<?php if(!$archiveRows): ?><tr><td colspan="3">暂无删除档案</td></tr><?php endif ?></tbody></table></div>
+<nav class="account-pagination"><?php if($archivePage>1): ?><a class="btn" href="<?=h($archiveLink($archivePage-1))?>">上一页</a><?php endif ?><span><?=$archivePage?> / <?=$archivePages?></span><?php if($archivePage<$archivePages): ?><a class="btn" href="<?=h($archiveLink($archivePage+1))?>">下一页</a><?php endif ?></nav></div>
 <?php elseif($view==='account_history'):
 phonehub_require_view('account_history');
 $historyUserId=filter_var($_GET['user_id']??null,FILTER_VALIDATE_INT);
 if(!is_int($historyUserId) || $historyUserId<1) {http_response_code(404);exit('客户记录不存在');}
-$historyUser=sql('SELECT id,username FROM phonehub_users WHERE id=?',[$historyUserId])->fetch();
+$historyUser=phonehub_history_customer($historyUserId);
 if(!$historyUser) {http_response_code(404);exit('客户记录不存在');}
 $historyBefore=max(0,(int)($_GET['before']??0));
 $historyParams=[$historyUserId];
@@ -638,12 +665,12 @@ $historyNext=$historyEvents?(int)$historyEvents[count($historyEvents)-1]['id']:0
 $historyLink=static fn(int $id): string=>'index.php?'.http_build_query([
     'view'=>'account_history','user_id'=>$historyUserId,'before'=>$id]);
 $historySources=['create'=>'创建客户','client_register'=>'客户端注册','update'=>'编辑授权',
-  'group_bulk'=>'分组批量修改','password_reset'=>'密码重置'];
+  'group_bulk'=>'分组批量修改','account_bulk'=>'客户批量管理','delete'=>'删除客户','password_reset'=>'密码重置'];
 $historyLabels=phonehub_account_history_fields();
 ?>
 <div class="page-title"><div>
   <h1>客户授权变更明细</h1>
-  <p><?=h($historyUser['username'])?> · 客户 ID #<?=(int)$historyUserId?> · 每页最多 25 条事件</p>
+  <p><?=h($historyUser['username'])?><?=$historyUser['deleted']?'（已删除）':''?> · 客户 ID #<?=(int)$historyUserId?> · 每页最多 25 条事件</p>
 </div><div class="editor-actions"><a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>'account_history','user_id'=>$historyUserId,'export'=>'csv']))?>">导出 CSV</a><a class="btn" href="index.php?view=accounts">返回客户列表</a></div></div>
 <div class="card"><p class="muted">记录 v0.5.32 及之后的授权变更；密码、密钥和备注内容不会保存。</p>
   <?php if(!$historyEvents): ?><p class="footnote">暂无可查询的授权变更记录。</p><?php endif ?>
@@ -659,7 +686,7 @@ $historyLabels=phonehub_account_history_fields();
     <?php if(!$changes): ?>
       <tr><td><b><?=h(utc_to_cn($event['created_at']))?></b>
         <div class="muted"><?=h($event['actor_name'])?> · <?=h($historySources[$event['source']]??$event['source'])?></div></td>
-        <td colspan="3">密码已重置；不记录密码、密码哈希或密钥。</td></tr>
+        <td colspan="3"><?=$event['source']==='delete'?'客户已删除；历史授权记录保留。':'密码已重置；不记录密码、密码哈希或密钥。'?></td></tr>
     <?php else: ?>
       <?php foreach($changes as $field=>$delta):
         $redacted=$field==='notes' && is_array($delta) && !empty($delta['redacted']);

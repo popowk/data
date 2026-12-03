@@ -89,7 +89,9 @@ function api_store_logs(array $records,int $userId,string $device): never {
     global $pdo;
     $pdo->beginTransaction();
     try {
-        client_sql('SELECT id FROM phonehub_users WHERE id=? FOR UPDATE',[$userId])->fetch();
+        if (!client_sql('SELECT id FROM phonehub_users WHERE id=? FOR UPDATE',[$userId])->fetch()) {
+            $pdo->rollBack();api_problem('SESSION_INVALID','客户已删除',401);
+        }
         $used=(int)client_sql('SELECT COUNT(*) FROM phonehub_client_logs WHERE user_id=? AND created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)',[$userId])->fetchColumn();
         if ($used+count($clean)>1000) {
             $pdo->rollBack();

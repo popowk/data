@@ -44,6 +44,21 @@ function account_delete(int $userId,string $confirmedName): array {
         $target=sql('SELECT id,username FROM phonehub_users WHERE id=? FOR UPDATE',[$userId])->fetch();
         if (!$target || !hash_equals((string)$target['username'],$confirmedName))
             throw new RuntimeException('客户不存在或账号已变更，请刷新后重新确认');
+        // Promote only still-active legacy bans before removing device bindings.
+        $blocked=sql("SELECT DISTINCT d.phone_id FROM phonehub_mobile_devices d
+          JOIN phonehub_mobile_blacklist b ON b.enabled=1 AND
+          ((b.identifier_type='imei_hash' AND b.identifier_hash=d.imei_hash) OR
+           (b.identifier_type='phone_hash' AND b.identifier_hash=d.phone_number_hash))
+          WHERE d.user_id=? ORDER BY d.phone_id",[$userId])->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($blocked as $phone) {
+            sql("INSERT INTO phonehub_mobile_blacklist(identifier_type,identifier_hash,reason,enabled,created_by)
+                VALUES('phone_id',?,'删除客户时保留历史设备禁令',1,?)
+                ON DUPLICATE KEY UPDATE enabled=1",[$phone,admin_id()]);
+            audit('preserve_legacy_device_ban','phone='.substr($phone,0,12));
+        }
+        sql('INSERT INTO phonehub_deleted_customers(user_id,username,deleted_at) VALUES(?,?,UTC_TIMESTAMP())',
+            [$userId,$target['username']]);
+        phonehub_account_history_record($userId,'delete',[],[]);
         $sessions=sql('DELETE FROM phonehub_sessions WHERE user_id=?',[$userId])->rowCount();
         $mobiles=sql('DELETE FROM phonehub_mobile_devices WHERE user_id=?',[$userId])->rowCount();
         sql('DELETE FROM phonehub_user_meta WHERE user_id=?',[$userId]);

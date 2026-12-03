@@ -22,13 +22,13 @@ function phonehub_client_log_filters(array $query): array {
     if ($q!=='') {
         $like=phonehub_admin_like($q);
         if ($mode==='username') {
-            $conditions[]="u.username LIKE ? ESCAPE '!'";
+            $conditions[]="COALESCE(u.username,dc.username,CONCAT('历史客户 #',l.user_id)) LIKE ? ESCAPE '!'";
             $params[]=$like;
         } elseif ($mode==='error') {
             $conditions[]="(l.message LIKE ? ESCAPE '!' OR l.event LIKE ? ESCAPE '!')";
             array_push($params,$like,$like);
         } else {
-            $conditions[]="(u.username LIKE ? ESCAPE '!' OR (l.level='error' AND (l.message LIKE ? ESCAPE '!' OR l.event LIKE ? ESCAPE '!')))";
+            $conditions[]="(COALESCE(u.username,dc.username,CONCAT('历史客户 #',l.user_id)) LIKE ? ESCAPE '!' OR (l.level='error' AND (l.message LIKE ? ESCAPE '!' OR l.event LIKE ? ESCAPE '!')))";
             array_push($params,$like,$like,$like);
         }
     }
@@ -923,7 +923,7 @@ function feature_view(string $view,bool $embedded=false): void {
 
     } elseif($view==='client_logs') {
         $filters=phonehub_client_log_filters($_GET);
-        $from=' FROM phonehub_client_logs l JOIN phonehub_users u ON u.id=l.user_id';
+        $from=' FROM phonehub_client_logs l LEFT JOIN phonehub_users u ON u.id=l.user_id LEFT JOIN phonehub_deleted_customers dc ON dc.user_id=l.user_id';
         $where=$filters['where'];
         $params=$filters['params'];
         $total=(int)sql('SELECT COUNT(*)'.$from.$where,$params)->fetchColumn();
@@ -931,9 +931,9 @@ function feature_view(string $view,bool $embedded=false): void {
         $page=min($filters['page'],$pages);
         $offset=($page-1)*50;
         $ids=phonehub_admin_page_ids('l.id',$from.$where,50,$offset);
-        $logs=sql('SELECT l.level,l.event,l.message,l.created_at,u.username FROM '.$ids.
+        $logs=sql('SELECT l.level,l.event,l.message,l.created_at,COALESCE(u.username,dc.username,CONCAT("历史客户 #",l.user_id)) AS username FROM '.$ids.
             ' JOIN phonehub_client_logs l ON l.id=page_ids.page_id
-              JOIN phonehub_users u ON u.id=l.user_id ORDER BY l.id DESC',$params)->fetchAll();
+              LEFT JOIN phonehub_users u ON u.id=l.user_id LEFT JOIN phonehub_deleted_customers dc ON dc.user_id=l.user_id ORDER BY l.id DESC',$params)->fetchAll();
         $pageLink=static function(int $number) use ($filters): string {
             return 'index.php?'.http_build_query([
                 'view'=>'client_logs','q'=>$filters['q'],'search_by'=>$filters['search_by'],
