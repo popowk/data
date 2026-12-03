@@ -670,7 +670,7 @@ function phonehub_role_can_action(string $role,string $action): bool {
         'mobile_blacklist','mobile_unblacklist','plan_save','plan_toggle'
     ]);
     $global=array_merge($staff,[
-        'group_create','group_delete','group_bulk','group_bulk_preview',
+        'account_delete','group_create','group_rename','group_delete','group_bulk','group_bulk_preview',
         'group_bulk_job_step','group_bulk_job_status','group_bulk_job_cancel',
         'release_publish','release_toggle','package_publish','package_toggle',
         'scrcpy_url_save','main_program_url_save','ai_settings_save','cloud_features_save',

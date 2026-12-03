@@ -50,6 +50,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             audit('group_create',$name);
             json_response(['ok'=>true,'message'=>'分组已创建']);
         }
+        if ($action === 'group_rename') {
+            $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT);
+            $raw=$_POST['name']??null;
+            if (!is_int($id) || $id<1 || !is_string($raw) || !preg_match('//u',$raw))
+                throw new RuntimeException('分组参数无效');
+            $name=trim($raw);
+            if ($name==='' || utf8_length($name)>100 || preg_match('/[\x00-\x1F\x7F]/',$name))
+                throw new RuntimeException('请输入 1–100 字的有效分组名称');
+            $pdo=db();$pdo->beginTransaction();
+            try {
+                $old=sql('SELECT name FROM phonehub_groups WHERE id=? FOR UPDATE',[$id])->fetch();
+                if (!$old) throw new RuntimeException('分组不存在');
+                if ((string)$old['name']!==$name) {
+                    if (sql('SELECT id FROM phonehub_groups WHERE name=? AND id<>?',[$name,$id])->fetch())
+                        throw new RuntimeException('分组名称已存在');
+                    try { sql('UPDATE phonehub_groups SET name=? WHERE id=?',[$name,$id]); }
+                    catch(PDOException $e) {
+                        if ((string)$e->getCode()==='23000') throw new RuntimeException('分组名称已存在');
+                        throw $e;
+                    }
+                    audit('group_rename','id='.$id.' '.$old['name'].' -> '.$name);
+                }
+                $pdo->commit();
+            } catch(Throwable $e) {if ($pdo->inTransaction()) $pdo->rollBack();throw $e;}
+            json_response(['ok'=>true,'message'=>'分组名称已保存']);
+        }
         if ($action === 'group_delete') {
             $id=(int)($_POST['id'] ?? 0);
             if ($id<1) throw new RuntimeException('分组无效');
@@ -181,6 +207,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 audit('account_plan_change',$name.' '.($previousPlan??'legacy').' -> '.$openingPlan);
             db()->commit();
             json_response(array_merge(['ok'=>true,'message'=>'授权已保存','id'=>$id],$creating?['password'=>$newPassword,'username'=>$name]:[]));
+        }
+        if ($action==='account_delete') {
+            $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT);
+            $confirmedName=$_POST['confirm_username']??null;
+            if (!is_int($id) || $id<1 || !is_string($confirmedName))
+                throw new RuntimeException('请确认要删除的客户账号');
+            if (!function_exists('account_delete'))
+                throw new RuntimeException('客户管理模块缺失；请在系统更新中补齐 app/accounts.php');
+            $result=account_delete($id,$confirmedName);
+            json_response(['ok'=>true,'message'=>'客户已删除，电脑会话及手机绑定已清理']+$result);
         }
         if ($action === 'reset_sessions') {
             $id=(int)($_POST['id'] ?? 0);
@@ -520,6 +556,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <button class="small-link" data-edit="<?=h(json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP|JSON_HEX_TAG))?>">编辑</button>
 <button class="small-link" data-action="reset-account-password" data-id="<?=(int)$a['id']?>">重置密码</button>
 <button class="small-link" data-action="revoke-account" data-id="<?=(int)$a['id']?>">踢下线</button>
+<?php if(phonehub_role_can_action($adminRole,'account_delete')): ?><button class="small-link danger-action" data-action="delete-account" data-id="<?=(int)$a['id']?>" data-label="<?=h($a['username'])?>">删除</button><?php endif ?>
 <?php if(in_array($adminRole,['owner','global'],true)): ?><a class="small-link" href="<?=h('index.php?'.http_build_query(['view'=>'account_history','user_id'=>(int)$a['id']]))?>">变更明细</a><?php endif ?>
 </td><?php endif ?></tr><?php endforeach ?>
 <?php if (!$accounts): ?><tr><td colspan="<?=phonehub_role_can_action($adminRole,'account_save')?10:9?>" class="empty-result">没有符合条件的客户，请调整筛选条件。</td></tr><?php endif ?>
@@ -531,7 +568,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 </nav></div>
 <?php elseif($view==='groups'): ?>
 <div class="page-title"><div><h1>客户分组</h1></div><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="btn primary" href="#group-bulk">批量配置授权</a><?php endif ?></div><?php if(phonehub_role_can_action($adminRole,'group_create')): ?><div class="card"><div class="card-head"><h2>新建分组</h2></div><form class="inline-form" data-ajax="group_create"><input type="hidden" name="action" value="group_create"><input name="name" placeholder="例如：代理商A / 企业客户" maxlength="100" required><button class="btn primary">创建分组</button></form></div><?php endif ?>
-<div class="card" id="group-list"><div class="card-head"><h2>已创建分组</h2></div><div class="table-scroll"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
+<div class="card" id="group-list"><div class="card-head"><h2>已创建分组</h2></div><div class="table-scroll"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
 <?php if(phonehub_role_can_view($adminRole,'group_bulk')): require_once __DIR__.'/app/features.php'; feature_view('group_bulk',true); endif; ?>
 <?php elseif($view==='plans'): require_once __DIR__.'/app/features.php'; plan_admin_view(); ?>
 <?php elseif($view==='packages'): require_once __DIR__.'/app/release_admin.php'; ?>
