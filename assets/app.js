@@ -22,7 +22,7 @@
     const dismiss=()=>{
       overlay.remove();
       if(previousFocus?.isConnected)previousFocus.focus();
-      else document.querySelector('#content h1')?.focus();
+      else {const heading=document.querySelector('#content h1');if(heading){heading.tabIndex=-1;heading.focus();}}
     };
     close.addEventListener('click',dismiss);
     dialog.addEventListener('keydown',event=>{

@@ -504,7 +504,7 @@ $nav=[
   <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;activity=inactive30"><span>超过 30 天未活跃</span><strong><?=(int)$activitySummary['inactive30']?></strong><small>不含从未登录</small></a>
   <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;activity=never"><span>从未记录活跃</span><strong><?=(int)$activitySummary['never_active']?></strong><small>首次登录或心跳后开始统计</small></a>
 </div></div>
-<div class="card"><div class="card-head"><h2>最近客户</h2><a href="?view=accounts">查看全部</a></div><div class="table-scroll"><table><thead><tr><th>客户账号</th><th>分组</th><th>电脑名额</th><th>最后活跃</th><th>授权期限</th><th>状态</th></tr></thead><tbody><?php foreach (array_slice($accounts,0,8) as $a): ?><tr><td><b><?=h($a['username'])?></b></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td></tr><?php endforeach ?></tbody></table></div></div>
+<div class="card"><div class="card-head"><h2>最近客户</h2><a href="?view=accounts">查看全部</a></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户账号</th><th>分组</th><th>电脑名额</th><th>最后活跃</th><th>授权期限</th><th>状态</th></tr></thead><tbody><?php foreach (array_slice($accounts,0,8) as $a): ?><tr><td><b><?=h($a['username'])?></b></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td></tr><?php endforeach ?></tbody></table></div></div>
 <?php elseif ($view==='accounts'): ?>
 <div class="page-title"><div><h1>客户授权</h1></div><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><button class="btn primary" data-action="new-account">+ 创建客户</button><?php else: ?><span class="muted">只读查看，不允许修改授权</span><?php endif ?></div>
 <?php if(phonehub_role_can_action($adminRole,'account_save')): ?>
@@ -512,12 +512,12 @@ $nav=[
 <form data-ajax="account_save"><input name="action" type="hidden" value="account_save"><input name="id" type="hidden" value="0">
 <div class="form-grid">
 <div class="field span2" id="opening-plan-field"><label for="opening-plan">客户套餐（创建后可修改）</label><select id="opening-plan" name="opening_plan" required><option value="">请选择客户套餐</option><?php foreach(phonehub_opening_plans(false) as $code=>$plan): ?><option value="<?=h($code)?>" data-pc="<?=(int)$plan['device_limit']?>" data-mobile="<?=(int)$plan['mobile_limit']?>" data-enabled="<?=(int)$plan['enabled']?>" <?=$plan['enabled']?'':'disabled'?>><?=h($plan['label'])?><?=$plan['enabled']?'':'（已停用）'?> · <?=(int)$plan['device_limit']?> 台电脑 / <?=(int)$plan['mobile_limit']?> 台手机</option><?php endforeach ?><option value="custom">自定义授权额度</option></select><span class="footnote">切换套餐将更新电脑与手机额度，其他权限不变。</span></div>
-<div class="field"><label>客户账号</label><input name="username" required minlength="3" maxlength="64"></div>
+<div class="field"><label for="account-username">客户账号</label><input id="account-username" name="username" required minlength="3" maxlength="64"></div>
 <div class="field" id="customer-create-password-field"><label for="customer-create-password">初始密码</label>
 <input id="customer-create-password" name="password" type="password" autocomplete="new-password"
   minlength="9" maxlength="128" placeholder="留空自动生成，或输入至少 9 位且不含中文的密码">
-<span class="footnote">留空自动生成；已有客户请使用“重置密码”。</span></div>
-<div class="field"><label>客户分组</label><select name="group_id"><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select></div>
+</div>
+<div class="field"><label for="account-group">客户分组</label><select id="account-group" name="group_id"><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select></div>
 <div class="field"><label>到期时间（留空永久，北京时间）</label><input name="license_until" type="datetime-local" step="1"></div>
 <div class="field"><label>电脑授权名额（1–100）</label><input name="device_limit" type="number" min="1" max="100" value="3"></div>
 <div class="field"><label>安卓手机名额（0 表示禁止绑定）</label><input name="mobile_limit" type="number" min="0" max="1000" value="1"></div>
@@ -571,7 +571,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <select name="operation" aria-label="批量操作"><option value="disable">批量停用</option><option value="enable">批量启用</option><option value="move">移动分组</option></select>
 <select name="group_id" aria-label="目标分组" disabled><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select>
 <button class="btn" type="submit">执行所选客户</button></form><?php endif ?>
-<div class="table-scroll"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-account-select-all aria-label="选择本页全部客户"></th><?php endif ?><th>客户账号</th><th>客户套餐</th><th>分组</th><th>电脑名额</th><th>手机额度</th><th>最后活跃（北京时间）</th><th>授权截止（北京时间）</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
+<div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-account-select-all aria-label="选择本页全部客户"></th><?php endif ?><th>客户账号</th><th>客户套餐</th><th>分组</th><th>电脑名额</th><th>手机额度</th><th>最后活跃（北京时间）</th><th>授权截止（北京时间）</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
 <?php foreach($accounts as $a): $payload=['id'=>(int)$a['id'],'username'=>$a['username'],'group_id'=>(int)$a['group_id'],'device_limit'=>(int)$a['device_limit'],'mobile_limit'=>(int)$a['mobile_limit'],'opening_plan_code'=>$a['opening_plan_code']??null,'license_until'=>utc_to_input($a['license_until']),'entitlements'=>json_decode((string)$a['entitlements'],true)?:[],'notes'=>$a['notes'],'enabled'=>(bool)$a['enabled'],'ai_enabled'=>(bool)$a['ai_enabled'],'allow_client_ai_key'=>(bool)$a['allow_client_ai_key'],'ai_daily_limit'=>(int)$a['ai_daily_limit']]; ?>
 <tr><?php if($canBulk): ?><td><input type="checkbox" form="customer-bulk-form" name="ids[]" value="<?=(int)$a['id']?>" aria-label="选择 <?=h($a['username'])?>"></td><?php endif ?><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><?=h(implode('、',array_map(static fn($x)=>['douyin'=>'抖音','xiaohongshu'=>'小红书','mcp'=>'MCP','skill'=>'Skill','mcp-codex'=>'Codex MCP','mcp-harness'=>'DeepSeek Harness MCP'][$x]??$x,json_decode((string)$a['entitlements'],true)?:[])))?></td>
 <td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><td class="actions">
@@ -590,7 +590,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 </nav></div>
 <?php elseif($view==='groups'): ?>
 <div class="page-title"><div><h1>客户分组</h1></div><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="btn primary" href="#group-bulk">批量配置授权</a><?php endif ?></div><?php if(phonehub_role_can_action($adminRole,'group_create')): ?><div class="card"><form class="inline-form" data-ajax="group_create"><input type="hidden" name="action" value="group_create"><input name="name" aria-label="新建分组名称" placeholder="新建分组名称" maxlength="100" required><button class="btn primary">创建分组</button></form></div><?php endif ?>
-<div class="card" id="group-list"><div class="card-head"><h2>已创建分组</h2></div><div class="table-scroll"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
+<div class="card" id="group-list"><div class="card-head"><h2>已创建分组</h2></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
 <?php if(phonehub_role_can_view($adminRole,'group_bulk')): require_once __DIR__.'/app/features.php'; feature_view('group_bulk',true); endif; ?>
 <?php elseif($view==='plans'): require_once __DIR__.'/app/features.php'; plan_admin_view(); ?>
 <?php elseif($view==='packages'): require_once __DIR__.'/app/release_admin.php'; ?>
@@ -653,7 +653,7 @@ $archiveLink=static fn($page)=>'index.php?'.http_build_query(['view'=>'account_h
 ?>
 <div class="page-title"><div><h1>已删除客户</h1></div><a class="btn" href="?view=accounts">返回客户列表</a></div>
 <div class="card"><form class="inline-form" method="get"><input type="hidden" name="view" value="account_history"><input name="q" value="<?=h($archiveQ)?>" placeholder="搜索原客户账号"><button class="btn">查询</button></form>
-<div class="table-scroll"><table><thead><tr><th>原账号</th><th>删除时间</th><th>历史记录</th></tr></thead><tbody>
+<div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>原账号</th><th>删除时间</th><th>历史记录</th></tr></thead><tbody>
 <?php foreach($archiveRows as $row): ?><tr><td><?=h($row['username'])?> #<?=(int)$row['user_id']?></td><td><?=h(utc_to_cn($row['deleted_at']))?></td><td><a class="small-link" href="?view=account_history&amp;user_id=<?=(int)$row['user_id']?>">授权明细</a> · <a class="small-link" href="?view=client_logs&amp;user_id=<?=(int)$row['user_id']?>">运行日志</a></td></tr><?php endforeach ?>
 <?php if(!$archiveRows): ?><tr><td colspan="3">暂无删除档案</td></tr><?php endif ?></tbody></table></div>
 <nav class="account-pagination"><?php if($archivePage>1): ?><a class="btn" href="<?=h($archiveLink($archivePage-1))?>">上一页</a><?php endif ?><span><?=$archivePage?> / <?=$archivePages?></span><?php if($archivePage<$archivePages): ?><a class="btn" href="<?=h($archiveLink($archivePage+1))?>">下一页</a><?php endif ?></nav></div>
@@ -685,7 +685,7 @@ $historyLabels=phonehub_account_history_fields();
 </div><div class="editor-actions"><a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>'account_history','user_id'=>$historyUserId,'export'=>'csv']))?>">导出 CSV</a><a class="btn" href="index.php?view=accounts">返回客户列表</a></div></div>
 <div class="card"><p class="muted">记录 v0.5.32 及之后的授权变更；密码、密钥和备注内容不会保存。</p>
   <?php if(!$historyEvents): ?><p class="footnote">暂无可查询的授权变更记录。</p><?php endif ?>
-  <div class="table-scroll"><table class="account-history-table"><thead>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table class="account-history-table"><thead>
   <tr><th>时间（北京时间）/ 操作者</th><th>变更字段</th><th>修改前</th><th>修改后</th></tr>
   </thead><tbody>
   <?php foreach($historyEvents as $event):
@@ -756,7 +756,7 @@ $auditPageLink=static fn(int $id):string=>'index.php?'.http_build_query([
 <?php if($auditQ!==''): ?><a class="btn" href="?view=audit">清除筛选</a><?php endif ?>
 </form>
 <p class="footnote">旧记录可能只有概要，无法还原字段差异。</p>
-<div class="table-scroll"><table><thead><tr><th>时间（北京时间）</th><th>管理员</th><th>操作</th><th>目标</th><th>IP</th></tr></thead><tbody><?php foreach($audits as $a): ?><tr><td><?=h(utc_to_cn($a['created_at']))?></td><td><?=h($a['username'])?></td><td><?=h($a['action'])?></td><td><?=h($a['target'])?></td><td><?=h($a['ip'])?></td></tr><?php endforeach ?></tbody></table></div><?php if($hasOlder && $nextBefore>0): ?><div class="editor-actions"><a class="btn" href="<?=h($auditPageLink($nextBefore))?>">更早记录</a></div><?php endif ?></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>时间（北京时间）</th><th>管理员</th><th>操作</th><th>目标</th><th>IP</th></tr></thead><tbody><?php foreach($audits as $a): ?><tr><td><?=h(utc_to_cn($a['created_at']))?></td><td><?=h($a['username'])?></td><td><?=h($a['action'])?></td><td><?=h($a['target'])?></td><td><?=h($a['ip'])?></td></tr><?php endforeach ?></tbody></table></div><?php if($hasOlder && $nextBefore>0): ?><div class="editor-actions"><a class="btn" href="<?=h($auditPageLink($nextBefore))?>">更早记录</a></div><?php endif ?></div>
 <?php elseif ($view==='releases'): require __DIR__.'/app/release_admin.php'; release_admin_view(); ?>
 <?php elseif (in_array($view,['admins','devices','client_logs','cloud_features','performance','communications'],true)): require __DIR__.'/app/features.php'; feature_view($view); ?>
 <?php endif ?>

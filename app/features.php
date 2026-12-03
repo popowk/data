@@ -772,7 +772,7 @@ function phonehub_performance_view(): void {
     <div class="card"><div class="card-head"><h2>登录与授权接口性能</h2><span class="count">最近 7 天，最多 3000 条</span></div>
       <details class="help-details" data-refresh-key="perf-help"><summary>采样说明</summary><p class="muted">PHP-FPM 环境变量 <code>PHONEHUB_PERF_SAMPLE_PERCENT=10</code> 启用采样；默认关闭。后台不修改配置。SQL 次数和数据库耗时仅统计受计时的查询，不含所有数据库调用。</p></details>
       <?php if(!$sampleCount): ?><p class="footnote">尚无采样数据。启用采样后登录或请求授权接口，即可显示 P50/P95 与数据库耗时。</p><?php endif ?>
-      <div class="table-scroll"><table><thead><tr><th>接口</th><th>采样数</th><th>4xx/5xx</th><th>PHP P50</th><th>PHP P95</th><th>数据库 P95</th><th>平均 SQL 次数</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>接口</th><th>采样数</th><th>4xx/5xx</th><th>PHP P50</th><th>PHP P95</th><th>数据库 P95</th><th>平均 SQL 次数</th></tr></thead><tbody>
         <?php foreach($stats as $action=>$entry): ?>
         <tr><td><?=h($action)?></td><td><?=(int)$entry['count']?></td><td><?=(int)$entry['failed']?></td>
           <td><?=$percentile($entry['latency'],0.50)?> ms</td><td><?=$formatTail($entry['latency'])?></td>
@@ -783,7 +783,7 @@ function phonehub_performance_view(): void {
       <p class="footnote">采样仅包含 action、状态码、PHP 总耗时、数据库耗时、SQL 数和 UTC 时间；不记录客户账号、电脑 ID、Token、IP、请求正文。P95 至少需要 40 条样本才显示；仍只是近似分位数，不代表全站或客户端总等待。PHP 分段时间有重叠，不能直接相加。</p>
     </div>
     <div class="card"><div class="card-head"><h2>每日采样趋势（UTC）</h2></div>
-      <div class="table-scroll"><table><thead><tr><th>日期</th><th>采样数</th><th>4xx/5xx</th><th>错误占比</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>日期</th><th>采样数</th><th>4xx/5xx</th><th>错误占比</th></tr></thead><tbody>
         <?php foreach($days as $day=>$entry): ?>
         <tr><td><?=h($day)?></td><td><?=(int)$entry['count']?></td><td><?=(int)$entry['errors']?></td>
         <td><?=number_format($entry['errors']/max(1,$entry['count'])*100,1)?>%</td></tr>
@@ -806,7 +806,7 @@ function feature_view(string $view,bool $embedded=false): void {
         <form data-ajax="admin_create" class="inline-form admin-create-form"><input name="action" type="hidden" value="admin_create"><input name="username" placeholder="管理员登录名（3–64 位英文字符）" required minlength="3"><select name="role" aria-label="管理员角色" required><option value="admin">普通管理员</option><option value="global">全局管理员</option></select><button class="btn primary">创建并生成密码</button></form>
         <details class="help-details" data-refresh-key="roles-help"><summary>角色权限说明</summary><p>普通管理员管理客户、设备、套餐和日志；全局管理员还可管理发布与审计。系统安装、签名密钥和管理员权限仅主账号可操作。</p></details></div>
         <?php endif ?>
-        <div class="card"><div class="card-head"><h2>管理员列表</h2></div><div class="table-scroll"><table><thead><tr><th>管理员</th><th>权限</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
+        <div class="card"><div class="card-head"><h2>管理员列表</h2></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>管理员</th><th>权限</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
         <?php foreach($admins as $a): ?><tr><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_role_label((string)$a['role']))?><?= $a['role']==='owner'?'（受保护）':'' ?></td><td><span class="pill <?=(int)$a['enabled']?'ok':'off'?>"><?=(int)$a['enabled']?'正常':'已停用'?></span></td><td><?=h(utc_to_cn($a['created_at']))?></td><td>
         <?php if($a['role']==='owner'): ?><span class="muted">受保护的主账号</span><?php elseif($canManageAdmins): ?>
         <form data-ajax="admin_role_change" class="inline-form" style="display:inline-flex;vertical-align:middle;gap:6px;margin-right:12px">
@@ -890,7 +890,7 @@ function feature_view(string $view,bool $embedded=false): void {
           <p class="footnote">超过 100 人时分批处理（每批最多 40 人）。关闭页面后可手动继续，取消不会撤销已完成的修改。</p>
           <details class="help-details" data-refresh-key="bulk-recovery-help"><summary>恢复与冲突规则</summary><p>同一分组只能运行一个任务；冲突客户会跳过，需重新预览。已完成批次不会重复执行，也不会因取消而自动回滚。</p></details>
           <p id="bulk-job-live" class="muted" role="status" aria-live="polite"></p>
-          <div class="table-scroll"><table><thead><tr><th>任务 / 分组</th><th>创建人</th><th>处理进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>任务 / 分组</th><th>创建人</th><th>处理进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
           <?php foreach($jobs as $job):
             $finished=(int)$job['processed_count']+(int)$job['conflict_count'];
             $active=in_array($job['status'],['pending','running'],true); ?>
@@ -1007,7 +1007,7 @@ function feature_view(string $view,bool $embedded=false): void {
         </div>
         <div class="card">
           <div class="card-head"><h2>日志列表</h2><span class="count">匹配 <?=number_format($total)?> 条 · 每页 50 条</span></div>
-          <div class="table-scroll"><table><thead><tr>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr>
           <th>时间（北京时间）</th><th>客户</th><th>级别</th><th>事件</th><th>内容（最多 2000 字）</th>
           </tr></thead><tbody>
           <?php foreach($logs as $l): ?><tr>
@@ -1197,7 +1197,7 @@ function plan_admin_view(): void {
       </form>
     </div>
     <div class="card"><div class="card-head"><h2>开户套餐</h2><span class="count"><?=count($plans)?> 个</span></div>
-      <div class="table-scroll"><table><thead><tr><th>名称</th><th>模板电脑</th><th>模板手机</th><th>已开户客户</th><th>历史客户当前总额度</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>名称</th><th>模板电脑</th><th>模板手机</th><th>已开户客户</th><th>历史客户当前总额度</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
       <?php foreach($plans as $p):
         $edit=['id'=>(int)$p['id'],'name'=>$p['name'],'device_limit'=>(int)$p['device_limit'],
            'mobile_limit'=>(int)$p['mobile_limit'],'sort_order'=>(int)$p['sort_order']];
@@ -1488,9 +1488,8 @@ function phonehub_communications_view(): void {
         $announcementWhere.=($announcementWhere?' AND ':' WHERE ')."(a.title LIKE ? ESCAPE '!' OR a.content LIKE ? ESCAPE '!')";
         $announcementParams=array_fill(0,2,phonehub_admin_like($announcementQ));
     }
-    $q=$_GET['q']??'';
-    if (!is_string($q) || strlen($q)>400 || !preg_match('//u',$q)) throw new RuntimeException('搜索内容无效，请缩短关键词');
-    $q=trim($q);$page=phonehub_admin_page($_GET['page']??1);
+    $q=phonehub_admin_search_text($_GET['q']??null,100);
+    $page=phonehub_admin_page($_GET['page']??1);
     $source=($_GET['source']??'')==='guest'?'guest':(($_GET['source']??'')==='account'?'account':'all');
     $where=[];$params=[];
     if ($tab==='feedback' && $filter==='pending') $where[]='f.handled_at IS NULL';
@@ -1538,7 +1537,7 @@ function phonehub_communications_view(): void {
           unset($row);
       }
     ?>
-    <div class="card"><h2>新建公告</h2><?php phonehub_announcement_form($groups); ?></div>
+    <div class="card"><details class="help-details" data-refresh-key="new-announcement"><summary>新建公告</summary><?php phonehub_announcement_form($groups); ?></details></div>
     <div class="card"><div class="card-head"><h2>公告列表</h2><span class="count"><?=$total?> 条</span></div>
       <form method="get" class="inline-form"><input type="hidden" name="view" value="communications"><select name="announcement_status" aria-label="公告状态"><option value="active" <?=$announcementFilter==='active'?'selected':''?>>有效公告</option><option value="all" <?=$announcementFilter==='all'?'selected':''?>>全部公告</option></select><input name="announcement_q" value="<?=h($announcementQ)?>" placeholder="搜索公告"><button class="btn">查询</button></form>
       <?php foreach($rows as $a):

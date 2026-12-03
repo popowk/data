@@ -1,0 +1,120 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright-core');
+const {execFileSync,spawn}=require('node:child_process');
+const fs=require('node:fs');
+const path=require('node:path');
+const root=path.resolve(__dirname,'..');
+const config=path.join(root,'storage/config.php');
+const base='http://127.0.0.1:18771';
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function main(){
+  assert.equal(process.env.CI,'true');
+  assert.ok(!fs.existsSync(config));
+  fs.writeFileSync(config,"<?php return ['db_host'=>'127.0.0.1','db_port'=>3306,'db_name'=>'phonehub_ci','db_user'=>'root','db_pass'=>'ci_password'];\n");
+  // All fixtures use the CI database and a dedicated admin.
+  execFileSync('php',['-r','require "app/core.php";sql("INSERT INTO phonehub_admins(username,password_hash,role,enabled) VALUES(?,?,?,1)",["ci_browser_owner",password_hash_safe("CI-browser-only-29!"),"global"]);'],{cwd:root,stdio:'ignore'});
+  const server=spawn('php',['-S','127.0.0.1:18771','-t',root],{cwd:root,stdio:'ignore'});
+  let browser;
+  try{
+    for(let i=0;i<100;i++){try{if((await fetch(base+'/api/phonehub.php?action=health')).ok)break;}catch{} await wait(100);}
+    browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    page.on('pageerror',e=>{console.error('Browser JS error:',e.name);process.exitCode=1;});
+    // Record only step labels, never input values, tokens or response bodies.
+    async function noOverflow(label){
+      const widths=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
+      assert.ok(widths[0]<=widths[1]+2,label+' document overflow '+widths.join('/'));
+      console.log('PASS browser: '+label+' narrow viewport');
+    }
+    const goto=async view=>{await page.goto(base+'/index.php?view='+view);await page.locator('#content').waitFor();};
+    const refreshed=async (action,click)=>{
+      const resp=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/index.php')&&(r.request().postData()||'').includes(action));
+      const reload=page.waitForResponse(r=>r.request().method()==='GET'&&r.url().includes('index.php'));
+      await click();const response=await resp;const j=await response.json();assert.ok(response.ok()&&j.ok,action+' failed');
+      await reload;
+      await page.waitForTimeout(100);return j;
+    };
+    await page.goto(base+'/index.php');
+    await page.getByLabel('管理员账号',{exact:true}).fill('ci_browser_owner');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'login-password');
+    await page.keyboard.type('CI-browser-only-29!');
+    await page.keyboard.press('Enter');
+    await page.locator('#content').waitFor();
+    console.log('PASS browser: keyboard login');
+    await goto('groups');await noOverflow('groups');
+    const groupForm=page.locator('form[data-ajax="group_create"]');
+    await groupForm.getByLabel('新建分组名称').fill('CI Browser Group');
+    await refreshed('group_create',()=>groupForm.getByRole('button',{name:'创建分组'}).click());
+    await page.getByText('CI Browser Group',{exact:true}).waitFor();
+    await goto('accounts');await noOverflow('accounts list');
+    await page.locator('[data-action="new-account"]').click();
+    const accountForm=page.locator('form[data-ajax="account_save"]');
+    await accountForm.locator('[name="opening_plan"]').selectOption('custom');
+    await accountForm.getByLabel('客户账号',{exact:true}).fill('ci_browser_customer');
+    await accountForm.locator('[name="group_id"]').selectOption({label:'CI Browser Group'});
+    await noOverflow('account editor');
+    // Leave password blank to exercise the one-time credential dialog.
+    const saved=await refreshed('account_save',()=>accountForm.getByRole('button',{name:'保存授权'}).click());
+    const modal=page.getByRole('dialog',{name:'随机密码（仅显示一次）'});
+    await modal.waitFor();
+    const close=modal.getByRole('button',{name:'已保存，关闭'});
+    const copy=modal.getByRole('button',{name:'复制密码'});
+    await close.focus();await page.keyboard.press('Tab');assert.equal(await copy.evaluate(el=>document.activeElement===el),true);
+    await page.keyboard.press('Tab');assert.equal(await close.evaluate(el=>document.activeElement===el),true);
+    await page.keyboard.press('Escape');assert.equal(await modal.isVisible(),true);
+    await page.keyboard.press('Enter');await modal.waitFor({state:'detached'});
+    const password=saved.password;
+    assert.equal(typeof password,'string');
+    await page.goto(base+'/index.php?view=accounts&q=ci_browser_customer');
+    const row=page.locator('tr').filter({hasText:'ci_browser_customer'}).first();
+    await row.locator('summary').focus();await page.keyboard.press('Enter');
+    assert.equal(await row.locator('details').evaluate(el=>el.open),true);
+    await row.locator('input[type=checkbox]').check();
+    const bulk=page.locator('#customer-bulk-form');
+    page.once('dialog',d=>d.dismiss());
+    await bulk.getByRole('button',{name:'执行所选客户'}).click();
+    await page.waitForTimeout(100);
+    assert.match(await row.innerText(),/启用/);
+    page.once('dialog',d=>d.accept());
+    await refreshed('account_bulk',()=>bulk.getByRole('button',{name:'执行所选客户'}).click());
+    await page.locator('tr').filter({hasText:'ci_browser_customer'}).getByText('停用',{exact:true}).waitFor();
+    const currentRow=page.locator('tr').filter({hasText:'ci_browser_customer'});
+    await currentRow.locator('input[type=checkbox]').check();
+    await bulk.locator('[name="operation"]').selectOption('enable');
+    page.once('dialog',d=>d.accept());
+    await refreshed('account_bulk',()=>bulk.getByRole('button',{name:'执行所选客户'}).click());
+    await goto('communications');await noOverflow('announcement list');
+    const create=page.locator('details[data-refresh-key="new-announcement"]');
+    await create.locator('summary').focus();await page.keyboard.press('Enter');
+    const announcement=create.locator('form[data-ajax="announcement_save"]');
+    await announcement.locator('[name="title"]').fill('CI browser notice');
+    await announcement.locator('[name="content"]').fill('CI-only content');
+    await announcement.locator('[name="enabled"]').check();
+    await refreshed('announcement_save',()=>announcement.getByRole('button',{name:'保存公告'}).click());
+    await page.getByText(/CI browser notice/).first().waitFor();
+    const device='1a'.repeat(32);
+    const login=await fetch(base+'/api/phonehub.php?action=login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'ci_browser_customer',password,device_id:device})});
+    const auth=await login.json();assert.ok(login.ok&&auth.ok,'fixture client login');
+    const feedback=await fetch(base+'/api/phonehub.php?action=feedback_submit',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+auth.token},body:JSON.stringify({device_id:device,content:'CI browser feedback'})});
+    assert.equal(feedback.status,201);
+    await page.goto(base+'/index.php?view=communications&tab=feedback&q=CI%20browser%20feedback');await noOverflow('feedback');
+    const feedbackRow=page.locator('details').filter({hasText:'CI browser feedback'}).first();
+    await feedbackRow.locator('[name="handled_note"]').fill('CI reviewed');
+    await refreshed('feedback_handle',()=>feedbackRow.locator('form[data-ajax="feedback_handle"] button[type="submit"]').click());
+    await goto('releases');await noOverflow('release and downloads');
+    // Update page itself is real; do not issue an install or probe production in browser test.
+    await page.route('**/index.php',route=>{
+      if(route.request().method()==='POST'&&(route.request().postData()||'').includes('update_check'))
+        return route.abort();
+      return route.continue();
+    });
+    await goto('update');await noOverflow('maintenance');
+    const region=page.locator('.table-scroll[tabindex="0"]').first();
+    if(await region.count()){await region.focus();assert.equal(await region.evaluate(el=>document.activeElement===el),true);}
+    await page.setViewportSize({width:1280,height:900});
+    await goto('accounts');await noOverflow('desktop');
+    console.log('PASS browser: account creation, secret keyboard focus, cancellation, batch enable/disable, announcements, feedback, release/maintenance navigation');
+  }finally{if(browser)await browser.close();server.kill();fs.unlinkSync(config);}
+}
+main().catch(e=>{console.error('Browser smoke failed:',e.message);process.exitCode=1;});

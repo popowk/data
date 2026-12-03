@@ -124,3 +124,10 @@ jobs:
 
       - name: Paired login and first-heartbeat benchmark (isolated loopback TLS)
         run: python3 tests/login-latency-ci.py
+
+      - name: Install pinned browser test dependency
+        run: npm install --prefix /tmp/phonehub-browser --no-save --no-package-lock playwright-core@1.51.1
+      - name: Browser admin workflow at narrow and desktop widths
+        env:
+          NODE_PATH: /tmp/phonehub-browser/node_modules
+        run: node tests/admin-browser-smoke.js
