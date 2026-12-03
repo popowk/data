@@ -592,7 +592,7 @@ bulkRestore=$(bulkPost --data-urlencode 'operation=move' --data-urlencode 'confi
 TEST_RESPONSE="$bulkRestore" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 fixtureLogin=$(curl -fsS -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' -d '{"username":"ci_delete_customer","password":"CI-delete-pass-123","device_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}')
 fixtureToken=$(TEST_RESPONSE="$fixtureLogin" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["token"])')
-peerLogin=$(curl -fsS -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' -d '{"username":"ci_bulk_peer","password":"CI-peer-pass-123","device_id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}')
+peerLogin=$(curl -fsS -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' -d '{"username":"ci_bulk_peer","password":"CI-peer-pass-123","device_id":"9e5f3d219e5f3d219e5f3d219e5f3d219e5f3d219e5f3d219e5f3d219e5f3d21"}')
 peerToken=$(TEST_RESPONSE="$peerLogin" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["token"])')
 wrongDelete=$(curl -sS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_delete' --data-urlencode "id=$fixtureUser" --data-urlencode 'confirm_username=wrong')
 TEST_RESPONSE="$wrongDelete" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
@@ -609,7 +609,7 @@ grep -q 'CI retained log' "$globalHtml"
 curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=account_history&q=ci_delete_customer' -o "$globalHtml"
 grep -q 'ci_delete_customer' "$globalHtml"
 # A new client account must still be unable to bind the formerly banned phone.
-peerBind=$(curl -sS -o "$globalHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=mobile_bind' -H 'Content-Type: application/json' -H "Authorization: Bearer $peerToken" -d '{"device_id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","phone_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}')
+peerBind=$(curl -sS -o "$globalHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=mobile_bind' -H 'Content-Type: application/json' -H "Authorization: Bearer $peerToken" -d '{"device_id":"9e5f3d219e5f3d219e5f3d219e5f3d219e5f3d219e5f3d219e5f3d219e5f3d21","phone_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}')
 test "$peerBind" = 403
 python3 -c 'import sys,json;j=json.load(open(sys.argv[1]));assert j["error_code"]=="DEVICE_BLACKLISTED",j' "$globalHtml"
 curl -fsS -b "$globalCookies" "http://127.0.0.1:18765/index.php?view=client_logs&user_id=$fixtureUser" -o "$globalHtml"
@@ -626,7 +626,7 @@ for group in "$fixtureGroup" "$fixtureOtherGroup"; do
   result=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=group_delete' --data-urlencode "id=$group")
   TEST_RESPONSE="$result" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
   FIXTURE_A="$fixtureAnnouncementId" FIXTURE_G="$group" FIXTURE_OTHER="$fixtureOtherGroup" php -r 'require "app/core.php";$id=(int)getenv("FIXTURE_A");$a=sql("SELECT scope,enabled,group_id FROM phonehub_announcements WHERE id=?",[$id])->fetch();if($a["scope"]!=="group")exit(1);if(getenv("FIXTURE_G")===getenv("FIXTURE_OTHER")){if((int)$a["enabled"]!==0 || $a["group_id"]!==null)exit(2);}else{if((int)$a["enabled"]!==1 || (int)$a["group_id"]!==(int)getenv("FIXTURE_OTHER"))exit(3);}if((int)sql("SELECT COUNT(*) FROM phonehub_announcement_groups WHERE group_id=?",[(int)getenv("FIXTURE_G")])->fetchColumn())exit(4);'
-  visible=$(curl -fsS -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=announcements' -H 'Content-Type: application/json' -H "Authorization: Bearer $peerToken" -d '{"device_id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}')
+  visible=$(curl -fsS -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=announcements' -H 'Content-Type: application/json' -H "Authorization: Bearer $peerToken" -d '{"device_id":"9e5f3d219e5f3d219e5f3d219e5f3d219e5f3d219e5f3d219e5f3d219e5f3d21"}')
   TEST_RESPONSE="$visible" GROUP="$group" OTHER="$fixtureOtherGroup" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and any(x["title"]=="CI group removal" for x in j["announcements"])==(os.environ["GROUP"]!=os.environ["OTHER"]),j'
 done
 peerDeleted=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_delete' --data-urlencode "id=$peerId" --data-urlencode 'confirm_username=ci_bulk_peer')
