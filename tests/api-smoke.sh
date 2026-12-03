@@ -539,7 +539,7 @@ for page in dashboard groups packages releases cloud_features update admins audi
 done
 ordinaryExport=$(curl -sS -b "$normalCookies" -o "$normalHtml" -w '%{http_code}'  'http://127.0.0.1:18765/index.php?view=account_history&user_id=1&export=csv')
 test "$ordinaryExport" = 403
-for action in account_delete group_rename group_create group_bulk_preview group_bulk_job_status group_bulk_job_step group_bulk_job_cancel release_publish release_toggle package_publish package_toggle logs_purge release_delete release_cleanup_preview release_cleanup_apply scrcpy_url_save main_program_url_save history_cleanup_preview history_cleanup_apply admin_create backup_key_generate update_apply cloud_features_save; do
+for action in account_delete account_bulk announcement_delete feedback_delete group_rename group_create group_bulk_preview group_bulk_job_status group_bulk_job_step group_bulk_job_cancel release_publish release_toggle package_publish package_toggle logs_purge release_delete release_cleanup_preview release_cleanup_apply scrcpy_url_save main_program_url_save history_cleanup_preview history_cleanup_apply admin_create backup_key_generate update_apply cloud_features_save; do
   status=$(curl -sS -b "$normalCookies" -o "$normalHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$normalCsrf" --data-urlencode "action=$action")
   test "$status" = 403 || { echo "ordinary POST allowed $action ($status)" >&2; exit 1; }
 done
@@ -563,6 +563,37 @@ grep -q 'data-action="delete-account"' "$globalHtml"
 curl -fsS -b "$normalCookies" 'http://127.0.0.1:18765/index.php?view=accounts&q=ci_delete_customer' -o "$normalHtml"
 if grep -q 'data-action="delete-account"' "$normalHtml"; then echo 'ordinary admin sees delete button' >&2;exit 1;fi
 FIXTURE_USER="$fixtureUser" php -r 'require "app/core.php";$id=(int)getenv("FIXTURE_USER");$hash=hash("sha256","ci-delete-legacy");sql("UPDATE phonehub_mobile_devices SET imei_hash=? WHERE user_id=?",[$hash,$id]);sql("INSERT INTO phonehub_mobile_blacklist(identifier_type,identifier_hash,reason,enabled,created_by) VALUES(?,?,?,1,0)",["imei_hash",$hash,"CI delete legacy"]);sql("INSERT INTO phonehub_client_logs(user_id,device_id,level,event,message) VALUES(?,?,?,?,?)",[$id,str_repeat("b",64),"error","ci_deleted_log","CI retained log"]);'
+# Explicit selection, confirmation and authorization via the admin HTTP entry point.
+bulkPost() {
+  curl -sS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_bulk' --data-urlencode "ids[]=$fixtureUser" "$@"
+}
+peer=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_save' --data-urlencode 'username=ci_bulk_peer' --data-urlencode 'opening_plan=personal' --data-urlencode 'enabled=1' --data-urlencode "group_id=$fixtureGroup" --data-urlencode 'password=CI-peer-pass-123')
+peerId=$(TEST_RESPONSE="$peer" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["id"])')
+curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=accounts&q=ci_delete_customer' -o "$globalHtml"
+grep -q 'id="customer-bulk-form"' "$globalHtml"
+grep -q 'data-account-select-all' "$globalHtml"
+grep -q 'class="account-more"' "$globalHtml"
+curl -fsS -b "$normalCookies" 'http://127.0.0.1:18765/index.php?view=accounts&q=ci_delete_customer' -o "$normalHtml"
+if grep -q 'id="customer-bulk-form"' "$normalHtml"; then exit 1;fi
+bulkMissing=$(bulkPost --data-urlencode 'operation=disable')
+TEST_RESPONSE="$bulkMissing" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+bulkBad=$(bulkPost --data-urlencode 'operation=disable' --data-urlencode 'confirmed=1' --data-urlencode 'ids[]=999999999')
+TEST_RESPONSE="$bulkBad" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+bulkMove=$(bulkPost --data-urlencode "ids[]=$peerId" --data-urlencode 'operation=move' --data-urlencode 'confirmed=1' --data-urlencode "group_id=$fixtureOtherGroup")
+TEST_RESPONSE="$bulkMove" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["changed"]==2,j'
+FIXTURE_USER="$fixtureUser" FIXTURE_OTHER="$fixtureOtherGroup" php -r 'require "app/core.php";$m=sql("SELECT group_id,mobile_limit FROM phonehub_user_meta WHERE user_id=?",[(int)getenv("FIXTURE_USER")])->fetch();if((int)$m["group_id"]!==(int)getenv("FIXTURE_OTHER") || (int)$m["mobile_limit"]!==1)exit(1);'
+bulkDisable=$(bulkPost --data-urlencode "ids[]=$peerId" --data-urlencode 'operation=disable' --data-urlencode 'confirmed=1')
+TEST_RESPONSE="$bulkDisable" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["changed"]==2 and j["revoked_sessions"]==1,j'
+oldBulkSession=$(curl -sS -o /dev/null -w '%{http_code}' -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=session' -H 'Content-Type: application/json' -H "Authorization: Bearer $fixtureToken" -d '{"device_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}')
+test "$oldBulkSession" = 401
+bulkEnable=$(bulkPost --data-urlencode "ids[]=$peerId" --data-urlencode 'operation=enable' --data-urlencode 'confirmed=1')
+TEST_RESPONSE="$bulkEnable" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["changed"]==2,j'
+bulkRestore=$(bulkPost --data-urlencode 'operation=move' --data-urlencode 'confirmed=1' --data-urlencode "group_id=$fixtureGroup")
+TEST_RESPONSE="$bulkRestore" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+fixtureLogin=$(curl -fsS -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' -d '{"username":"ci_delete_customer","password":"CI-delete-pass-123","device_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}')
+fixtureToken=$(TEST_RESPONSE="$fixtureLogin" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["token"])')
+peerLogin=$(curl -fsS -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=login' -H 'Content-Type: application/json' -d '{"username":"ci_bulk_peer","password":"CI-peer-pass-123","device_id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}')
+peerToken=$(TEST_RESPONSE="$peerLogin" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["token"])')
 wrongDelete=$(curl -sS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_delete' --data-urlencode "id=$fixtureUser" --data-urlencode 'confirm_username=wrong')
 TEST_RESPONSE="$wrongDelete" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 deleteResult=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_delete' --data-urlencode "id=$fixtureUser" --data-urlencode 'confirm_username=ci_delete_customer')
@@ -577,17 +608,81 @@ curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=client_logs
 grep -q 'CI retained log' "$globalHtml"
 curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=account_history&q=ci_delete_customer' -o "$globalHtml"
 grep -q 'ci_delete_customer' "$globalHtml"
+# A new client account must still be unable to bind the formerly banned phone.
+peerBind=$(curl -sS -o "$globalHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=mobile_bind' -H 'Content-Type: application/json' -H "Authorization: Bearer $peerToken" -d '{"device_id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","phone_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}')
+test "$peerBind" = 403
+python3 -c 'import sys,json;j=json.load(open(sys.argv[1]));assert j["error_code"]=="DEVICE_BLACKLISTED",j' "$globalHtml"
+curl -fsS -b "$globalCookies" "http://127.0.0.1:18765/index.php?view=client_logs&user_id=$fixtureUser" -o "$globalHtml"
+grep -q 'CI retained log' "$globalHtml"
 FIXTURE_USER="$fixtureUser" php -r 'require "app/core.php";require "app/mobile.php";if(!mobile_blacklist_match(db(),str_repeat("c",64),null))exit(1);sql("DELETE FROM phonehub_mobile_blacklist WHERE identifier_hash IN (?,?)",[str_repeat("c",64),hash("sha256","ci-delete-legacy")]);sql("DELETE FROM phonehub_client_logs WHERE user_id=?",[(int)getenv("FIXTURE_USER")]);'
 # A group-only announcement must remain group-only after the last target is removed.
 fixtureAnnouncement=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI group removal' --data-urlencode 'content=Group only' --data-urlencode 'scope=group' --data-urlencode "group_ids[]=$fixtureGroup" --data-urlencode "group_ids[]=$fixtureOtherGroup" --data-urlencode 'enabled=1')
 fixtureAnnouncementId=$(TEST_RESPONSE="$fixtureAnnouncement" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["id"])')
 for group in "$fixtureGroup" "$fixtureOtherGroup"; do
+  if [ "$group" = "$fixtureOtherGroup" ]; then
+    movedPeer=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_bulk' --data-urlencode "ids[]=$peerId" --data-urlencode 'operation=move' --data-urlencode 'group_id=0' --data-urlencode 'confirmed=1')
+    TEST_RESPONSE="$movedPeer" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+  fi
   result=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=group_delete' --data-urlencode "id=$group")
   TEST_RESPONSE="$result" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
   FIXTURE_A="$fixtureAnnouncementId" FIXTURE_G="$group" FIXTURE_OTHER="$fixtureOtherGroup" php -r 'require "app/core.php";$id=(int)getenv("FIXTURE_A");$a=sql("SELECT scope,enabled,group_id FROM phonehub_announcements WHERE id=?",[$id])->fetch();if($a["scope"]!=="group")exit(1);if(getenv("FIXTURE_G")===getenv("FIXTURE_OTHER")){if((int)$a["enabled"]!==0 || $a["group_id"]!==null)exit(2);}else{if((int)$a["enabled"]!==1 || (int)$a["group_id"]!==(int)getenv("FIXTURE_OTHER"))exit(3);}if((int)sql("SELECT COUNT(*) FROM phonehub_announcement_groups WHERE group_id=?",[(int)getenv("FIXTURE_G")])->fetchColumn())exit(4);'
+  visible=$(curl -fsS -X POST 'http://127.0.0.1:18765/api/phonehub.php?action=announcements' -H 'Content-Type: application/json' -H "Authorization: Bearer $peerToken" -d '{"device_id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}')
+  TEST_RESPONSE="$visible" GROUP="$group" OTHER="$fixtureOtherGroup" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and any(x["title"]=="CI group removal" for x in j["announcements"])==(os.environ["GROUP"]!=os.environ["OTHER"]),j'
 done
+peerDeleted=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=account_delete' --data-urlencode "id=$peerId" --data-urlencode 'confirm_username=ci_bulk_peer')
+TEST_RESPONSE="$peerDeleted" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 FIXTURE_A="$fixtureAnnouncementId" php -r 'require "app/core.php";sql("DELETE FROM phonehub_announcements WHERE id=?",[(int)getenv("FIXTURE_A")]);'
 FIXTURE_GROUP="$fixtureGroup" FIXTURE_OTHER_GROUP="$fixtureOtherGroup" FIXTURE_USER="$fixtureUser" php -r 'require "app/core.php";$id=(int)getenv("FIXTURE_USER");if(sql("SELECT id FROM phonehub_users WHERE id=?",[$id])->fetch())exit(1);foreach(["phonehub_sessions","phonehub_mobile_devices","phonehub_user_meta"] as $t)if((int)sql("SELECT COUNT(*) FROM ".$t." WHERE user_id=?",[$id])->fetchColumn())exit(2);foreach(["phonehub_package_downloads","phonehub_feedback"] as $t)if((int)sql("SELECT COUNT(*) FROM ".$t." WHERE user_id=?",[$id])->fetchColumn()!==1)exit(3);if(!(int)sql("SELECT COUNT(*) FROM phonehub_admin_audit WHERE action=? AND target=?",["account_delete","id=".$id." username=ci_delete_customer"])->fetchColumn())exit(4);sql("DELETE FROM phonehub_feedback WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_package_downloads WHERE user_id=?",[$id]);sql("DELETE FROM phonehub_groups WHERE id IN (?,?)",[(int)getenv("FIXTURE_GROUP"),(int)getenv("FIXTURE_OTHER_GROUP")]);'
+# Stopped-only announcement deletion, explicit feedback deletion and preview-bound cleanup.
+managePost() {
+  curl -sS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" "$@"
+}
+activeAnnouncement=$(managePost --data-urlencode 'action=announcement_save' --data-urlencode 'title=CI management active' --data-urlencode 'content=CI test' --data-urlencode 'scope=global' --data-urlencode 'enabled=1')
+activeId=$(TEST_RESPONSE="$activeAnnouncement" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["id"])')
+badDelete=$(managePost --data-urlencode 'action=announcement_delete' --data-urlencode "id=$activeId" --data-urlencode 'confirmed=1')
+TEST_RESPONSE="$badDelete" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+managePost --data-urlencode 'action=announcement_toggle' --data-urlencode "id=$activeId" --data-urlencode 'enabled=0' >/dev/null
+curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=communications' -o "$globalHtml"
+if grep -q 'CI management active' "$globalHtml"; then exit 1;fi
+curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=communications&announcement_status=all&announcement_q=CI%20management' -o "$globalHtml"
+grep -q 'CI management active' "$globalHtml"
+grep -q 'data-action="delete-announcement"' "$globalHtml"
+badDelete=$(managePost --data-urlencode 'action=announcement_delete' --data-urlencode "id=$activeId")
+TEST_RESPONSE="$badDelete" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+goodDelete=$(managePost --data-urlencode 'action=announcement_delete' --data-urlencode "id=$activeId" --data-urlencode 'confirmed=1')
+TEST_RESPONSE="$goodDelete" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+cleanupIds=$(php -r 'require "app/core.php";$ids=[];foreach([["CI old feedback 1","2020-01-01 00:00:00"],["CI old feedback 2","2020-01-02 00:00:00"],["CI pending feedback",null],["CI recent feedback",gmdate("Y-m-d H:i:s")]] as [$msg,$handled]) {sql("INSERT INTO phonehub_feedback(user_id,username,content,created_at,handled_at) VALUES(NULL,?,?,?,?)",["ci-cleanup",$msg,"2020-01-01 00:00:00",$handled]);$ids[]=db()->lastInsertId();}echo implode(" ",$ids);')
+read -r old1 old2 pending recent <<< "$cleanupIds"
+curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=communications&tab=feedback&q=ci-cleanup' -o "$globalHtml"
+grep -q 'data-action="delete-feedback"' "$globalHtml"
+curl -fsS -b "$globalCookies" 'http://127.0.0.1:18765/index.php?view=update' -o "$globalHtml"
+grep -q 'value="handled_feedback"' "$globalHtml"
+badFeedback=$(managePost --data-urlencode 'action=feedback_delete' --data-urlencode "id=$pending")
+TEST_RESPONSE="$badFeedback" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+previewFeedback() {
+  managePost --data-urlencode 'action=history_cleanup_preview' --data-urlencode 'kind=handled_feedback' --data-urlencode 'days=30'
+}
+applyFeedback() {
+  local preview="$1"
+  local p_at p_count p_token
+  p_at=$(TEST_RESPONSE="$preview" python3 -c 'import os,json;print(json.loads(os.environ["TEST_RESPONSE"])["preview_at"])')
+  p_count=$(TEST_RESPONSE="$preview" python3 -c 'import os,json;print(json.loads(os.environ["TEST_RESPONSE"])["preview_count"])')
+  p_token=$(TEST_RESPONSE="$preview" python3 -c 'import os,json;print(json.loads(os.environ["TEST_RESPONSE"])["preview_token"])')
+  managePost --data-urlencode 'action=history_cleanup_apply' --data-urlencode 'kind=handled_feedback' --data-urlencode 'days=30' --data-urlencode "preview_at=$p_at" --data-urlencode "preview_count=$p_count" --data-urlencode "preview_token=$p_token"
+}
+preview=$(previewFeedback)
+TEST_RESPONSE="$preview" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["eligible"]==2,j'
+reopened=$(managePost --data-urlencode 'action=feedback_reopen' --data-urlencode "id=$old1")
+TEST_RESPONSE="$reopened" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+stale=$(applyFeedback "$preview")
+TEST_RESPONSE="$stale" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+preview=$(previewFeedback)
+TEST_RESPONSE="$preview" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["eligible"]==1,j'
+applied=$(applyFeedback "$preview")
+TEST_RESPONSE="$applied" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["removed"]==1,j'
+goodFeedback=$(managePost --data-urlencode 'action=feedback_delete' --data-urlencode "id=$pending" --data-urlencode 'confirmed=1')
+TEST_RESPONSE="$goodFeedback" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+OLD1="$old1" OLD2="$old2" PENDING="$pending" RECENT="$recent" php -r 'require "app/core.php";foreach(["OLD1","RECENT"] as $k)if(!sql("SELECT id FROM phonehub_feedback WHERE id=?",[(int)getenv($k)])->fetch())exit(1);foreach(["OLD2","PENDING"] as $k)if(sql("SELECT id FROM phonehub_feedback WHERE id=?",[(int)getenv($k)])->fetch())exit(2);sql("DELETE FROM phonehub_feedback WHERE id IN (?,?)",[(int)getenv("OLD1"),(int)getenv("RECENT")]);'
 # Legacy viewers may be reassigned by the protected owner, with session invalidation.
 php -r 'require "app/core.php"; db()->prepare("INSERT INTO phonehub_admins(username,password_hash,role,enabled) VALUES(?,?,?,1)")->execute(["ci_legacy_viewer",password_hash("ci-viewer-test-123456",PASSWORD_BCRYPT),"viewer"]);'
 viewerCookies=$(mktemp);viewerHtml=$(mktemp)
