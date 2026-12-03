@@ -333,8 +333,8 @@ if (!admin_id()) {
 <body class="auth-body"><main class="auth-card">
 <div class="brand"><span class="brand-mark">P</span><div><strong>PhoneHub</strong><small>License Console</small></div></div>
 <h1>登录管理后台</h1><p class="muted">统一管理客户、授权、设备会话及系统更新。</p>
-<form data-ajax="login"><input type="hidden" name="action" value="login"><div class="field"><label>管理员账号</label><input name="username" autocomplete="username" required autofocus></div><div class="field"><label>管理员密码</label><input type="password" name="password" autocomplete="current-password" required></div>
-<button class="btn primary full">登录</button></form><p id="message" class="footnote"></p></main><script src="assets/app.js?v=<?=rawurlencode(app_version())?>" defer></script></body></html>
+<form data-ajax="login"><input type="hidden" name="action" value="login"><div class="field"><label for="login-username">管理员账号</label><input id="login-username" name="username" autocomplete="username" required autofocus></div><div class="field"><label for="login-password">管理员密码</label><input id="login-password" type="password" name="password" autocomplete="current-password" required></div>
+<button class="btn primary full">登录</button></form><p id="message" class="footnote" role="status" aria-live="polite"></p></main><script src="assets/app.js?v=<?=rawurlencode(app_version())?>" defer></script></body></html>
 <?php exit; }
 $adminRole=admin_role();
 $view=(string)($_GET['view'] ?? ($adminRole==='admin'?'accounts':'dashboard'));
@@ -589,7 +589,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <?php if($accountPage<$accountPages): ?><a class="btn" href="<?=h($accountPageLink($accountPage+1))?>">下一页</a><?php endif ?>
 </nav></div>
 <?php elseif($view==='groups'): ?>
-<div class="page-title"><div><h1>客户分组</h1></div><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="btn primary" href="#group-bulk">批量配置授权</a><?php endif ?></div><?php if(phonehub_role_can_action($adminRole,'group_create')): ?><div class="card"><div class="card-head"><h2>新建分组</h2></div><form class="inline-form" data-ajax="group_create"><input type="hidden" name="action" value="group_create"><input name="name" placeholder="例如：代理商A / 企业客户" maxlength="100" required><button class="btn primary">创建分组</button></form></div><?php endif ?>
+<div class="page-title"><div><h1>客户分组</h1></div><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="btn primary" href="#group-bulk">批量配置授权</a><?php endif ?></div><?php if(phonehub_role_can_action($adminRole,'group_create')): ?><div class="card"><form class="inline-form" data-ajax="group_create"><input type="hidden" name="action" value="group_create"><input name="name" aria-label="新建分组名称" placeholder="新建分组名称" maxlength="100" required><button class="btn primary">创建分组</button></form></div><?php endif ?>
 <div class="card" id="group-list"><div class="card-head"><h2>已创建分组</h2></div><div class="table-scroll"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
 <?php if(phonehub_role_can_view($adminRole,'group_bulk')): require_once __DIR__.'/app/features.php'; feature_view('group_bulk',true); endif; ?>
 <?php elseif($view==='plans'): require_once __DIR__.'/app/features.php'; plan_admin_view(); ?>

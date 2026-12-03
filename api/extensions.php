@@ -287,10 +287,12 @@ function api_heartbeat_batch(array $batch,array $session,int $userId,array $quot
             if (!$compatible) continue;
             $latest=(int)$compatible['version'];
         }
-        $clientVersion=$versions[$id]??null;
+        // Host version and per-package installed version are distinct.
+        // Do not overwrite the host version before checking another package.
+        $installedVersion=$versions[$id]??null;
         $packageResults[]=['package_id'=>$id,'version'=>$latest,
             'download_allowed'=>$mobileReady,
-            'update_available'=>$clientVersion===null?null:$latest>$clientVersion];
+            'update_available'=>$installedVersion===null?null:$latest>$installedVersion];
     }
 
     api_perf_phase('package',$packageStarted);

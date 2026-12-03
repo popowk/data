@@ -4,10 +4,12 @@
   let updateAvailable = false;
   const submittingForms=new WeakSet();
   function showSecret({titleText,description,value,copyLabel,closeLabel,copiedMessage,copyError}) {
+    const previousFocus=document.activeElement;
     const overlay=document.createElement('div');overlay.className='secret-overlay';
     const dialog=document.createElement('section');dialog.className='secret-dialog';
     dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
     const title=document.createElement('h2');title.textContent=titleText;
+    title.id='secret-dialog-title';dialog.setAttribute('aria-labelledby',title.id);
     const note=document.createElement('p');note.textContent=description;
     const secret=document.createElement('code');secret.className='secret-value';secret.textContent=value;
     const actions=document.createElement('div');actions.className='secret-buttons';
@@ -17,7 +19,20 @@
       try{await navigator.clipboard.writeText(value);toast(copiedMessage);}
       catch(error){toast(copyError,true);}
     });
-    close.addEventListener('click',()=>overlay.remove());
+    const dismiss=()=>{
+      overlay.remove();
+      if(previousFocus?.isConnected)previousFocus.focus();
+      else document.querySelector('#content h1')?.focus();
+    };
+    close.addEventListener('click',dismiss);
+    dialog.addEventListener('keydown',event=>{
+      if(event.key==='Tab'){
+        // Keep keyboard focus within one-time credential dialog; never
+        // dismiss by Escape because closing loses the only copy.
+        event.preventDefault();
+        (document.activeElement===close?copy:close).focus();
+      }
+    });
     actions.append(copy,close);dialog.append(title,note,secret,actions);overlay.append(dialog);document.body.append(overlay);
     close.focus();
   }
@@ -35,7 +50,7 @@
   }
   function toast(message, error=false) {
     const el = $('#toast');
-    if (!el) { const hint=$('#message'); if (hint) hint.textContent=message; return; }
+    if (!el) { const hint=$('#message'); if (hint) {hint.textContent=message;hint.classList.toggle('alert',error);} return; }
     el.textContent = message; el.classList.toggle('error', error); el.classList.add('show');
     clearTimeout(el._hide); el._hide=setTimeout(()=>el.classList.remove('show'),3800);
   }
@@ -43,7 +58,9 @@
     const body = fields instanceof FormData ? fields : new FormData();
     if (!(fields instanceof FormData)) Object.entries(fields).forEach(([k,v])=>body.append(k,v));
     body.set('action',action); body.set('csrf',token());
-    const response=await fetch('index.php',{method:'POST',body,credentials:'same-origin',cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}});
+    let response;
+    try{response=await fetch('index.php',{method:'POST',body,credentials:'same-origin',cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}});}
+    catch(error){throw new Error('网络连接失败；请检查连接后重试。若刚提交修改，请先刷新核对结果。');}
     const payload=await response.json().catch(()=>({ok:false,error:'服务器返回格式异常'}));
     if (!response.ok || !payload.ok) throw new Error(payload.error || '操作失败');
     return payload;
@@ -501,7 +518,14 @@
     };
     if(!map[action])return;
     const [operation,fields,confirmNeeded]=map[action];
-    if(confirmNeeded && !confirm('确定执行此操作吗？'))return;
+    const confirmation={
+      'delete-group':'确认永久删除此分组？分组内仍有客户时将拒绝删除；关联公告会调整目标或停用。',
+      'revoke-account':'确认撤销此客户的全部电脑会话？客户需要重新登录。',
+      'reset-account-password':'确认重置此客户密码？旧密码及电脑会话将失效。',
+      'admin-delete':'确认永久删除此管理员？',
+      'automation-token-revoke':'确认撤销此发布令牌？使用它的自动化任务将无法继续认证。'
+    };
+    if(confirmNeeded && !confirm(confirmation[action]||'确定执行此操作吗？'))return;
     trigger.disabled=true;
     try{
       const result=await request(operation,fields);

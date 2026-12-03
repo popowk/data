@@ -757,26 +757,30 @@ function phonehub_performance_view(): void {
         return $values[max(0,min(count($values)-1,(int)ceil(count($values)*$p)-1))];
     };
     $sampleCount=count($rows);
+    // Two observations are not a stable tail estimate. This is a display
+    // threshold, not a statistical guarantee even above 40 samples.
+    $minTailSamples=40;
+    $formatTail=static fn(array $values): string=>count($values)>=$minTailSamples?$percentile($values,0.95).' ms':'样本不足';
     $failed=count(array_filter($rows,static fn(array $row)=>(int)$row['http_status']>=400));
     ?>
     <div class="page-title"><div><h1>接口性能监控</h1><p>登录及授权查询的脱敏 PHP 服务端耗时，采样关闭时不会产生新记录</p></div></div>
     <div class="device-summary">
       <div class="device-summary-card"><span>近 7 天已加载采样</span><strong><?=$sampleCount?></strong><small>只展示最近最多 3000 条</small></div>
       <div class="device-summary-card"><span>采样中 4xx/5xx 比例</span><strong><?=$sampleCount?number_format($failed/$sampleCount*100,1).'%' : '—'?></strong><small>非全量请求成功率</small></div>
-      <div class="device-summary-card"><span>PHP 总耗时 P95</span><strong><?=$sampleCount?$percentile(array_column($rows,'total_ms'),0.95).' ms':'—'?></strong><small>不包括 DNS、TLS 与代理耗时</small></div>
+      <div class="device-summary-card"><span>PHP 总耗时 P95</span><strong><?=$sampleCount?$formatTail(array_column($rows,'total_ms')):'—'?></strong><small>混合接口；不含 DNS、TLS、代理与客户端初始化</small></div>
     </div>
     <div class="card"><div class="card-head"><h2>登录与授权接口性能</h2><span class="count">最近 7 天，最多 3000 条</span></div>
-      <p class="muted">启动采样：PHP-FPM 设置环境变量 <code>PHONEHUB_PERF_SAMPLE_PERCENT=10</code>，重启服务后生效；默认 0 为关闭。实际采样配置由 PHP-FPM 环境决定，后台页面不自动修改服务器配置。</p>
+      <details class="help-details" data-refresh-key="perf-help"><summary>采样说明</summary><p class="muted">PHP-FPM 环境变量 <code>PHONEHUB_PERF_SAMPLE_PERCENT=10</code> 启用采样；默认关闭。后台不修改配置。SQL 次数和数据库耗时仅统计受计时的查询，不含所有数据库调用。</p></details>
       <?php if(!$sampleCount): ?><p class="footnote">尚无采样数据。启用采样后登录或请求授权接口，即可显示 P50/P95 与数据库耗时。</p><?php endif ?>
       <div class="table-scroll"><table><thead><tr><th>接口</th><th>采样数</th><th>4xx/5xx</th><th>PHP P50</th><th>PHP P95</th><th>数据库 P95</th><th>平均 SQL 次数</th></tr></thead><tbody>
         <?php foreach($stats as $action=>$entry): ?>
         <tr><td><?=h($action)?></td><td><?=(int)$entry['count']?></td><td><?=(int)$entry['failed']?></td>
-          <td><?=$percentile($entry['latency'],0.50)?> ms</td><td><?=$percentile($entry['latency'],0.95)?> ms</td>
-          <td><?=$percentile($entry['db'],0.95)?> ms</td>
+          <td><?=$percentile($entry['latency'],0.50)?> ms</td><td><?=$formatTail($entry['latency'])?></td>
+          <td><?=$formatTail($entry['db'])?></td>
           <td><?=number_format($entry['queries']/max(1,$entry['count']),1)?></td></tr>
         <?php endforeach ?>
       </tbody></table></div>
-      <p class="footnote">采样仅包含 action、状态码、PHP 总耗时、数据库耗时、SQL 数和 UTC 时间；不记录客户账号、电脑 ID、Token、IP、请求正文。P95 是本页最近样本的近似分位数，低采样量或 3000 条截断时不等同于全站真实 P95。</p>
+      <p class="footnote">采样仅包含 action、状态码、PHP 总耗时、数据库耗时、SQL 数和 UTC 时间；不记录客户账号、电脑 ID、Token、IP、请求正文。P95 至少需要 40 条样本才显示；仍只是近似分位数，不代表全站或客户端总等待。PHP 分段时间有重叠，不能直接相加。</p>
     </div>
     <div class="card"><div class="card-head"><h2>每日采样趋势（UTC）</h2></div>
       <div class="table-scroll"><table><thead><tr><th>日期</th><th>采样数</th><th>4xx/5xx</th><th>错误占比</th></tr></thead><tbody>
