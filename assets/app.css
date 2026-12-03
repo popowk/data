@@ -175,3 +175,5 @@ input[readonly]{background:#f7f8fb;color:#9099a6}
 /* Shared form controls: long text and narrow screens. */
 .field textarea{resize:vertical;line-height:1.6;min-width:0}
 @media(max-width:640px){.editor-actions,.card-head{flex-wrap:wrap;gap:8px}.check-row{flex-wrap:wrap}.inline-form{flex-wrap:wrap}.inline-form input{min-width:0}.toast{right:12px;left:12px;bottom:12px;max-width:none}.page-title h1:last-child{margin-bottom:0}}
+
+.customer-bulk-form{margin:0 0 16px;max-width:none;flex-wrap:wrap;align-items:center}.account-more summary{cursor:pointer;color:var(--blue);font-size:12px}.account-more-actions{display:grid;gap:6px;margin-top:8px;justify-items:start}.account-more{min-width:45px}

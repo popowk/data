@@ -219,6 +219,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             db()->commit();
             json_response(array_merge(['ok'=>true,'message'=>'授权已保存','id'=>$id],$creating?['password'=>$newPassword,'username'=>$name]:[]));
         }
+        if ($action==='account_bulk') {
+            if (!function_exists('account_bulk')) throw new RuntimeException('客户管理模块缺失');
+            $result=account_bulk($_POST);
+            json_response(['ok'=>true,'message'=>'批量操作完成，变更 '.$result['changed'].' 位客户']+$result);
+        }
         if ($action==='account_delete') {
             $id=filter_var($_POST['id']??null,FILTER_VALIDATE_INT);
             $confirmedName=$_POST['confirm_username']??null;
@@ -560,17 +565,23 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 };
 ?>
 <div class="card"><div class="card-head"><h2>客户列表</h2><?php if(phonehub_role_can_view($adminRole,'account_history')): ?><a class="small-link" href="?view=account_history">已删除客户</a><?php endif ?><span class="count">匹配 <?=$accountTotal?> 位 · 第 <?=$accountPage?> / <?=$accountPages?> 页（每页 30 位）</span></div>
-<div class="table-scroll"><table><thead><tr><th>客户账号</th><th>客户套餐</th><th>分组</th><th>电脑名额</th><th>手机额度</th><th>最后活跃（北京时间）</th><th>授权截止（北京时间）</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
+<?php $canBulk=phonehub_role_can_action($adminRole,'account_bulk'); if($canBulk): ?>
+<form id="customer-bulk-form" class="inline-form customer-bulk-form" data-ajax="account_bulk">
+<input type="hidden" name="action" value="account_bulk">
+<select name="operation" aria-label="批量操作"><option value="disable">批量停用</option><option value="enable">批量启用</option><option value="move">移动分组</option></select>
+<select name="group_id" aria-label="目标分组" disabled><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select>
+<button class="btn" type="submit">执行所选客户</button></form><?php endif ?>
+<div class="table-scroll"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-account-select-all aria-label="选择本页全部客户"></th><?php endif ?><th>客户账号</th><th>客户套餐</th><th>分组</th><th>电脑名额</th><th>手机额度</th><th>最后活跃（北京时间）</th><th>授权截止（北京时间）</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
 <?php foreach($accounts as $a): $payload=['id'=>(int)$a['id'],'username'=>$a['username'],'group_id'=>(int)$a['group_id'],'device_limit'=>(int)$a['device_limit'],'mobile_limit'=>(int)$a['mobile_limit'],'opening_plan_code'=>$a['opening_plan_code']??null,'license_until'=>utc_to_input($a['license_until']),'entitlements'=>json_decode((string)$a['entitlements'],true)?:[],'notes'=>$a['notes'],'enabled'=>(bool)$a['enabled'],'ai_enabled'=>(bool)$a['ai_enabled'],'allow_client_ai_key'=>(bool)$a['allow_client_ai_key'],'ai_daily_limit'=>(int)$a['ai_daily_limit']]; ?>
-<tr><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><?=h(implode('、',array_map(static fn($x)=>['douyin'=>'抖音','xiaohongshu'=>'小红书','mcp'=>'MCP','skill'=>'Skill','mcp-codex'=>'Codex MCP','mcp-harness'=>'DeepSeek Harness MCP'][$x]??$x,json_decode((string)$a['entitlements'],true)?:[])))?></td>
+<tr><?php if($canBulk): ?><td><input type="checkbox" form="customer-bulk-form" name="ids[]" value="<?=(int)$a['id']?>" aria-label="选择 <?=h($a['username'])?>"></td><?php endif ?><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><?=h(implode('、',array_map(static fn($x)=>['douyin'=>'抖音','xiaohongshu'=>'小红书','mcp'=>'MCP','skill'=>'Skill','mcp-codex'=>'Codex MCP','mcp-harness'=>'DeepSeek Harness MCP'][$x]??$x,json_decode((string)$a['entitlements'],true)?:[])))?></td>
 <td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><td class="actions">
 <button class="small-link" data-edit="<?=h(json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP|JSON_HEX_TAG))?>">编辑</button>
-<button class="small-link" data-action="reset-account-password" data-id="<?=(int)$a['id']?>">重置密码</button>
+<details class="account-more" data-refresh-key="account-more-<?=(int)$a['id']?>"><summary>更多</summary><div class="account-more-actions"><button class="small-link" data-action="reset-account-password" data-id="<?=(int)$a['id']?>">重置密码</button>
 <button class="small-link" data-action="revoke-account" data-id="<?=(int)$a['id']?>">踢下线</button>
 <?php if(phonehub_role_can_action($adminRole,'account_delete')): ?><button class="small-link danger-action" data-action="delete-account" data-id="<?=(int)$a['id']?>" data-label="<?=h($a['username'])?>">删除</button><?php endif ?>
 <?php if(in_array($adminRole,['owner','global'],true)): ?><a class="small-link" href="<?=h('index.php?'.http_build_query(['view'=>'account_history','user_id'=>(int)$a['id']]))?>">变更明细</a><?php endif ?>
-</td><?php endif ?></tr><?php endforeach ?>
-<?php if (!$accounts): ?><tr><td colspan="<?=phonehub_role_can_action($adminRole,'account_save')?10:9?>" class="empty-result">没有符合条件的客户，请调整筛选条件。</td></tr><?php endif ?>
+</div></details></td><?php endif ?></tr><?php endforeach ?>
+<?php if (!$accounts): ?><tr><td colspan="<?=(phonehub_role_can_action($adminRole,'account_save')?10:9)+($canBulk?1:0)?>" class="empty-result">没有符合条件的客户，请调整筛选条件。</td></tr><?php endif ?>
 </tbody></table></div>
 <nav class="account-pagination" aria-label="客户列表分页">
 <?php if($accountPage>1): ?><a class="btn" href="<?=h($accountPageLink($accountPage-1))?>">上一页</a><?php endif ?>
@@ -643,7 +654,7 @@ $archiveLink=static fn($page)=>'index.php?'.http_build_query(['view'=>'account_h
 <div class="page-title"><div><h1>已删除客户</h1></div><a class="btn" href="?view=accounts">返回客户列表</a></div>
 <div class="card"><form class="inline-form" method="get"><input type="hidden" name="view" value="account_history"><input name="q" value="<?=h($archiveQ)?>" placeholder="搜索原客户账号"><button class="btn">查询</button></form>
 <div class="table-scroll"><table><thead><tr><th>原账号</th><th>删除时间</th><th>历史记录</th></tr></thead><tbody>
-<?php foreach($archiveRows as $row): ?><tr><td><?=h($row['username'])?> #<?=(int)$row['user_id']?></td><td><?=h(utc_to_cn($row['deleted_at']))?></td><td><a class="small-link" href="?view=account_history&amp;user_id=<?=(int)$row['user_id']?>">授权明细</a> · <a class="small-link" href="?view=client_logs&amp;search_by=username&amp;q=<?=h(rawurlencode($row['username']))?>">运行日志</a></td></tr><?php endforeach ?>
+<?php foreach($archiveRows as $row): ?><tr><td><?=h($row['username'])?> #<?=(int)$row['user_id']?></td><td><?=h(utc_to_cn($row['deleted_at']))?></td><td><a class="small-link" href="?view=account_history&amp;user_id=<?=(int)$row['user_id']?>">授权明细</a> · <a class="small-link" href="?view=client_logs&amp;user_id=<?=(int)$row['user_id']?>">运行日志</a></td></tr><?php endforeach ?>
 <?php if(!$archiveRows): ?><tr><td colspan="3">暂无删除档案</td></tr><?php endif ?></tbody></table></div>
 <nav class="account-pagination"><?php if($archivePage>1): ?><a class="btn" href="<?=h($archiveLink($archivePage-1))?>">上一页</a><?php endif ?><span><?=$archivePage?> / <?=$archivePages?></span><?php if($archivePage<$archivePages): ?><a class="btn" href="<?=h($archiveLink($archivePage+1))?>">下一页</a><?php endif ?></nav></div>
 <?php elseif($view==='account_history'):
