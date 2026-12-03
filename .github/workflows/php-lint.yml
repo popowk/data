@@ -113,9 +113,14 @@ jobs:
           --health-retries=12
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Confirm PHP MySQL driver
         run: php -r 'if (!extension_loaded("pdo_mysql")) {fwrite(STDERR,"pdo_mysql missing\n");exit(1);}'
       - name: Schema and account smoke test
         run: php tests/smoke.php
       - name: HTTP API end-to-end smoke test
         run: bash tests/api-smoke.sh
+
+      - name: Paired login and first-heartbeat benchmark (isolated loopback TLS)
+        run: python3 tests/login-latency-ci.py
