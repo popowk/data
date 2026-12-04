@@ -498,11 +498,7 @@ function automation_admin_view(): void {
       <?php endforeach ?>
       <?php if(!$tokens): ?><tr><td colspan="5"><?=$tokenFilter==='active'?'暂无有效令牌':'暂无令牌记录'?></td></tr><?php endif ?>
       </tbody></table></div>
-      <?php if($tokenPages>1): ?><nav class="device-pager" aria-label="发布令牌分页">
-        <?php if($tokenPage>1): ?><a class="btn" href="<?=h($tokenLink($tokenFilter,$tokenPage-1))?>">上一页</a><?php endif ?>
-        <span>第 <?=$tokenPage?> / <?=$tokenPages?> 页</span>
-        <?php if($tokenPage<$tokenPages): ?><a class="btn" href="<?=h($tokenLink($tokenFilter,$tokenPage+1))?>">下一页</a><?php endif ?>
-      </nav><?php endif ?>
+      <?php phonehub_admin_pagination($tokenPage,$tokenPages,static fn(int $n):string=>$tokenLink($tokenFilter,$n),'发布令牌分页','device-pager',false); ?>
     </section>
     <section class="card" id="automation-release-tasks"><div class="card-head"><h2>待发布任务与稳定版审批</h2><span class="count"><?=$pendingCount?> 个待发布</span></div>
       <div class="update-actions"><a class="btn <?=$stageFilter==='pending'?'primary':''?>" href="<?=h($stageLink('pending',1))?>">待发布</a><a class="btn <?=$stageFilter==='all'?'primary':''?>" href="<?=h($stageLink('all',1))?>">全部记录</a></div>
@@ -520,11 +516,7 @@ function automation_admin_view(): void {
       <?php endforeach ?>
       <?php if(!$stages): ?><tr><td colspan="4"><?=$stageFilter==='pending'?'暂无待发布任务':'暂无发布记录'?></td></tr><?php endif ?>
       </tbody></table></div>
-      <?php if($stagePages>1): ?><nav class="device-pager" aria-label="发布任务分页">
-        <?php if($stagePage>1): ?><a class="btn" href="<?=h($stageLink($stageFilter,$stagePage-1))?>">上一页</a><?php endif ?>
-        <span>第 <?=$stagePage?> / <?=$stagePages?> 页</span>
-        <?php if($stagePage<$stagePages): ?><a class="btn" href="<?=h($stageLink($stageFilter,$stagePage+1))?>">下一页</a><?php endif ?>
-      </nav><?php endif ?>
+      <?php phonehub_admin_pagination($stagePage,$stagePages,static fn(int $n):string=>$stageLink($stageFilter,$n),'发布任务分页','device-pager',false); ?>
       <details class="help-details" data-refresh-key="automation-help"><summary>自动发布接口说明</summary><p>测试版可自动发布，正式版需主账号审批；审批不等于客户端安装验证。配置方法见 <code>docs/自动化核心更新API-v0.5.12.md</code>。Nginx 未设置路由时，可使用 <code>automation/v1/index.php?route=releases/...</code>。</p></details>
     </section>
     <?php

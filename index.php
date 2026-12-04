@@ -588,11 +588,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 </div></details></td><?php endif ?></tr><?php endforeach ?>
 <?php if (!$accounts): ?><tr><td colspan="<?=(phonehub_role_can_action($adminRole,'account_save')?10:9)+($canBulk?1:0)?>" class="empty-result">没有符合条件的客户，请调整筛选条件。</td></tr><?php endif ?>
 </tbody></table></div>
-<nav class="account-pagination" aria-label="客户列表分页">
-<?php if($accountPage>1): ?><a class="btn" href="<?=h($accountPageLink($accountPage-1))?>">上一页</a><?php endif ?>
-<span>第 <?=$accountPage?> 页 / 共 <?=$accountPages?> 页 · 每页 30 位</span>
-<?php if($accountPage<$accountPages): ?><a class="btn" href="<?=h($accountPageLink($accountPage+1))?>">下一页</a><?php endif ?>
-</nav></div>
+<?php phonehub_admin_pagination($accountPage,$accountPages,$accountPageLink,'客户列表分页',caption:"第 $accountPage 页 / 共 $accountPages 页 · 每页 30 位"); ?></div>
 <?php elseif($view==='groups'): ?>
 <div class="page-title"><div><h1>客户分组</h1></div><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="btn primary" href="#group-bulk">批量配置授权</a><?php endif ?></div><?php if(phonehub_role_can_action($adminRole,'group_create')): ?><div class="card"><form class="inline-form" data-ajax="group_create"><input type="hidden" name="action" value="group_create"><input name="name" aria-label="新建分组名称" placeholder="新建分组名称" maxlength="100" required><button class="btn primary">创建分组</button></form></div><?php endif ?>
 <div class="card" id="group-list"><div class="card-head"><h2>已创建分组</h2></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
@@ -657,11 +653,11 @@ $archiveRows=sql('SELECT user_id,username,deleted_at FROM phonehub_deleted_custo
 $archiveLink=static fn($page)=>'index.php?'.http_build_query(['view'=>'account_history','q'=>$archiveQ,'page'=>$page]);
 ?>
 <div class="page-title"><div><h1>已删除客户</h1></div><a class="btn" href="?view=accounts">返回客户列表</a></div>
-<div class="card"><form class="inline-form" method="get"><input type="hidden" name="view" value="account_history"><input name="q" value="<?=h($archiveQ)?>" placeholder="搜索原客户账号"><button class="btn">查询</button></form>
+<div class="card"><form class="inline-form admin-search-form" method="get" aria-label="搜索已删除客户"><input type="hidden" name="view" value="account_history"><input aria-label="原客户账号" name="q" value="<?=h($archiveQ)?>" placeholder="搜索原客户账号"><button class="btn">查询</button></form>
 <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>原账号</th><th>删除时间</th><th>历史记录</th></tr></thead><tbody>
 <?php foreach($archiveRows as $row): ?><tr><td><?=h($row['username'])?> #<?=(int)$row['user_id']?></td><td><?=h(utc_to_cn($row['deleted_at']))?></td><td><a class="small-link" href="?view=account_history&amp;user_id=<?=(int)$row['user_id']?>">授权明细</a> · <a class="small-link" href="?view=client_logs&amp;user_id=<?=(int)$row['user_id']?>">运行日志</a></td></tr><?php endforeach ?>
 <?php if(!$archiveRows): ?><tr><td colspan="3">暂无删除档案</td></tr><?php endif ?></tbody></table></div>
-<nav class="account-pagination"><?php if($archivePage>1): ?><a class="btn" href="<?=h($archiveLink($archivePage-1))?>">上一页</a><?php endif ?><span><?=$archivePage?> / <?=$archivePages?></span><?php if($archivePage<$archivePages): ?><a class="btn" href="<?=h($archiveLink($archivePage+1))?>">下一页</a><?php endif ?></nav></div>
+<?php phonehub_admin_pagination($archivePage,$archivePages,$archiveLink,'已删除客户分页',caption:"$archivePage / $archivePages"); ?></div>
 <?php elseif($view==='account_history'):
 phonehub_require_view('account_history');
 $historyUserId=filter_var($_GET['user_id']??null,FILTER_VALIDATE_INT);
@@ -754,7 +750,7 @@ $auditPageLink=static fn(int $id):string=>'index.php?'.http_build_query([
 ?>
 <div class="page-title"><div><h1>操作记录</h1></div><?php if($before>0): ?><a class="btn" href="<?=h($auditPageLink(0))?>">返回最新记录</a><?php endif ?></div>
 <div class="card">
-<form class="device-search-form" method="get" action="index.php"><input type="hidden" name="view" value="audit">
+<form class="device-search-form admin-search-form" method="get" action="index.php"><input type="hidden" name="view" value="audit">
 <label for="admin-audit-q">客户账号、操作名称或目标摘要</label>
 <input id="admin-audit-q" name="audit_q" maxlength="80" value="<?=h($auditQ)?>" placeholder="请输入关键词">
 <button type="submit" class="btn">查询审计记录</button>

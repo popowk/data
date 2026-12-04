@@ -143,7 +143,7 @@ function device_admin_view(): void {
       <a class="device-tab <?=$tab==='mobiles'?'active':''?>" <?=$tab==='mobiles'?'aria-current="page"':''?> href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'mobiles','device_q'=>$search]))?>">安卓手机</a>
       <a class="device-tab <?=$tab==='blacklist'?'active':''?>" <?=$tab==='blacklist'?'aria-current="page"':''?> href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'blacklist','device_q'=>$search]))?>">禁止访问</a>
     </nav>
-    <form method="get" action="index.php" class="device-search-form">
+    <form method="get" action="index.php" class="device-search-form admin-search-form">
       <input type="hidden" name="view" value="devices"><input type="hidden" name="device_tab" value="<?=h($tab)?>"><?php if($tab==='mobiles' && $mobileCustomerQ!==''): ?><input type="hidden" name="mobile_customer_q" value="<?=h($mobileCustomerQ)?>"><?php endif ?>
       <label for="device-search">搜索设备</label>
       <input id="device-search" name="device_q" value="<?=h($search)?>" maxlength="80" placeholder="客户账号 / 设备指纹 / 手机型号 / 拉黑原因">
@@ -194,7 +194,7 @@ function device_admin_view(): void {
         <details class="help-details" data-refresh-key="mobile-privacy"><summary>设备指纹与隐私</summary><p>仅使用手机指纹进行设备授权及操作包下载限制；不采集 IMEI 或手机号，历史敏感资料不再显示。</p></details>
       </div>
       <details class="card admin-disclosure" data-refresh-key="mobile-bind" <?=$mobileCustomerQ!==''?'open':''?>><summary>管理员手动绑定手机</summary>
-        <form class="device-search-form" method="get" action="index.php">
+        <form class="device-search-form admin-search-form" method="get" action="index.php">
           <input type="hidden" name="view" value="devices"><input type="hidden" name="device_tab" value="mobiles"><?php if($search!==''): ?><input type="hidden" name="device_q" value="<?=h($search)?>"><?php endif ?>
           <label for="mobile-customer-q">先查找客户</label>
           <input id="mobile-customer-q" name="mobile_customer_q" minlength="2" maxlength="64"
@@ -239,12 +239,6 @@ function device_admin_view(): void {
       </div>
     </section>
     <?php endif ?>
-    <?php if($pages>1): ?>
-    <nav class="device-pager" aria-label="设备分页">
-      <?php if($page>1): ?><a class="btn" href="<?=h($pageLink($page-1))?>">上一页</a><?php endif ?>
-      <span>第 <?=$page?> / <?=$pages?> 页</span>
-      <?php if($page<$pages): ?><a class="btn" href="<?=h($pageLink($page+1))?>">下一页</a><?php endif ?>
-    </nav>
-    <?php endif ?>
+    <?php phonehub_admin_pagination($page,$pages,$pageLink,'设备分页','device-pager',false); ?>
     <?php
 }
