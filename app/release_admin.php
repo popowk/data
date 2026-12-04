@@ -408,29 +408,29 @@ function release_admin_view(): void {
       <p class="footnote">按独立包 ID / 核心渠道识别，保留最新版本、当前可用版本及必要兼容版本；先预览再确认。</p>
     </div>
     <?php endif ?>
-    <div class="card" id="scrcpy-download-settings">
-      <div class="card-head"><h2>scrcpy 下载地址</h2></div>
+    <div class="card" id="download-settings">
+      <div class="card-head"><h2>下载地址</h2></div>
+      <section id="scrcpy-download-settings">
       <form data-ajax="scrcpy_url_save">
         <input type="hidden" name="action" value="scrcpy_url_save">
         <div class="field">
           <label for="scrcpy-download-url">scrcpy Windows ZIP 下载地址（HTTPS）</label>
           <input id="scrcpy-download-url" name="download_url" type="url" maxlength="512" value="<?=h($scrcpyUrl)?>" placeholder="https://example.com/scrcpy-win64.zip" required>
         </div>
-        <div class="editor-actions"><button type="submit" class="btn primary" data-confirm-submit="确认更新 scrcpy 下载地址？客户端会在缓存到期后获取新地址。">保存下载地址</button></div>
+        <div class="editor-actions"><button type="submit" class="btn" data-confirm-submit="确认更新 scrcpy 下载地址？客户端会在缓存到期后获取新地址。">保存 scrcpy 地址</button></div>
       </form>
-      <details class="help-details"><summary>客户端查询接口</summary><p><a href="api/phonehub.php?action=scrcpy_download" target="_blank" rel="noopener">scrcpy_download</a> · 公开查询，返回下载地址，缓存最长 5 分钟。</p></details>
-    </div>
-    <div class="card" id="main-program-download-settings">
-      <div class="card-head"><h2>官网主程序下载地址</h2></div>
+      </section>
+      <section class="download-settings-secondary" id="main-program-download-settings">
       <form data-ajax="main_program_url_save">
         <input type="hidden" name="action" value="main_program_url_save">
         <div class="field">
           <label for="main-program-download-url">官网主程序下载地址（HTTPS）</label>
           <input id="main-program-download-url" name="download_url" type="url" maxlength="512" value="<?=h($mainProgramUrl)?>" placeholder="https://example.com/PhoneHub-setup.exe" required>
         </div>
-        <div class="editor-actions"><button type="submit" class="btn primary" data-confirm-submit="确认修改官网主程序下载地址？该项不会影响 scrcpy 下载配置。">保存主程序地址</button></div>
+        <div class="editor-actions"><button type="submit" class="btn" data-confirm-submit="确认修改官网主程序下载地址？该项不会影响 scrcpy 下载配置。">保存主程序地址</button></div>
       </form>
-      <details class="help-details"><summary>客户端查询接口</summary><p><a href="api/phonehub.php?action=main_program_download" target="_blank" rel="noopener">main_program_download</a> · 公开查询，返回下载地址，缓存最长 5 分钟。</p></details>
+      </section>
+      <details class="help-details" data-refresh-key="download-api-help"><summary>客户端查询接口</summary><p><a href="api/phonehub.php?action=scrcpy_download" target="_blank" rel="noopener">scrcpy_download</a> · <a href="api/phonehub.php?action=main_program_download" target="_blank" rel="noopener">main_program_download</a></p><p>公开查询，返回下载地址，缓存最长 5 分钟。</p></details>
     </div>
     <div class="card"><div class="card-head"><h2>上传新版本（50 MB 以内）</h2></div>
       <form data-ajax="release_publish" enctype="multipart/form-data">

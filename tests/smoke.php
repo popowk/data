@@ -501,6 +501,7 @@ if (strpos($cloudHtml,'MCP 连接能力')===false || strpos($cloudHtml,'Skill �
     throw new RuntimeException('cloud feature control page render failed');
 if (strpos($cloudHtml,'cloud-feature-card')===false || strpos($cloudHtml,'cloud-savebar')===false ||
     strpos($cloudHtml,'cloud-summary')!==false || strpos($cloudHtml,'cloud-live-indicator')!==false ||
+    strpos($cloudHtml,'cloud-feature-icon')!==false || strpos($cloudHtml,'cloud-state')!==false ||
     strpos($cloudHtml,'<details class="help-details">')===false)
     throw new RuntimeException('simplified cloud feature controls missing or redundant header remains');
 if (strpos($cloudHtml,'name="mcp_codex_enabled"')===false ||
