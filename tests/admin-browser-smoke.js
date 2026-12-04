@@ -137,7 +137,35 @@ async function main(){
       await page.keyboard.press('Space');assert.equal(await control.isChecked(),initial);
     }
     assert.equal(await capabilityForm.getByRole('button',{name:'保存能力设置'}).count(),1);
+    await page.goto(base+'/index.php?view=devices&device_tab=mobiles&device_q=ci_browser_customer');
+    await noOverflow('mobile devices');
+    const mobileBinding=page.locator('details[data-refresh-key="mobile-bind"]');
+    assert.equal(await mobileBinding.evaluate(el=>el.open),false);
+    await mobileBinding.locator('summary').focus();await page.keyboard.press('Enter');
+    const customerSearch=mobileBinding.locator('form[method="get"]');
+    await customerSearch.getByLabel('先查找客户').fill('ci_browser_customer');
+    await customerSearch.getByRole('button',{name:'查找客户'}).click();
+    await page.waitForURL(/mobile_customer_q=ci_browser_customer/);
+    assert.equal(await mobileBinding.evaluate(el=>el.open),true);
+    assert.equal(await page.locator('#device-search').inputValue(),'ci_browser_customer');
+    assert.ok(await mobileBinding.getByLabel('客户账号',{exact:true}).locator('option').count()>1);
+    await page.locator('#device-search').fill('ci_browser');
+    await page.locator('form.device-search-form').first().getByRole('button',{name:'搜索',exact:true}).click();
+    await page.waitForURL(/device_q=ci_browser&/);
+    assert.equal(await customerSearch.getByLabel('先查找客户').inputValue(),'ci_browser_customer');
+    await noOverflow('expanded mobile binding');
     await goto('releases');await noOverflow('release and downloads');
+    for(const [key,action] of [['release-publish','release_publish'],['package-publish','package_publish']]){
+      const panel=page.locator('details[data-refresh-key="'+key+'"]');
+      const form=panel.locator('form[data-ajax="'+action+'"]');
+      assert.equal(await panel.evaluate(el=>el.open),false);
+      assert.equal(await form.isVisible(),false);
+      await panel.locator('summary').focus();await page.keyboard.press('Enter');
+      assert.equal(await form.isVisible(),true);
+      assert.equal(await form.locator('button[data-confirm-submit]').count(),1);
+      await noOverflow(action);
+      await panel.locator('summary').click();
+    }
     const downloads=page.locator('#download-settings');
     for(const action of ['scrcpy_url_save','main_program_url_save']){
       const form=downloads.locator('form[data-ajax="'+action+'"]');

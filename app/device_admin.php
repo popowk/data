@@ -138,23 +138,23 @@ function device_admin_view(): void {
       <div class="device-summary-card"><span>手机记录</span><strong><?=$mobileCount?></strong><small>包含已解绑</small></div>
       <div class="device-summary-card"><span>黑名单</span><strong><?=$blacklistCount?></strong></div>
     </div>
-    <div class="device-tabs" aria-label="设备管理分类">
-      <a class="device-tab <?=$tab==='computers'?'active':''?>" href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'computers','device_q'=>$search]))?>">电脑设备</a>
-      <a class="device-tab <?=$tab==='mobiles'?'active':''?>" href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'mobiles','device_q'=>$search]))?>">安卓手机</a>
-      <a class="device-tab <?=$tab==='blacklist'?'active':''?>" href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'blacklist','device_q'=>$search]))?>">禁止访问</a>
-    </div>
+    <nav class="device-tabs" aria-label="设备管理分类">
+      <a class="device-tab <?=$tab==='computers'?'active':''?>" <?=$tab==='computers'?'aria-current="page"':''?> href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'computers','device_q'=>$search]))?>">电脑设备</a>
+      <a class="device-tab <?=$tab==='mobiles'?'active':''?>" <?=$tab==='mobiles'?'aria-current="page"':''?> href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'mobiles','device_q'=>$search]))?>">安卓手机</a>
+      <a class="device-tab <?=$tab==='blacklist'?'active':''?>" <?=$tab==='blacklist'?'aria-current="page"':''?> href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'blacklist','device_q'=>$search]))?>">禁止访问</a>
+    </nav>
     <form method="get" action="index.php" class="device-search-form">
-      <input type="hidden" name="view" value="devices"><input type="hidden" name="device_tab" value="<?=h($tab)?>">
+      <input type="hidden" name="view" value="devices"><input type="hidden" name="device_tab" value="<?=h($tab)?>"><?php if($tab==='mobiles' && $mobileCustomerQ!==''): ?><input type="hidden" name="mobile_customer_q" value="<?=h($mobileCustomerQ)?>"><?php endif ?>
       <label for="device-search">搜索设备</label>
       <input id="device-search" name="device_q" value="<?=h($search)?>" maxlength="80" placeholder="客户账号 / 设备指纹 / 手机型号 / 拉黑原因">
       <button type="submit" class="btn">搜索</button>
-      <?php if($search!==''): ?><a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>$tab]))?>">清除</a><?php endif ?>
+      <?php if($search!==''): ?><a class="btn" href="<?=h('index.php?'.http_build_query(array_merge(['view'=>'devices','device_tab'=>$tab],$tab==='mobiles' && $mobileCustomerQ!==''?['mobile_customer_q'=>$mobileCustomerQ]:[])))?>">清除</a><?php endif ?>
       <span class="muted">匹配 <?=$total?> 条</span>
     </form>
     <?php if($tab==='computers'): ?>
     <section>
       <div class="card"><div class="card-head"><h2>电脑设备与会话</h2></div>
-        <div class="table-scroll"><table><thead><tr><th>客户账号</th><th>电脑 ID（完整值可复制）</th><th>有效会话</th><th>会话到期</th><th>管理操作</th></tr></thead><tbody>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户账号</th><th>电脑 ID（完整值可复制）</th><th>有效会话</th><th>会话到期</th><th>管理操作</th></tr></thead><tbody>
         <?php foreach($computers as $d): ?>
         <tr><td><b><?=h($d['username'])?></b></td>
           <td><code><?=h(substr($d['device_id'],0,20))?>…</code>
@@ -167,7 +167,7 @@ function device_admin_view(): void {
     </section>
     <?php if($replacementWarnings): ?>
     <div class="card"><div class="card-head"><h2>频繁换机提示</h2><span class="count">15 分钟内至少 5 次自动换机</span></div>
-      <div class="table-scroll"><table><thead><tr><th>客户账号</th><th>换机事件</th><th>撤销电脑数</th><th>最近发生时间</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户账号</th><th>换机事件</th><th>撤销电脑数</th><th>最近发生时间</th></tr></thead><tbody>
         <?php foreach($replacementWarnings as $warn): ?>
         <tr><td><?=h($warn['username'])?></td><td><?=(int)$warn['event_count']?></td><td><?=(int)$warn['displaced_total']?></td><td><?=h(utc_to_cn($warn['latest_at']))?></td></tr>
         <?php endforeach ?>
@@ -178,7 +178,7 @@ function device_admin_view(): void {
     <?php if($tab==='mobiles'): ?>
     <section>
       <div class="card"><div class="card-head"><h2>安卓手机绑定</h2></div>
-        <div class="table-scroll"><table><thead><tr><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>管理操作</th></tr></thead><tbody>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>管理操作</th></tr></thead><tbody>
         <?php foreach($phones as $d): ?>
           <tr><td><b><?=h($d['username'])?></b></td><td><?=h($d['phone_model']?:'型号未上报')?><small class="device-subline"><?=h($d['display_name'])?></small></td>
           <td><code><?=h(substr($d['phone_id'],0,14))?>…</code></td>
@@ -193,43 +193,43 @@ function device_admin_view(): void {
         <?php endforeach ?></tbody></table></div>
         <details class="help-details" data-refresh-key="mobile-privacy"><summary>设备指纹与隐私</summary><p>仅使用手机指纹进行设备授权及操作包下载限制；不采集 IMEI 或手机号，历史敏感资料不再显示。</p></details>
       </div>
-      <div class="card"><div class="card-head"><h2>管理员手动绑定手机</h2></div>
+      <details class="card admin-disclosure" data-refresh-key="mobile-bind" <?=$mobileCustomerQ!==''?'open':''?>><summary>管理员手动绑定手机</summary>
         <form class="device-search-form" method="get" action="index.php">
-          <input type="hidden" name="view" value="devices"><input type="hidden" name="device_tab" value="mobiles">
+          <input type="hidden" name="view" value="devices"><input type="hidden" name="device_tab" value="mobiles"><?php if($search!==''): ?><input type="hidden" name="device_q" value="<?=h($search)?>"><?php endif ?>
           <label for="mobile-customer-q">先查找客户</label>
           <input id="mobile-customer-q" name="mobile_customer_q" minlength="2" maxlength="64"
             value="<?=h($mobileCustomerQ)?>" placeholder="输入至少两个字符，支持所有客户账号" required>
           <button class="btn" type="submit">查找客户</button>
-          <span class="muted">最多显示 25 个匹配项，可继续缩小关键词</span>
+          <?php if(count($users)>=25): ?><span class="muted">最多显示 25 个匹配项，可继续缩小关键词</span><?php endif ?>
         </form>
         <form data-ajax="mobile_add"><input type="hidden" name="action" value="mobile_add">
           <div class="form-grid">
-            <div class="field"><label>客户账号</label><select required name="user_id"><option value=""><?=utf8_length($mobileCustomerQ)>=2?'选择匹配的客户':'请先查询客户'?></option><?php foreach($users as $u): ?><option value="<?=(int)$u['id']?>"><?=h($u['username'])?>（<?=(int)$u['mobile_limit']?> 台）</option><?php endforeach ?></select><?php if(utf8_length($mobileCustomerQ)>=2 && !$users): ?><small class="footnote">未找到匹配客户，请更换关键词</small><?php endif ?></div>
-            <div class="field"><label>手机名称</label><input name="display_name" maxlength="120" placeholder="客户手机"></div>
-            <div class="field"><label>手机型号</label><input name="phone_model" maxlength="120" placeholder="例如 Samsung Galaxy S24"></div>
-            <div class="field"><label>手机指纹（SHA-256）</label><input name="phone_id" pattern="[a-fA-F0-9]{64}" maxlength="64" required placeholder="64 位设备指纹"></div>
+            <div class="field"><label for="device-user_id">客户账号</label><select required id="device-user_id" name="user_id"><option value=""><?=utf8_length($mobileCustomerQ)>=2?'选择匹配的客户':'请先查询客户'?></option><?php foreach($users as $u): ?><option value="<?=(int)$u['id']?>"><?=h($u['username'])?>（<?=(int)$u['mobile_limit']?> 台）</option><?php endforeach ?></select><?php if(utf8_length($mobileCustomerQ)>=2 && !$users): ?><small class="footnote">未找到匹配客户，请更换关键词</small><?php endif ?></div>
+            <div class="field"><label for="device-display_name">手机名称</label><input id="device-display_name" name="display_name" maxlength="120" placeholder="客户手机"></div>
+            <div class="field"><label for="device-phone_model">手机型号</label><input id="device-phone_model" name="phone_model" maxlength="120" placeholder="例如 Samsung Galaxy S24"></div>
+            <div class="field"><label for="device-phone_id">手机指纹（SHA-256）</label><input id="device-phone_id" name="phone_id" pattern="[a-fA-F0-9]{64}" maxlength="64" required placeholder="64 位设备指纹"></div>
           </div>
           <button class="btn primary" type="submit">绑定手机</button>
         </form>
-        <p class="footnote">仅需稳定手机指纹、备注和可选型号。旧版客户端仍可以连接，但上传的 IMEI/手机号字段将被服务器忽略。</p>
-      </div>
+        <details class="help-details" data-refresh-key="mobile-legacy-help"><summary>旧版客户端兼容</summary><p>旧版客户端仍可以连接，上传的 IMEI/手机号字段将被服务器忽略。</p></details>
+      </details>
     </section>
     <?php endif ?>
     <?php if($tab==='blacklist'): ?>
     <section>
-      <?php if($canBlock): ?><div class="card"><div class="card-head"><h2>单独禁止指定标识</h2></div>
+      <?php if($canBlock): ?><details class="card admin-disclosure" data-refresh-key="blacklist-add"><summary>单独禁止指定标识</summary>
         <form data-ajax="device_blacklist_add" data-confirm-submit="确认独立拉黑此标识？匹配电脑会话或手机绑定将立即撤销。">
           <input type="hidden" name="action" value="device_blacklist_add">
           <div class="form-grid">
-            <div class="field"><label>禁止类型</label><select name="kind" required><option value="computer_id">电脑 ID</option><option value="phone_id">手机指纹</option></select></div>
-            <div class="field"><label>标识原值</label><input name="identifier" required placeholder="电脑或手机指纹（64 位十六进制）"></div>
-            <div class="field"><label>原因</label><input name="reason" maxlength="255" required value="管理员禁止访问"></div>
+            <div class="field"><label for="device-kind">禁止类型</label><select id="device-kind" name="kind" required><option value="computer_id">电脑 ID</option><option value="phone_id">手机指纹</option></select></div>
+            <div class="field"><label for="device-identifier">标识原值</label><input id="device-identifier" name="identifier" required placeholder="电脑或手机指纹（64 位十六进制）"></div>
+            <div class="field"><label for="device-reason">原因</label><input id="device-reason" name="reason" maxlength="255" required value="管理员禁止访问"></div>
           </div>
           <button class="btn primary" type="submit">加入黑名单</button>
         </form>
-      </div><?php endif ?>
+      </details><?php endif ?>
       <div class="card"><div class="card-head"><h2>有效禁止访问记录</h2><span class="count">筛选后共 <?=$total?> 条</span></div>
-        <div class="table-scroll"><table><thead><tr><th>禁止类型</th><th>标识摘要</th><th>原因</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>禁止类型</th><th>标识摘要</th><th>原因</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
         <?php foreach($blacklist as $b): $typeName=['computer_id'=>'电脑 ID','phone_id'=>'手机指纹'][$b['identifier_type']]??'其他'; ?>
           <tr><td><?=h($typeName)?></td><td><code><?=h(substr($b['identifier_hash'],0,16))?>…</code></td>
             <td><?=h($b['reason'])?></td><td><?=h(utc_to_cn($b['created_at']))?></td>

@@ -237,8 +237,8 @@ function release_package_overview(): void {
     ?>
     <section class="card" id="legacy-operation-packages">
       <div class="card-head"><h2>操作包管理中心</h2><span class="count"><?=count($categories)?> 个分类 · <?=count($groups)?> 个独立包 · 共 <?=$pkgTotal?> 个版本</span></div>
-      <p class="muted">加密操作包与签名更新 ZIP 分开管理；下载数据按操作包 ID 统计。</p>
       <?php if($canEdit): ?>
+      <details class="admin-disclosure" data-refresh-key="package-publish"><summary>上传并发布加密操作包</summary>
       <form data-ajax="package_publish" enctype="multipart/form-data" class="package-publish-form">
         <input type="hidden" name="action" value="package_publish">
         <div class="form-grid">
@@ -258,8 +258,9 @@ function release_package_overview(): void {
         <div class="editor-actions"><button class="btn primary" data-confirm-submit="确认上传并立即启用此加密操作包版本？现有客户可能开始下载新版本。">上传并发布加密操作包</button></div>
       </form>
       <details class="help-details" data-refresh-key="package-help"><summary>操作包格式与授权说明</summary>
-        <p>抖音主包与通知包共用“抖音”授权，但各自独立发布；客户端仍按原包 ID 下载。</p>
+        <p>加密操作包与签名更新 ZIP 分开管理；下载数据按操作包 ID 统计。抖音主包与通知包共用“抖音”授权，但各自独立发布；客户端仍按原包 ID 下载。</p>
         <p>仅接受加密工具生成的 JSON：<code>{"envelope":{"manifest":"Base64","signature":"Base64","nonce":"Base64","ciphertext":"Base64"},"content_key":"Base64"}</code>。版本不可覆盖，发布后默认使用已启用的最高版本。</p>
+      </details>
       </details>
       <?php endif ?>
       <div class="card-head package-subsection-head"><h2>操作包概览</h2></div>
@@ -403,7 +404,7 @@ function release_admin_view(): void {
       <form class="inline-form" data-ajax="release_cleanup_apply">
         <input type="hidden" name="action" value="release_cleanup_apply">
         <select name="scope" aria-label="清理范围"><option value="all">操作包 + 核心</option><option value="packages">仅操作包</option><option value="core">仅核心 ZIP</option></select>
-        <button class="btn primary" type="submit">一键清理旧版</button>
+        <button class="btn" type="submit">一键清理旧版</button>
       </form>
       <p class="footnote">按独立包 ID / 核心渠道识别，保留最新版本、当前可用版本及必要兼容版本；先预览再确认。</p>
     </div>
@@ -432,7 +433,7 @@ function release_admin_view(): void {
       </section>
       <details class="help-details" data-refresh-key="download-api-help"><summary>客户端查询接口</summary><p><a href="api/phonehub.php?action=scrcpy_download" target="_blank" rel="noopener">scrcpy_download</a> · <a href="api/phonehub.php?action=main_program_download" target="_blank" rel="noopener">main_program_download</a></p><p>公开查询，返回下载地址，缓存最长 5 分钟。</p></details>
     </div>
-    <div class="card"><div class="card-head"><h2>上传新版本（50 MB 以内）</h2></div>
+    <details class="card admin-disclosure" data-refresh-key="release-publish"><summary>上传新版本（50 MB 以内）</summary>
       <form data-ajax="release_publish" enctype="multipart/form-data">
        <input type="hidden" name="action" value="release_publish">
        <div class="form-grid">
@@ -448,7 +449,7 @@ function release_admin_view(): void {
         <p>服务器需启用 sodium 和 ZipArchive；PHP 上传上限至少 50 MB。签名私钥仅保存在服务器，不上传 GitHub。</p>
         <p>客户端必须使用预置公钥验证 Ed25519 签名、文件 SHA-256，并安全解压 ZIP；不能直接信任接口返回的公钥。</p>
       </details>
-    </div>
+    </details>
     <div class="card"><div class="card-head"><h2>签名公钥</h2></div>
       <?php $pub=release_public_key(); ?>
       <?php if ($pub): ?>
