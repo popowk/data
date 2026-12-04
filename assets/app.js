@@ -235,7 +235,8 @@
     } catch(err){toast(err.message,true);}
     finally {
       submittingForms.delete(form);
-      if(submit)submit.disabled=false;
+      if(action==='account_bulk')syncAccountSelection();
+      else if(submit)submit.disabled=false;
     }
   });
   function openPlanEditor(data) {

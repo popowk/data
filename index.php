@@ -540,8 +540,9 @@ $nav=[
 <div class="field"><label for="account-filter-status">状态</label><select id="account-filter-status" name="status">
 <?php foreach(['all'=>'全部状态','enabled'=>'已启用','disabled'=>'已停用'] as $value=>$label): ?><option value="<?=h($value)?>" <?=$accountFilters['status']===$value?'selected':''?>><?=h($label)?></option><?php endforeach ?>
 </select></div>
-<details class="account-filter-extra" data-refresh-key="account-filter-extra" <?=($accountFilters['expiry']!=='all'||$accountFilters['usage']!=='all'||$accountFilters['activity']!=='all'||$accountFilters['plan']!=='all')?'open':''?>>
-<summary>更多筛选<?php $extraFilterCount=count(array_filter([$accountFilters['expiry'],$accountFilters['usage'],$accountFilters['activity'],$accountFilters['plan']],static fn($value)=>$value!=='all')); if($extraFilterCount): ?>（<?=$extraFilterCount?>）<?php endif ?></summary>
+<?php $extraFilterCount=count(array_filter([$accountFilters['expiry'],$accountFilters['usage'],$accountFilters['activity'],$accountFilters['plan']],static fn($value)=>$value!=='all')); ?>
+<details class="account-filter-extra" data-refresh-key="account-filter-extra" <?=$extraFilterCount?'open':''?>>
+<summary>更多筛选<?php if($extraFilterCount): ?>（<?=$extraFilterCount?>）<?php endif ?></summary>
 <div class="account-filter-extra-grid">
 <div class="field"><label for="account-filter-expiry">到期情况</label><select id="account-filter-expiry" name="expiry">
 <?php foreach(['all'=>'全部期限','expired'=>'已过期','due7'=>'未来 7 天到期','due30'=>'未来 30 天到期','permanent'=>'永久','valid'=>'未过期（含永久）'] as $value=>$label): ?><option value="<?=h($value)?>" <?=$accountFilters['expiry']===$value?'selected':''?>><?=h($label)?></option><?php endforeach ?>
