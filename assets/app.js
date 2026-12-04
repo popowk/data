@@ -90,6 +90,7 @@
       if(!updated || !root.isConnected)throw new Error('页面会话可能已失效');
       preserveDetails(root,updated);
       root.replaceWith(updated);
+      syncAccountSelection();
     });
     refreshQueue=refresh;
     return refresh;
@@ -545,15 +546,28 @@
         .then(()=>toast('电脑 ID 已复制')).catch(()=>toast('复制失败，请手动选择',true));
     }
   });
-  // Group bulk form: only submit values for options the administrator explicitly enables.
+  function syncAccountSelection() {
+    const form=$('#customer-bulk-form');if(!form)return;
+    const rows=[...document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]')];
+    const count=rows.filter(el=>el.checked).length;
+    const all=$('[data-account-select-all]');
+    if(all){all.checked=rows.length>0&&count===rows.length;all.indeterminate=count>0&&count<rows.length;all.disabled=rows.length===0;}
+    const output=$('[data-account-selection-count]',form);
+    if(output)output.textContent='已选 '+count+' 位';
+    const submit=$('button[type="submit"]',form);
+    if(submit)submit.disabled=count===0||submittingForms.has(form);
+    const group=form.elements.group_id;
+    if(group){group.hidden=form.elements.operation.value!=='move';group.disabled=group.hidden;}
+  }
+  // Keep bulk controls aligned with actual row selection; preserve group bulk behavior.
   document.addEventListener('change',event=>{
     if(event.target.matches('[data-account-select-all]')){
       document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]').forEach(el=>{el.checked=event.target.checked;});
+      syncAccountSelection();
       return;
     }
-    if(event.target.matches('#customer-bulk-form select[name="operation"]')){
-      const group=event.target.form.elements.group_id;
-      if(group)group.disabled=event.target.value!=='move';
+    if(event.target.matches('input[form="customer-bulk-form"][name="ids[]"],#customer-bulk-form select[name="operation"]')){
+      syncAccountSelection();
       return;
     }
     if(event.target.id==='opening-plan') {
@@ -585,5 +599,6 @@
       if(meta)meta.textContent=event.target.value?(count+' 位客户将受到影响'):'尚未选择分组';
     }
   });
+  syncAccountSelection();
   if ($('#update-status')) checkUpdate();
 })();

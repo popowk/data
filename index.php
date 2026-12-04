@@ -518,15 +518,15 @@ $nav=[
   minlength="9" maxlength="128" placeholder="留空自动生成，或输入至少 9 位且不含中文的密码">
 </div>
 <div class="field"><label for="account-group">客户分组</label><select id="account-group" name="group_id"><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select></div>
-<div class="field"><label>到期时间（留空永久，北京时间）</label><input name="license_until" type="datetime-local" step="1"></div>
-<div class="field"><label>电脑授权名额（1–100）</label><input name="device_limit" type="number" min="1" max="100" value="3"></div>
-<div class="field"><label>安卓手机名额（0 表示禁止绑定）</label><input name="mobile_limit" type="number" min="0" max="1000" value="1"></div>
+<div class="field"><label for="account-license_until">到期时间（留空永久，北京时间）</label><input id="account-license_until" name="license_until" type="datetime-local" step="1"></div>
+<div class="field"><label for="account-device_limit">电脑授权名额（1–100）</label><input id="account-device_limit" name="device_limit" type="number" min="1" max="100" value="3"></div>
+<div class="field"><label for="account-mobile_limit">安卓手机名额（0 表示禁止绑定）</label><input id="account-mobile_limit" name="mobile_limit" type="number" min="0" max="1000" value="1"></div>
 <div class="field span2"><label>平台与扩展权限</label><div class="check-row"><label><input type="checkbox" name="entitlements[]" value="douyin" checked> 抖音</label><label><input type="checkbox" name="entitlements[]" value="xiaohongshu"> 小红书</label><label><input type="checkbox" name="entitlements[]" value="mcp" <?=$adminRole==='admin'?'disabled':''?>> MCP</label><label><input type="checkbox" name="entitlements[]" value="mcp-codex" <?=$adminRole==='admin'?'disabled':''?>> Codex MCP</label><label><input type="checkbox" name="entitlements[]" value="mcp-harness" <?=$adminRole==='admin'?'disabled':''?>> DeepSeek Harness MCP</label><label><input type="checkbox" name="entitlements[]" value="skill" <?=$adminRole==='admin'?'disabled':''?>> Skill</label></div><span class="footnote">MCP / Skill 须同时开启全局权限。</span></div>
-<div class="field"><label>账号状态</label><label class="check-row"><input type="checkbox" name="enabled" checked> 启用账号</label></div>
-<div class="field"><label>AI 功能</label><label class="check-row"><input type="checkbox" name="ai_enabled" checked> 允许使用 AI</label></div>
-<div class="field"><label>AI 每日请求额度（0–5000）</label><input name="ai_daily_limit" type="number" min="0" max="5000" value="100"></div>
-<div class="field span2"><label>客户端自带 API Key</label><label class="check-row"><input type="checkbox" name="allow_client_ai_key" <?=$adminRole==='admin'?'disabled':''?>> 允许该客户自带 Key（还需全局开关）</label></div>
-<div class="field span2"><label>内部备注</label><input name="notes" maxlength="500" placeholder="可填写客户联系方式、购买产品等"></div>
+<div class="field"><label class="check-row"><input type="checkbox" name="enabled" checked> 启用账号</label></div>
+<div class="field"><label class="check-row"><input type="checkbox" name="ai_enabled" checked> 允许使用 AI</label></div>
+<div class="field"><label for="account-ai_daily_limit">AI 每日请求额度（0–5000）</label><input id="account-ai_daily_limit" name="ai_daily_limit" type="number" min="0" max="5000" value="100"></div>
+<div class="field span2"><label class="check-row"><input type="checkbox" name="allow_client_ai_key" <?=$adminRole==='admin'?'disabled':''?>> 允许该客户自带 Key（还需全局开关）</label></div>
+<div class="field span2"><label for="account-notes">内部备注</label><input id="account-notes" name="notes" maxlength="500" placeholder="可填写客户联系方式、购买产品等"></div>
 </div><div class="editor-actions"><button class="btn primary">保存授权</button></div></form></div>
 <?php endif ?>
 <div class="card">
@@ -540,6 +540,9 @@ $nav=[
 <div class="field"><label for="account-filter-status">状态</label><select id="account-filter-status" name="status">
 <?php foreach(['all'=>'全部状态','enabled'=>'已启用','disabled'=>'已停用'] as $value=>$label): ?><option value="<?=h($value)?>" <?=$accountFilters['status']===$value?'selected':''?>><?=h($label)?></option><?php endforeach ?>
 </select></div>
+<details class="account-filter-extra" data-refresh-key="account-filter-extra" <?=($accountFilters['expiry']!=='all'||$accountFilters['usage']!=='all'||$accountFilters['activity']!=='all'||$accountFilters['plan']!=='all')?'open':''?>>
+<summary>更多筛选<?php $extraFilterCount=count(array_filter([$accountFilters['expiry'],$accountFilters['usage'],$accountFilters['activity'],$accountFilters['plan']],static fn($value)=>$value!=='all')); if($extraFilterCount): ?>（<?=$extraFilterCount?>）<?php endif ?></summary>
+<div class="account-filter-extra-grid">
 <div class="field"><label for="account-filter-expiry">到期情况</label><select id="account-filter-expiry" name="expiry">
 <?php foreach(['all'=>'全部期限','expired'=>'已过期','due7'=>'未来 7 天到期','due30'=>'未来 30 天到期','permanent'=>'永久','valid'=>'未过期（含永久）'] as $value=>$label): ?><option value="<?=h($value)?>" <?=$accountFilters['expiry']===$value?'selected':''?>><?=h($label)?></option><?php endforeach ?>
 </select></div>
@@ -553,6 +556,7 @@ $nav=[
 <option value="all">全部套餐</option><option value="legacy" <?=$accountFilters['plan']==='legacy'?'selected':''?>>旧授权（无套餐）</option><option value="custom" <?=$accountFilters['plan']==='custom'?'selected':''?>>自定义授权</option>
 <?php foreach($accountPlanTemplates as $code=>$p): ?><option value="<?=h($code)?>" <?=$accountFilters['plan']===$code?'selected':''?>><?=h($p['label'])?><?=$p['enabled']?'':'（已停用）'?></option><?php endforeach ?>
 </select></div>
+</div></details>
 <div class="account-filter-actions"><button class="btn primary" type="submit">查询</button><a class="btn" href="?view=accounts">重置</a></div>
 </form></div>
 <?php
@@ -564,13 +568,13 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
       '', '&', PHP_QUERY_RFC3986);
 };
 ?>
-<div class="card"><div class="card-head"><h2>客户列表</h2><?php if(phonehub_role_can_view($adminRole,'account_history')): ?><a class="small-link" href="?view=account_history">已删除客户</a><?php endif ?><span class="count">匹配 <?=$accountTotal?> 位 · 第 <?=$accountPage?> / <?=$accountPages?> 页（每页 30 位）</span></div>
+<div class="card"><div class="card-head"><h2>客户列表</h2><?php if(phonehub_role_can_view($adminRole,'account_history')): ?><a class="small-link" href="?view=account_history">已删除客户</a><?php endif ?><span class="count">共 <?=$accountTotal?> 位</span></div>
 <?php $canBulk=phonehub_role_can_action($adminRole,'account_bulk'); if($canBulk): ?>
 <form id="customer-bulk-form" class="inline-form customer-bulk-form" data-ajax="account_bulk">
 <input type="hidden" name="action" value="account_bulk">
 <select name="operation" aria-label="批量操作"><option value="disable">批量停用</option><option value="enable">批量启用</option><option value="move">移动分组</option></select>
-<select name="group_id" aria-label="目标分组" disabled><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select>
-<button class="btn" type="submit">执行所选客户</button></form><?php endif ?>
+<select name="group_id" aria-label="目标分组" hidden disabled><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select>
+<output class="bulk-selection-count" aria-live="polite" data-account-selection-count>已选 0 位</output><button class="btn" type="submit" disabled>执行所选客户</button></form><?php endif ?>
 <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-account-select-all aria-label="选择本页全部客户"></th><?php endif ?><th>客户账号</th><th>客户套餐</th><th>分组</th><th>电脑名额</th><th>手机额度</th><th>最后活跃（北京时间）</th><th>授权截止（北京时间）</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
 <?php foreach($accounts as $a): $payload=['id'=>(int)$a['id'],'username'=>$a['username'],'group_id'=>(int)$a['group_id'],'device_limit'=>(int)$a['device_limit'],'mobile_limit'=>(int)$a['mobile_limit'],'opening_plan_code'=>$a['opening_plan_code']??null,'license_until'=>utc_to_input($a['license_until']),'entitlements'=>json_decode((string)$a['entitlements'],true)?:[],'notes'=>$a['notes'],'enabled'=>(bool)$a['enabled'],'ai_enabled'=>(bool)$a['ai_enabled'],'allow_client_ai_key'=>(bool)$a['allow_client_ai_key'],'ai_daily_limit'=>(int)$a['ai_daily_limit']]; ?>
 <tr><?php if($canBulk): ?><td><input type="checkbox" form="customer-bulk-form" name="ids[]" value="<?=(int)$a['id']?>" aria-label="选择 <?=h($a['username'])?>"></td><?php endif ?><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><?=h(implode('、',array_map(static fn($x)=>['douyin'=>'抖音','xiaohongshu'=>'小红书','mcp'=>'MCP','skill'=>'Skill','mcp-codex'=>'Codex MCP','mcp-harness'=>'DeepSeek Harness MCP'][$x]??$x,json_decode((string)$a['entitlements'],true)?:[])))?></td>
