@@ -10,6 +10,18 @@ require_once dirname(__DIR__).'/app/features.php';
 require dirname(__DIR__).'/app/updater.php';
 require_once dirname(__DIR__).'/api/extensions.php';
 
+// Shared pagination preserves the caller's query and anchor, escapes HTML, and
+// retains the existing single-page, edge-link and page-caption conventions.
+$pagerLink=static fn(int $n):string=>'index.php?view=accounts&q=a%26b&page='.$n.'#list';
+ob_start();phonehub_admin_pagination(2,4,$pagerLink,'客户列表分页',edges:true);$pagerHtml=ob_get_clean();
+foreach (['aria-label="客户列表分页"','第 2 / 4 页','rel="prev"','rel="next"','首页','末页','q=a%26b&amp;page=1#list','q=a%26b&amp;page=3#list'] as $expected)
+    if (!str_contains($pagerHtml,$expected)) throw new RuntimeException('shared pagination missing: '.$expected);
+ob_start();phonehub_admin_pagination(1,1,$pagerLink,'单页','device-pager',false);$singlePager=ob_get_clean();
+if ($singlePager!=='') throw new RuntimeException('single page pager should be hidden');
+ob_start();phonehub_admin_pagination(1,1,$pagerLink,'客户分页',caption:'每页 30 位');$singlePager=ob_get_clean();
+if (!str_contains($singlePager,'每页 30 位') || str_contains($singlePager,'rel="prev"') || str_contains($singlePager,'rel="next"'))
+    throw new RuntimeException('single page caption or bounds incorrect');
+
 $xhsRow=static function (int $version,string $minimum): array {
     $manifest=json_encode(['package_id'=>'xiaohongshu','version'=>$version,'min_host'=>$minimum],JSON_THROW_ON_ERROR);
     return ['version'=>$version,'envelope'=>json_encode(['manifest'=>base64_encode($manifest)],JSON_THROW_ON_ERROR)];

@@ -264,7 +264,7 @@ function release_package_overview(): void {
       </details>
       <?php endif ?>
       <div class="card-head package-subsection-head"><h2>操作包概览</h2></div>
-      <form class="device-search-form" method="get" action="index.php">
+      <form class="device-search-form admin-search-form" method="get" action="index.php">
         <input type="hidden" name="view" value="releases">
         <label for="pkg-history-filter">操作包 ID</label>
         <input id="pkg-history-filter" name="pkg_q" maxlength="32" pattern="[a-z0-9-]*"
@@ -291,11 +291,7 @@ function release_package_overview(): void {
         <?php endforeach ?>
         <?php if (!$rows): ?><tr><td colspan="5" class="empty-result">暂无已发布的操作包版本</td></tr><?php endif ?>
       </tbody></table></div>
-      <?php if($pkgPages>1): ?><nav class="device-pager" aria-label="操作包历史分页">
-        <?php if($pkgPage>1): ?><a class="btn" href="<?=h($packagePageLink($pkgPage-1))?>">上一页</a><?php endif ?>
-        <span>第 <?=$pkgPage?> / <?=$pkgPages?> 页</span>
-        <?php if($pkgPage<$pkgPages): ?><a class="btn" href="<?=h($packagePageLink($pkgPage+1))?>">下一页</a><?php endif ?>
-      </nav><?php endif ?>
+      <?php phonehub_admin_pagination($pkgPage,$pkgPages,$packagePageLink,'操作包历史分页','device-pager',false); ?>
       <details class="help-details package-bottom-note" data-refresh-key="package-download-rules"><summary>版本与下载规则</summary><p>加密操作包与签名更新 ZIP 分开管理；下载数据按操作包 ID 统计。客户端获取已启用的最高版本；所有版本停用后不可下载。</p></details>
     </section>
     <?php
@@ -331,7 +327,7 @@ function release_download_history_view(): void {
     ?>
     <section class="card" id="operation-download-history">
       <div class="card-head"><h2>操作包下载记录</h2><span class="count">共 <?=$total?> 条</span></div>
-      <form class="device-search-form" method="get" action="index.php">
+      <form class="device-search-form admin-search-form" method="get" action="index.php">
         <input type="hidden" name="view" value="releases">
         <input id="operation-download-q" aria-label="客户账号 / 操作包 ID" name="download_q" maxlength="64"
           value="<?=h($keyword)?>" placeholder="搜索客户或包 ID">
@@ -343,11 +339,7 @@ function release_download_history_view(): void {
         <?php endforeach ?>
         <?php if(!$rows): ?><tr><td colspan="3">没有符合条件的下载记录</td></tr><?php endif ?>
       </tbody></table></div>
-      <?php if($pages>1): ?><nav class="device-pager" aria-label="操作包下载记录分页">
-        <?php if($page>1): ?><a class="btn" href="<?=h($pageLink($page-1))?>">上一页</a><?php endif ?>
-        <span>第 <?=$page?> / <?=$pages?> 页</span>
-        <?php if($page<$pages): ?><a class="btn" href="<?=h($pageLink($page+1))?>">下一页</a><?php endif ?>
-      </nav><?php endif ?>
+      <?php phonehub_admin_pagination($page,$pages,$pageLink,'操作包下载记录分页','device-pager',false); ?>
     </section>
     <?php
 }
@@ -458,7 +450,7 @@ function release_admin_view(): void {
       <?php else: ?><p class="muted">首次发布后显示签名公钥。</p><?php endif ?>
     </div>
     <div class="card" id="release-history"><div class="card-head"><h2>已发布版本</h2><span class="count"><?=$releaseCount?> 个版本；每页 10 条</span></div>
-      <form class="device-search-form" method="get" action="index.php">
+      <form class="device-search-form admin-search-form" method="get" action="index.php">
         <input type="hidden" name="view" value="releases">
         <label for="release-history-filter">目标、渠道或版本号</label>
         <input id="release-history-filter" name="release_q" maxlength="48" value="<?=h($releaseQ)?>" placeholder="core / stable / 1.0.0">
@@ -472,11 +464,7 @@ function release_admin_view(): void {
         <?php endif ?>
         </td></tr><?php endforeach ?>
       </tbody></table></div>
-      <?php if($releasePages>1): ?><nav class="device-pager" aria-label="签名版本分页">
-        <?php if($releasePage>1): ?><a class="btn" href="<?=h($releasePageLink($releasePage-1))?>">上一页</a><?php endif ?>
-        <span>第 <?=$releasePage?> / <?=$releasePages?> 页</span>
-        <?php if($releasePage<$releasePages): ?><a class="btn" href="<?=h($releasePageLink($releasePage+1))?>">下一页</a><?php endif ?>
-      </nav><?php endif ?>
+      <?php phonehub_admin_pagination($releasePage,$releasePages,$releasePageLink,'签名版本分页','device-pager',false); ?>
     </div>
     <?php release_package_overview();release_download_history_view(); ?>
     <?php

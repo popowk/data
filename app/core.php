@@ -759,6 +759,24 @@ function phonehub_admin_page(mixed $raw): int {
     $page=is_string($raw)||is_int($raw)?(string)$raw:'';
     return ctype_digit($page) && strlen($page)<=6 && (int)$page>0?min((int)$page,100000):1;
 }
+/** Shared admin pagination; callers own the filter-preserving URL builder. */
+function phonehub_admin_pagination(int $page,int $pages,callable $link,string $label,string $style='account-pagination',bool $always=true,bool $edges=false,string $caption=''): void {
+    if (!$always && $pages<=1) return;
+    $caption=$caption!==''?$caption:"第 $page / $pages 页";
+    ?>
+    <nav class="<?=h($style)?>" aria-label="<?=h($label)?>">
+      <?php if($page>1): ?>
+        <?php if($edges): ?><a class="btn" href="<?=h($link(1))?>">首页</a><?php endif ?>
+        <a class="btn" rel="prev" href="<?=h($link($page-1))?>">上一页</a>
+      <?php endif ?>
+      <span><?=h($caption)?></span>
+      <?php if($page<$pages): ?>
+        <a class="btn" rel="next" href="<?=h($link($page+1))?>">下一页</a>
+        <?php if($edges): ?><a class="btn" href="<?=h($link($pages))?>">末页</a><?php endif ?>
+      <?php endif ?>
+    </nav>
+    <?php
+}
 /**
  * Build bounded, parameterized customer list filters. No untrusted GET field
  * may enter SQL syntax or LIMIT/OFFSET.

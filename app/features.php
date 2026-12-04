@@ -1015,17 +1015,7 @@ function feature_view(string $view,bool $embedded=false): void {
           </tr><?php endforeach ?>
           <?php if (!$logs): ?><tr><td colspan="5" class="empty-result">没有符合条件的日志，请调整关键词或搜索范围。</td></tr><?php endif ?>
           </tbody></table></div>
-          <nav class="account-pagination" aria-label="客户端日志分页">
-            <?php if($page>1): ?>
-              <a class="btn" href="<?=h($pageLink(1))?>">首页</a>
-              <a class="btn" href="<?=h($pageLink($page-1))?>">上一页</a>
-            <?php endif ?>
-            <span>第 <?=$page?> / <?=$pages?> 页</span>
-            <?php if($page<$pages): ?>
-              <a class="btn" href="<?=h($pageLink($page+1))?>">下一页</a>
-              <a class="btn" href="<?=h($pageLink($pages))?>">末页</a>
-            <?php endif ?>
-          </nav>
+          <?php phonehub_admin_pagination($page,$pages,$pageLink,'客户端日志分页',edges:true); ?>
         </div><?php
     }
 }
@@ -1535,7 +1525,7 @@ function phonehub_communications_view(): void {
     ?>
     <div class="card"><details class="help-details" data-refresh-key="new-announcement"><summary>新建公告</summary><?php phonehub_announcement_form($groups); ?></details></div>
     <div class="card"><div class="card-head"><h2>公告列表</h2><span class="count"><?=$total?> 条</span></div>
-      <form method="get" class="inline-form"><input type="hidden" name="view" value="communications"><select name="announcement_status" aria-label="公告状态"><option value="active" <?=$announcementFilter==='active'?'selected':''?>>有效公告</option><option value="all" <?=$announcementFilter==='all'?'selected':''?>>全部公告</option></select><input name="announcement_q" value="<?=h($announcementQ)?>" placeholder="搜索公告"><button class="btn">查询</button></form>
+      <form method="get" class="inline-form admin-search-form" aria-label="搜索公告"><input type="hidden" name="view" value="communications"><select name="announcement_status" aria-label="公告状态"><option value="active" <?=$announcementFilter==='active'?'selected':''?>>有效公告</option><option value="all" <?=$announcementFilter==='all'?'selected':''?>>全部公告</option></select><input aria-label="公告关键词" name="announcement_q" value="<?=h($announcementQ)?>" placeholder="搜索公告"><button class="btn">查询</button></form>
       <?php foreach($rows as $a):
         $now=time();$startTs=$a['starts_at']?strtotime($a['starts_at'].' UTC'):null;$endTs=$a['expires_at']?strtotime($a['expires_at'].' UTC'):null;
         $state=!(int)$a['enabled']?'已停用':($endTs!==null && $endTs<=$now?'已过期':($startTs!==null && $startTs>$now?'待开始':'已发布'));
@@ -1558,10 +1548,10 @@ function phonehub_communications_view(): void {
     ?>
     <div class="card"><div class="card-head"><h2>客户反馈</h2><span class="count"><?=$total?> 条</span></div>
       <div class="update-actions"><a class="btn <?=$filter==='pending'?'primary':''?>" href="?view=communications&amp;tab=feedback">待处理</a><a class="btn <?=$filter==='all'?'primary':''?>" href="?view=communications&amp;tab=feedback&amp;status=all">全部</a></div>
-      <form method="get" action="index.php" class="inline-form">
+      <form method="get" action="index.php" class="inline-form admin-search-form" aria-label="搜索客户反馈">
         <input type="hidden" name="view" value="communications"><input type="hidden" name="tab" value="feedback"><input type="hidden" name="status" value="<?=h($filter)?>">
         <select name="source" aria-label="反馈来源"><option value="all" <?=$source==='all'?'selected':''?>>全部来源</option><option value="account" <?=$source==='account'?'selected':''?>>已登录</option><option value="guest" <?=$source==='guest'?'selected':''?>>未登录</option></select>
-        <input type="search" name="q" maxlength="100" placeholder="搜索账号、分组或反馈内容" value="<?=h($q)?>">
+        <input type="search" aria-label="反馈关键词" name="q" maxlength="100" placeholder="搜索账号、分组或反馈内容" value="<?=h($q)?>">
         <button class="btn" type="submit">搜索</button>
         <?php if($q!==''): ?><a class="btn" href="?view=communications&amp;tab=feedback&amp;status=<?=h($filter)?>">清除</a><?php endif ?>
       </form>
@@ -1583,6 +1573,6 @@ function phonehub_communications_view(): void {
     <?php endif;
     $link=static fn(int $p):string=>'index.php?'.http_build_query(['view'=>'communications','tab'=>$tab,'status'=>$filter,'source'=>$source,'q'=>$q,'announcement_status'=>$announcementFilter,'announcement_q'=>$announcementQ,'page'=>$p]);
     ?>
-    <nav class="account-pagination"><?php if($page>1): ?><a class="btn" href="<?=h($link($page-1))?>">上一页</a><?php endif ?><span>第 <?=$page?> / <?=$pages?> 页</span><?php if($page<$pages): ?><a class="btn" href="<?=h($link($page+1))?>">下一页</a><?php endif ?></nav>
+    <?php phonehub_admin_pagination($page,$pages,$link,'公告与反馈分页'); ?>
     <?php
 }
