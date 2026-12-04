@@ -151,7 +151,7 @@ async function main(){
     assert.ok(await mobileBinding.getByLabel('客户账号',{exact:true}).locator('option').count()>1);
     await page.locator('#device-search').fill('ci_browser');
     await page.locator('form.device-search-form').first().getByRole('button',{name:'搜索',exact:true}).click();
-    await page.waitForURL(/device_q=ci_browser&/);
+    await page.waitForURL(url=>url.searchParams.get('device_q')==='ci_browser' && url.searchParams.get('mobile_customer_q')==='ci_browser_customer');
     assert.equal(await customerSearch.getByLabel('先查找客户').inputValue(),'ci_browser_customer');
     await noOverflow('expanded mobile binding');
     await goto('releases');await noOverflow('release and downloads');

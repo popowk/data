@@ -258,7 +258,7 @@ function release_package_overview(): void {
         <div class="editor-actions"><button class="btn primary" data-confirm-submit="确认上传并立即启用此加密操作包版本？现有客户可能开始下载新版本。">上传并发布加密操作包</button></div>
       </form>
       <details class="help-details" data-refresh-key="package-help"><summary>操作包格式与授权说明</summary>
-        <p>加密操作包与签名更新 ZIP 分开管理；下载数据按操作包 ID 统计。抖音主包与通知包共用“抖音”授权，但各自独立发布；客户端仍按原包 ID 下载。</p>
+        <p>抖音主包与通知包共用“抖音”授权，但各自独立发布；客户端仍按原包 ID 下载。</p>
         <p>仅接受加密工具生成的 JSON：<code>{"envelope":{"manifest":"Base64","signature":"Base64","nonce":"Base64","ciphertext":"Base64"},"content_key":"Base64"}</code>。版本不可覆盖，发布后默认使用已启用的最高版本。</p>
       </details>
       </details>
@@ -296,7 +296,7 @@ function release_package_overview(): void {
         <span>第 <?=$pkgPage?> / <?=$pkgPages?> 页</span>
         <?php if($pkgPage<$pkgPages): ?><a class="btn" href="<?=h($packagePageLink($pkgPage+1))?>">下一页</a><?php endif ?>
       </nav><?php endif ?>
-      <p class="footnote package-bottom-note">客户端获取已启用的最高版本；所有版本停用后不可下载。</p>
+      <details class="help-details package-bottom-note" data-refresh-key="package-download-rules"><summary>版本与下载规则</summary><p>加密操作包与签名更新 ZIP 分开管理；下载数据按操作包 ID 统计。客户端获取已启用的最高版本；所有版本停用后不可下载。</p></details>
     </section>
     <?php
 }
