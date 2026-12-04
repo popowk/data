@@ -590,7 +590,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 </tbody></table></div>
 <nav class="account-pagination" aria-label="客户列表分页">
 <?php if($accountPage>1): ?><a class="btn" href="<?=h($accountPageLink($accountPage-1))?>">上一页</a><?php endif ?>
-<span>第 <?=$accountPage?> 页 / 共 <?=$accountPages?> 页</span>
+<span>第 <?=$accountPage?> 页 / 共 <?=$accountPages?> 页 · 每页 30 位</span>
 <?php if($accountPage<$accountPages): ?><a class="btn" href="<?=h($accountPageLink($accountPage+1))?>">下一页</a><?php endif ?>
 </nav></div>
 <?php elseif($view==='groups'): ?>
