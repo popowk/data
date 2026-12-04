@@ -141,7 +141,7 @@ async function main(){
     await noOverflow('mobile devices');
     const mobileBinding=page.locator('details[data-refresh-key="mobile-bind"]');
     assert.equal(await mobileBinding.evaluate(el=>el.open),false);
-    await mobileBinding.locator('summary').focus();await page.keyboard.press('Enter');
+    await mobileBinding.locator(':scope > summary').focus();await page.keyboard.press('Enter');
     const customerSearch=mobileBinding.locator('form[method="get"]');
     await customerSearch.getByLabel('先查找客户').fill('ci_browser_customer');
     await customerSearch.getByRole('button',{name:'查找客户'}).click();
@@ -160,11 +160,11 @@ async function main(){
       const form=panel.locator('form[data-ajax="'+action+'"]');
       assert.equal(await panel.evaluate(el=>el.open),false);
       assert.equal(await form.isVisible(),false);
-      await panel.locator('summary').focus();await page.keyboard.press('Enter');
+      await panel.locator(':scope > summary').focus();await page.keyboard.press('Enter');
       assert.equal(await form.isVisible(),true);
       assert.equal(await form.locator('button[data-confirm-submit]').count(),1);
       await noOverflow(action);
-      await panel.locator('summary').click();
+      await panel.locator(':scope > summary').click();
     }
     const downloads=page.locator('#download-settings');
     for(const action of ['scrcpy_url_save','main_program_url_save']){
