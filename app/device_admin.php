@@ -177,7 +177,7 @@ function device_admin_view(): void {
     <?php endif ?>
     <?php if($tab==='mobiles'): ?>
     <section>
-      <div class="card"><div class="card-head"><h2>安卓手机绑定</h2><span class="count">通过设备指纹绑定手机，不采集 IMEI 或手机号</span></div>
+      <div class="card"><div class="card-head"><h2>安卓手机绑定</h2></div>
         <div class="table-scroll"><table><thead><tr><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>管理操作</th></tr></thead><tbody>
         <?php foreach($phones as $d): ?>
           <tr><td><b><?=h($d['username'])?></b></td><td><?=h($d['phone_model']?:'型号未上报')?><small class="device-subline"><?=h($d['display_name'])?></small></td>
@@ -191,7 +191,7 @@ function device_admin_view(): void {
             <?php endif ?>
           </td></tr>
         <?php endforeach ?></tbody></table></div>
-        <p class="footnote">新版只使用手机指纹进行设备授权及操作包下载限制；历史设备的敏感资料不再在此页面显示，也不再从客户端采集。</p>
+        <details class="help-details" data-refresh-key="mobile-privacy"><summary>设备指纹与隐私</summary><p>仅使用手机指纹进行设备授权及操作包下载限制；不采集 IMEI 或手机号，历史敏感资料不再显示。</p></details>
       </div>
       <div class="card"><div class="card-head"><h2>管理员手动绑定手机</h2></div>
         <form class="device-search-form" method="get" action="index.php">

@@ -102,7 +102,23 @@ async function main(){
     const feedbackRow=page.locator('details').filter({hasText:'CI browser feedback'}).first();
     await feedbackRow.locator('[name="handled_note"]').fill('CI reviewed');
     await refreshed('feedback_handle',()=>feedbackRow.locator('form[data-ajax="feedback_handle"] button[type="submit"]').click());
+    await goto('cloud_features');await noOverflow('client capabilities');
+    const capabilityForm=page.locator('form[data-ajax="cloud_features_save"]');
+    for(const name of ['MCP 连接能力','Skill 技能能力']){
+      const control=capabilityForm.getByRole('checkbox',{name,exact:true});
+      const initial=await control.isChecked();
+      await control.focus();await page.keyboard.press('Space');assert.equal(await control.isChecked(),!initial);
+      await page.keyboard.press('Space');assert.equal(await control.isChecked(),initial);
+    }
+    assert.equal(await capabilityForm.getByRole('button',{name:'保存能力设置'}).count(),1);
     await goto('releases');await noOverflow('release and downloads');
+    const downloads=page.locator('#download-settings');
+    for(const action of ['scrcpy_url_save','main_program_url_save']){
+      const form=downloads.locator('form[data-ajax="'+action+'"]');
+      assert.equal(await form.locator('input[type="url"][name="download_url"]').count(),1);
+      assert.equal(await form.locator('button[data-confirm-submit]').count(),1);
+    }
+    assert.equal(await downloads.locator('details[data-refresh-key="download-api-help"] a').count(),2);
     // Update page itself is real; do not issue an install or probe production in browser test.
     await page.route('**/index.php',route=>{
       if(route.request().method()==='POST'&&(route.request().postData()||'').includes('update_check'))

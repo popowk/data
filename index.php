@@ -332,7 +332,7 @@ if (!admin_id()) {
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 · PhoneHub</title><link rel="stylesheet" href="assets/app.css?v=<?=rawurlencode(app_version())?>"><meta name="csrf" content="<?=h(csrf())?>"></head>
 <body class="auth-body"><main class="auth-card">
 <div class="brand"><span class="brand-mark">P</span><div><strong>PhoneHub</strong><small>License Console</small></div></div>
-<h1>登录管理后台</h1><p class="muted">统一管理客户、授权、设备会话及系统更新。</p>
+<h1>登录管理后台</h1>
 <form data-ajax="login"><input type="hidden" name="action" value="login"><div class="field"><label for="login-username">管理员账号</label><input id="login-username" name="username" autocomplete="username" required autofocus></div><div class="field"><label for="login-password">管理员密码</label><input id="login-password" type="password" name="password" autocomplete="current-password" required></div>
 <button class="btn primary full">登录</button></form><p id="message" class="footnote" role="status" aria-live="polite"></p></main><script src="assets/app.js?v=<?=rawurlencode(app_version())?>" defer></script></body></html>
 <?php exit; }
@@ -491,11 +491,11 @@ $nav=[
 <div class="stats"><div class="stat"><span>客户总数</span><strong><?=$total?></strong></div><div class="stat"><span>已启用账号</span><strong><?=$enabled?></strong></div><div class="stat"><span>在线电脑</span><strong><?=$devices?></strong></div><div class="stat"><span>客户分组</span><strong><?=$groupCount?></strong></div></div>
 <div class="card" id="license-usage-alerts">
 <div class="card-head"><h2>到期与名额提醒</h2><a href="?view=accounts">查看客户</a></div>
-<p class="muted">提醒仅供查看，不自动停用或解绑；名额使用率阈值为 80%。</p>
+<details class="help-details" data-refresh-key="license-alert-help"><summary>提醒规则</summary><p>仅供查看，不自动停用或解绑；名额使用率阈值为 80%。</p></details>
 <div class="stats">
-  <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;expiry=due7"><span>7 天内到期</span><strong><?=(int)($expiryAlerts['due7']??0)?></strong><small>查看客户</small></a>
+  <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;expiry=due7"><span>7 天内到期</span><strong><?=(int)($expiryAlerts['due7']??0)?></strong></a>
   <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;expiry=due30"><span>30 天内到期</span><strong><?=(int)($expiryAlerts['due30']??0)?></strong><small>含 7 天内</small></a>
-  <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;expiry=expired"><span>已过期</span><strong><?=(int)($expiryAlerts['expired']??0)?></strong><small>查看客户</small></a>
+  <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;expiry=expired"><span>已过期</span><strong><?=(int)($expiryAlerts['expired']??0)?></strong></a>
   <a class="stat" href="index.php?view=accounts&amp;usage=pc80"><span>电脑名额 ≥ 80%</span><strong><?=(int)($quotaAlerts['pc80']??0)?></strong><small>有效授权</small></a>
   <a class="stat" href="index.php?view=accounts&amp;usage=mobile80"><span>手机名额 ≥ 80%</span><strong><?=(int)($quotaAlerts['mobile80']??0)?></strong><small>有效授权</small></a>
 </div></div>
@@ -594,7 +594,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <?php if(phonehub_role_can_view($adminRole,'group_bulk')): require_once __DIR__.'/app/features.php'; feature_view('group_bulk',true); endif; ?>
 <?php elseif($view==='plans'): require_once __DIR__.'/app/features.php'; plan_admin_view(); ?>
 <?php elseif($view==='packages'): require_once __DIR__.'/app/release_admin.php'; ?>
-<div class="page-title"><div><h1>历史操作包</h1><p>只读查询</p></div></div>
+<div class="page-title"><div><h1>历史操作包</h1></div></div>
 <?php release_package_overview(); ?>
 <?php elseif($view==='update'): ?>
 <div class="page-title"><div><h1>系统维护</h1></div></div>

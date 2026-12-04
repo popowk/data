@@ -298,7 +298,7 @@ function ai_admin_view(bool $embedded=false): void {
     $today=(int)sql("SELECT COUNT(*) FROM phonehub_ai_usage WHERE created_at>=UTC_DATE()")->fetchColumn();
     ?>
     <?php if(!$embedded): ?><div class="page-title"><div><h1>AI 接口管理</h1><p>默认由服务器代理 DeepSeek；服务端密钥不会下发给客户端</p></div></div><?php endif ?>
-    <?php if($embedded): ?><div id="ai-management" class="page-title"><div><h2>AI 设置</h2><p>模型、配额与调用记录</p></div></div><?php endif ?>
+    <?php if($embedded): ?><div id="ai-management" class="page-title"><div><h2>AI 设置</h2></div></div><?php endif ?>
     <div class="card"><div class="card-head"><h2>服务端 AI 中转</h2><span class="pill <?=$s['enabled']?'ok':'off'?>"><?=$s['enabled']?'已开放':'已关闭'?></span></div>
       <form data-ajax="ai_settings_save">
         <input type="hidden" name="action" value="ai_settings_save">

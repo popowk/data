@@ -927,30 +927,26 @@ function feature_view(string $view,bool $embedded=false): void {
         ?><div class="page-title"><div><h1>客户端能力与 AI</h1></div></div>
         <form data-ajax="cloud_features_save" class="cloud-feature-form"><input type="hidden" name="action" value="cloud_features_save">
           <div class="cloud-feature-grid">
-            <section class="cloud-feature-card <?=$mcp?'is-enabled':'is-disabled'?>">
-              <div class="cloud-feature-top"><div class="cloud-feature-icon">M</div><span class="cloud-state"><?=$mcp?'全局已开放':'默认禁用'?></span></div>
-              <h2>MCP 连接能力</h2><p>授权客户可使用 MCP。</p>
-              <label class="cloud-switch"><input type="checkbox" name="mcp_enabled" <?=$mcp?'checked':''?>><span class="cloud-switch-ui"></span><span><?=$mcp?'已开启':'关闭 MCP'?></span></label>
+            <div class="cloud-feature-card">
+              <label class="cloud-switch"><span>MCP 连接能力</span><input type="checkbox" name="mcp_enabled" <?=$mcp?'checked':''?>><span class="cloud-switch-ui" aria-hidden="true"></span></label>
 
-            </section>
-            <section class="cloud-feature-card <?=$skill?'is-enabled':'is-disabled'?>">
-              <div class="cloud-feature-top"><div class="cloud-feature-icon skill">S</div><span class="cloud-state"><?=$skill?'全局已开放':'默认禁用'?></span></div>
-              <h2>Skill 技能能力</h2><p>授权客户可使用 Skill。</p>
-              <label class="cloud-switch"><input type="checkbox" name="skill_enabled" <?=$skill?'checked':''?>><span class="cloud-switch-ui"></span><span><?=$skill?'已开启':'关闭 Skill'?></span></label>
+            </div>
+            <div class="cloud-feature-card">
+              <label class="cloud-switch"><span>Skill 技能能力</span><input type="checkbox" name="skill_enabled" <?=$skill?'checked':''?>><span class="cloud-switch-ui" aria-hidden="true"></span></label>
 
-            </section>
+            </div>
           </div>
           <div class="card" style="margin-top:14px">
           <div class="card-head"><h2>MCP 平台独立授权</h2></div>
-          <p class="muted">Codex 和 DeepSeek Harness 需同时开启 MCP 总开关并单独授权客户。</p>
+          
           <div class="form-grid">
             <div class="field"><label class="check-row"><input type="checkbox" name="mcp_codex_enabled" <?=$codex?'checked':''?>> Codex MCP 全局开放</label></div>
             <div class="field"><label class="check-row"><input type="checkbox" name="mcp_harness_enabled" <?=$harness?'checked':''?>> DeepSeek Harness MCP 全局开放</label></div>
           </div>
         </div>
-          <div class="cloud-savebar"><div><strong>修改云端开放策略</strong><small>保存后立即影响后续授权检查与下载请求</small></div><button class="btn primary" type="submit">保存设置</button></div>
+          <div class="cloud-savebar"><button class="btn primary" type="submit">保存能力设置</button></div>
         </form>
-        <details class="help-details" data-refresh-key="cloud-help"><summary>客户端权限生效规则</summary><p>权限需要全局开关、客户授权和已启用版本同时满足。关闭后阻止后续查询与下载，不能远程删除已下载文件；客户端仍须定期校验授权。</p></details>
+        <details class="help-details" data-refresh-key="cloud-help"><summary>客户端权限生效规则</summary><p>保存后立即影响后续授权检查与下载请求。Codex 和 DeepSeek Harness 还需开启 MCP 总开关并单独授权客户。权限需要全局开关、客户授权和已启用版本同时满足。关闭后阻止后续查询与下载，不能远程删除已下载文件；客户端仍须定期校验授权。</p></details>
         <?php
         if (is_file(__DIR__.'/ai.php')) {
             require_once __DIR__.'/ai.php';
@@ -1145,7 +1141,7 @@ function plan_admin_view(): void {
     $activePlans=count(array_filter($plans,static fn($p)=>(int)$p['enabled']===1));
     $assignedAccounts=array_sum(array_map(static fn($p)=>(int)$p['users'],$plans));
     ?>
-    <div class="page-title"><div><h1>套餐管理</h1><p>新客户开户额度</p></div><button class="btn primary" type="button" data-action="new-plan">+ 新增套餐</button></div>
+    <div class="page-title"><div><h1>套餐管理</h1></div><button class="btn primary" type="button" data-action="new-plan">+ 新增套餐</button></div>
     <?php if(phonehub_role_can_action(admin_role(),'registration_save')):
         $registration=sql('SELECT * FROM phonehub_registration_settings WHERE id=1')->fetch();
         $registrationGroups=sql('SELECT id,name FROM phonehub_groups ORDER BY name,id')->fetchAll();
