@@ -466,28 +466,38 @@ if ($view==='accounts') {
         ' JOIN phonehub_users u ON u.id=page_ids.page_id LEFT JOIN phonehub_user_meta m ON m.user_id=u.id LEFT JOIN phonehub_groups g ON g.id=m.group_id ORDER BY u.id DESC',$params)->fetchAll():[];
 }
 $nav=[
-'dashboard'=>['概览','▦'],
-'accounts'=>['客户授权','♙'],
-'groups'=>['客户分组','◫'],
-'devices'=>['设备管理','▣'],
-'plans'=>['套餐管理','▤'],
-'client_logs'=>['客户端日志','☷'],
-'releases'=>['版本发布与操作包','⇧'],
-'cloud_features'=>['客户端能力与 AI','⚙'],
-'communications'=>['公告与反馈','☏'],
-'update'=>['系统维护','⟳'],
-'admins'=>['管理员管理','♧'],
+'dashboard'=>'概览',
+'accounts'=>'客户授权',
+'groups'=>'客户分组',
+'plans'=>'套餐管理',
+'devices'=>'设备管理',
+'client_logs'=>'客户端日志',
+'releases'=>'版本与操作包',
+'cloud_features'=>'客户端能力与 AI',
+'communications'=>'公告与反馈',
+'update'=>'系统维护',
+'admins'=>'管理员管理',
 ];
+// Legacy read-only operators can view packages but cannot access release management.
+if (!phonehub_role_can_view($adminRole,'releases') && phonehub_role_can_view($adminRole,'packages'))
+    $nav['packages']='历史操作包';
+$activeNav=match($view) {
+    'performance','audit'=>'update',
+    'account_history'=>'accounts',
+    'group_bulk'=>'groups',
+    'packages'=>isset($nav['packages'])?'packages':'releases',
+    default=>$view,
+};
 ?>
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf" content="<?=h(csrf())?>"><title>PhoneHub 管理控制台</title><link rel="stylesheet" href="assets/app.css?v=<?=rawurlencode(app_version())?>"></head>
-<body><div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark">P</span><div><strong>PhoneHub</strong><small>授权管理中心</small></div></div>
-<nav><?php foreach ($nav as $route=>$item): if (!phonehub_role_can_view($adminRole,$route)) continue; ?><a class="<?= $view===$route?'active':'' ?>" href="?view=<?=h($route)?>"><span class="nav-icon"><?=h($item[1])?></span><?=h($item[0])?></a><?php endforeach ?></nav>
-<div class="sidebar-footer"><span class="status-dot"></span> 运行中 <small><?=h(phonehub_role_label($adminRole))?> · v<?=h(app_version())?></small></div></aside>
-<div class="main"><header class="topbar"><div><span class="crumb">PhoneHub /</span> <?=h($nav[$view][0]??(['performance'=>'接口性能','audit'=>'操作记录','account_history'=>'授权变更明细','packages'=>'历史操作包'][$view]??'管理页面'))?></div><div class="top-right"><span class="avatar"><?=h(substr((string)($_SESSION['admin_user']??'A'),0,1))?></span><?=h($_SESSION['admin_user']??'管理员')?><button class="text-button" data-action="logout">退出</button></div></header>
+<body><div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">P</span><strong>PhoneHub</strong></div>
+<nav aria-label="后台主导航"><?php foreach ($nav as $route=>$label): if (!phonehub_role_can_view($adminRole,$route)) continue; ?><a class="<?= $activeNav===$route?'active':'' ?>" <?=$activeNav===$route?'aria-current="'.($view===$route?'page':'location').'"':''?> href="?view=<?=h($route)?>"><?=h($label)?></a><?php endforeach ?></nav>
+</aside>
+<div class="main"><header class="topbar"><div class="admin-context"><?=h(phonehub_role_label($adminRole))?> <small>v<?=h(app_version())?></small></div><div class="top-right"><span class="admin-name"><?=h($_SESSION['admin_user']??'管理员')?></span><button class="text-button" data-action="logout">退出</button></div></header>
 <main id="content" class="content">
 <?php if ($view==='dashboard'): ?>
-<div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts"><?=$adminRole==='viewer'?'查看客户':'+ 新增授权'?></a></div>
+<div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts">查看客户</a></div>
 <div class="stats"><div class="stat"><span>客户总数</span><strong><?=$total?></strong></div><div class="stat"><span>已启用账号</span><strong><?=$enabled?></strong></div><div class="stat"><span>在线电脑</span><strong><?=$devices?></strong></div><div class="stat"><span>客户分组</span><strong><?=$groupCount?></strong></div></div>
 <div class="card" id="license-usage-alerts">
 <div class="card-head"><h2>到期与名额提醒</h2><a href="?view=accounts">查看客户</a></div>
@@ -599,7 +609,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <?php release_package_overview(); ?>
 <?php elseif($view==='update'): ?>
 <div class="page-title"><div><h1>系统维护</h1></div></div>
-<div class="update-actions maintenance-nav"><a class="btn" href="#maintenance-update">程序更新</a><a class="btn" href="?view=performance">接口性能</a><a class="btn" href="?view=audit">操作记录</a><?php if($adminRole==='owner'): ?><a class="btn" href="#maintenance-backup">备份密钥</a><?php endif ?></div>
+<nav class="update-actions maintenance-nav" aria-label="系统维护导航"><a class="btn" href="?view=performance">接口性能</a><a class="btn" href="?view=audit">操作记录</a><?php if($adminRole==='owner'): ?><a class="btn" href="#maintenance-backup">备份密钥</a><?php endif ?></nav>
 <div class="card update-card" id="maintenance-update"><h2>当前版本 v<?=h(app_version())?></h2>
 <div class="update-actions"><button class="btn" data-action="check-update">检查更新</button><button class="btn" data-action="diagnose-update">运行环境自检</button><?php if($adminRole==='owner'): ?><button class="btn primary" id="apply-update" data-action="apply-update" disabled>下载并安装更新</button><?php endif ?></div><p id="update-status" class="update-status">正在等待检查…</p><div id="update-diagnostics" class="update-status" role="status" aria-live="polite"></div></div>
 <?php
