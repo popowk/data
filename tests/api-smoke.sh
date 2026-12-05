@@ -689,6 +689,8 @@ viewerCookies=$(mktemp);viewerHtml=$(mktemp)
 viewerCsrf=$(login_operator ci_legacy_viewer ci-viewer-test-123456 "$viewerCookies" "$viewerHtml")
 curl -fsS -b "$viewerCookies" 'http://127.0.0.1:18765/index.php?view=packages' -o "$viewerHtml"
 grep -q '操作包管理中心' "$viewerHtml"
+grep -q 'aria-current="page" href="?view=packages"' "$viewerHtml"
+if grep -q 'href="?view=releases"' "$viewerHtml"; then echo "Legacy viewer received release administration link" >&2;exit 1; fi
 status=$(curl -sS -b "$viewerCookies" -o "$viewerHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$viewerCsrf" --data-urlencode 'action=plan_save')
 test "$status" = 403 || { echo "Legacy viewer can write plan" >&2;exit 1; }
 viewerId=$(php -r 'require "app/core.php"; $s=db()->prepare("SELECT id FROM phonehub_admins WHERE username=?");$s->execute(["ci_legacy_viewer"]);echo $s->fetchColumn();')

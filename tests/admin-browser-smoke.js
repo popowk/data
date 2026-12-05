@@ -42,7 +42,17 @@ async function main(){
     await page.keyboard.press('Enter');
     await page.locator('#content').waitFor();
     console.log('PASS browser: keyboard login');
-    await goto('groups');await noOverflow('groups');
+    const mainNav=page.getByRole('navigation',{name:'后台主导航'});
+    assert.equal(await mainNav.locator('[aria-current="page"]').count(),1);
+    assert.equal(await mainNav.getByRole('link',{name:'历史操作包',exact:true}).count(),0);
+    assert.equal(await page.locator('.admin-context').innerText().then(s=>s.includes('全局管理员')),true);
+    for(const [view,route] of [['performance','update'],['audit','update'],['account_history','accounts']]){
+      await goto(view);
+      assert.equal(await mainNav.locator('[aria-current="location"]').getAttribute('href'),'?view='+route);
+      await noOverflow(view+' navigation');
+    }
+    await goto('groups');
+    assert.equal(await mainNav.locator('[aria-current="page"]').getAttribute('href'),'?view=groups');await noOverflow('groups');
     const groupForm=page.locator('form[data-ajax="group_create"]');
     await groupForm.getByLabel('新建分组名称').fill('CI Browser Group');
     await refreshed('group_create',()=>groupForm.getByRole('button',{name:'创建分组'}).click());
