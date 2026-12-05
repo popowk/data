@@ -2,6 +2,7 @@
   const $ = (selector, root=document) => root.querySelector(selector);
   const token = () => $('meta[name="csrf"]')?.content || '';
   let updateAvailable = false;
+  let updateCheckRunning=false;
   const submittingForms=new WeakSet();
   function showSecret({titleText,description,value,copyLabel,closeLabel,copiedMessage,copyError}) {
     const previousFocus=document.activeElement;
@@ -336,7 +337,10 @@
     form.elements.username.focus({preventScroll:true});
   }
   async function checkUpdate() {
-    const el=$('#update-status'),button=$('#apply-update');if(!el)return;
+    const el=$('#update-status'),button=$('#apply-update'),check=$('[data-action="check-update"]');
+    if(!el || updateCheckRunning)return;
+    updateCheckRunning=true;
+    if(check)check.disabled=true;
     el.textContent='正在从国内镜像获取版本信息…';
     if(button)button.disabled=true; updateAvailable=false;
     try {
@@ -357,6 +361,7 @@
         info.repair ? ('检测到 '+(info.repair_files?.length||0)+' 个签名文件缺失、变更或待清理：'+(info.repair_files||[]).join('、')+'。确认后备份并修复') :
         info.available ? ('发现新版本 v'+info.latest+'（当前 v'+info.current+'），可下载安装') : ('当前已是最新版本 v'+info.current+'，签名文件完整'))+trustLabel;
     } catch(err){el.textContent='检查失败：'+err.message;toast(err.message,true);}
+    finally{updateCheckRunning=false;if(check)check.disabled=false;}
   }
   document.addEventListener('click',async event=>{
     const edit=event.target.closest('[data-edit]');
