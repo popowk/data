@@ -759,6 +759,20 @@ function phonehub_admin_page(mixed $raw): int {
     $page=is_string($raw)||is_int($raw)?(string)$raw:'';
     return ctype_digit($page) && strlen($page)<=6 && (int)$page>0?min((int)$page,100000):1;
 }
+/** Shared presentation labels; validation and authorization remain server-side. */
+function phonehub_admin_entitlement_labels(): array {
+    return ['douyin'=>'抖音','xiaohongshu'=>'小红书','mcp'=>'MCP',
+        'mcp-codex'=>'Codex MCP','mcp-harness'=>'DeepSeek Harness MCP','skill'=>'Skill'];
+}
+function phonehub_admin_entitlement_options(array $selected,array $disabled=[],bool $bulk=false): void {
+    ?>
+    <div class="entitlement-options">
+      <?php foreach(phonehub_admin_entitlement_labels() as $scope=>$label): ?>
+        <label><input <?=$bulk?'data-bulk-field':''?> type="checkbox" name="entitlements[]" value="<?=h($scope)?>" <?=in_array($scope,$selected,true)?'checked':''?> <?=($bulk || in_array($scope,$disabled,true))?'disabled':''?>> <?=h($label)?></label>
+      <?php endforeach ?>
+    </div>
+    <?php
+}
 /** Native link navigation shared by section and record filters. */
 function phonehub_admin_tabs(string $label,string $active,array $items): void {
     ?>
