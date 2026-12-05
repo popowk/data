@@ -47,20 +47,18 @@ input[readonly]{background:var(--disabled-bg);color:var(--disabled-text)}
 .bulk-submit>div{display:grid;gap:5px}.bulk-submit strong{font-size:13px;color:var(--strong)}.bulk-submit small{font-size:11px;color:var(--muted)}
 /* Cloud feature controls: clear global status and explicit customer-level prerequisites. */
 
-.cloud-feature-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:17px}
-.cloud-feature-card{padding:14px 18px;border:1px solid var(--border);border-radius:12px;background:var(--surface);min-width:0}
-.cloud-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;color:inherit;font-size:14px;font-weight:700;min-height:32px}
-.cloud-switch input{position:absolute;opacity:0;width:1px;height:1px}
-.cloud-switch-ui{position:relative;width:39px;height:22px;border-radius:20px;background:var(--switch-off);transition:background .18s;flex:0 0 39px}
-.cloud-switch-ui:after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002;transition:transform .18s}
-.cloud-switch input:checked+.cloud-switch-ui{background:#2fa36b}
-.cloud-switch input:checked+.cloud-switch-ui:after{transform:translateX(17px)}
-.cloud-switch input:focus-visible+.cloud-switch-ui{outline:3px solid #3168e833;outline-offset:2px}
+.settings-switch-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px}
+.settings-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;color:inherit;font-size:14px;font-weight:700;min-height:32px}
+.settings-switch input{position:absolute;opacity:0;width:1px;height:1px}
+.settings-switch-ui{position:relative;width:39px;height:22px;border-radius:20px;background:var(--switch-off);transition:background .18s;flex:0 0 39px}
+.settings-switch-ui:after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002;transition:transform .18s}
+.settings-switch input:checked+.settings-switch-ui{background:#2fa36b}
+.settings-switch input:checked+.settings-switch-ui:after{transform:translateX(17px)}
+.settings-switch input:focus-visible+.settings-switch-ui{outline:3px solid #3168e833;outline-offset:2px}
 
-.cloud-savebar{display:flex;align-items:center;justify-content:flex-end;margin-top:12px}
 .download-settings-secondary{border-top:1px solid var(--border);margin-top:16px;padding-top:16px}
 
-@media(max-width:800px){.bulk-grid,.cloud-feature-grid{grid-template-columns:1fr}.bulk-option-wide{grid-column:auto}.bulk-submit,.cloud-savebar{align-items:stretch;flex-direction:column}.bulk-submit .btn,.cloud-savebar .btn{width:100%}}
+@media(max-width:800px){.bulk-grid,.settings-switch-grid{grid-template-columns:1fr}.bulk-option-wide{grid-column:auto}.bulk-submit{align-items:stretch;flex-direction:column}.bulk-submit .btn{width:100%}}
 @media(max-width:560px){.bulk-target-card{padding:18px}.bulk-section-title{align-items:flex-start}.bulk-option{padding:15px}.bulk-option-body{margin-left:0}.bulk-group-meta{flex-direction:column;gap:4px}}
 
 /* Unified computer/mobile device dashboard */
@@ -69,10 +67,10 @@ input[readonly]{background:var(--disabled-bg);color:var(--disabled-text)}
 .device-summary-card span{font-weight:650;font-size:12px;color:var(--muted)}
 .device-summary-card strong{font-size:27px;color:var(--strong)}
 .device-summary-card small{font-size:11px;color:var(--subtle);line-height:1.6}
-.device-tabs{display:flex;gap:5px;margin-bottom:17px;padding:5px;background:var(--tab-bg);border-radius:12px;max-width:520px}
-.device-tab{display:flex;justify-content:center;align-items:center;text-align:center;text-decoration:none;flex:1;border:0;border-radius:9px;background:transparent;padding:11px 13px;color:var(--muted);font-size:13px;font-weight:700;cursor:pointer}
-.device-tab.active{background:var(--surface);color:var(--blue);box-shadow:0 2px 7px #253d5712}
-.device-tab:focus-visible{outline:2px solid #3974de;outline-offset:2px}
+.admin-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 16px;padding:4px;background:var(--tab-bg);border-radius:10px;width:fit-content;max-width:100%}
+ .admin-tab{display:flex;justify-content:center;align-items:center;text-align:center;text-decoration:none;flex:1 1 auto;border:0;border-radius:9px;background:transparent;padding:11px 13px;color:var(--muted);font-size:13px;font-weight:700;cursor:pointer}
+.admin-tab.active{background:var(--surface);color:var(--blue);box-shadow:0 2px 7px #253d5712}
+.admin-tab:focus-visible{outline:2px solid #3974de;outline-offset:2px}
 .device-commands{min-width:230px}
 .device-commands button{margin:0 6px 5px 0}
 
@@ -82,8 +80,8 @@ input[readonly]{background:var(--disabled-bg);color:var(--disabled-text)}
 .device-summary{grid-template-columns:1fr;gap:8px}
 .device-summary-card{padding:12px 15px}
 .device-summary-card strong{font-size:22px}
-.device-tabs{max-width:none}
-.device-tab{font-size:12px;padding:10px 6px}
+.admin-tabs{max-width:none}
+.admin-tab{font-size:12px;padding:10px 6px}
 .device-commands{min-width:190px}
 }
 
@@ -183,3 +181,15 @@ input[readonly]{background:var(--disabled-bg);color:var(--disabled-text)}
 .theme-choice{min-height:36px;padding:6px 8px;border:1px solid var(--control-border);border-radius:8px;background:var(--input);color:var(--text);max-width:100%;font-size:13px}
 .auth-theme{display:flex;justify-content:flex-end;margin-bottom:12px}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
+
+/* Shared settings and action layout. Keep each independently saved form independent. */
+.settings-switch{padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-secondary);min-width:0}
+.settings-switch span:first-child{overflow-wrap:anywhere}
+.field .settings-switch{font-size:13px;min-height:42px}
+.settings-row{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.settings-row .field{flex:1 1 260px;margin:0;min-width:0}
+.settings-row .editor-actions{padding:0}
+.row-action-form{display:inline-flex;vertical-align:middle;gap:6px;margin-right:12px}
+.admin-disclosure>summary .pill{margin-left:8px;font-size:12px}
+.public-key{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:640px){.settings-row .field{flex-basis:100%}.settings-row .editor-actions{width:100%}.settings-row .editor-actions .btn{width:100%}}

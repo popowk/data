@@ -271,8 +271,8 @@ function release_package_overview(): void {
         <label for="pkg-history-filter">操作包 ID</label>
         <input id="pkg-history-filter" name="pkg_q" maxlength="32" pattern="[a-z0-9-]*"
           value="<?=h($pkgQ)?>" placeholder="筛选操作包 ID">
-        <button type="submit" class="btn">筛选历史</button>
-        <span class="muted">共 <?=$pkgTotal?> 个版本</span>
+        <button type="submit" class="btn">搜索</button>
+        <?php if($pkgQ!==''): ?><a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>$packageView]).'#legacy-operation-packages')?>">清除</a><?php endif ?>
       </form>
       <div class="table-scroll package-summary-table" tabindex="0" role="region" aria-label="操作包概览表格"><table><thead><tr><th>包 ID</th><th>最新版本</th><th>当前可下载版本</th><th>版本总数</th><th>累计下载</th><th>近 30 天</th><th>最后下载</th></tr></thead><tbody>
         <?php foreach ($categories as $category=>$packages): ?>
@@ -400,29 +400,29 @@ function release_admin_view(): void {
         <select name="scope" aria-label="清理范围"><option value="all">操作包 + 核心</option><option value="packages">仅操作包</option><option value="core">仅核心 ZIP</option></select>
         <button class="btn" type="submit">一键清理旧版</button>
       </form>
-      <p class="footnote">按独立包 ID / 核心渠道识别，保留最新版本、当前可用版本及必要兼容版本；先预览再确认。</p>
+      <details class="help-details" data-refresh-key="release-cleanup-help"><summary>保留规则</summary><p>按包 ID / 核心渠道保留最新、当前可用和必要兼容版本；先预览再确认。</p></details>
     </div>
     <?php endif ?>
     <div class="card" id="download-settings">
       <div class="card-head"><h2>下载地址</h2></div>
       <section id="scrcpy-download-settings">
-      <form data-ajax="scrcpy_url_save">
+      <form data-ajax="scrcpy_url_save" class="settings-row">
         <input type="hidden" name="action" value="scrcpy_url_save">
         <div class="field">
-          <label for="scrcpy-download-url">scrcpy Windows ZIP 下载地址（HTTPS）</label>
+          <label for="scrcpy-download-url">scrcpy Windows ZIP（HTTPS）</label>
           <input id="scrcpy-download-url" name="download_url" type="url" maxlength="512" value="<?=h($scrcpyUrl)?>" placeholder="https://example.com/scrcpy-win64.zip" required>
         </div>
-        <div class="editor-actions"><button type="submit" class="btn" data-confirm-submit="确认更新 scrcpy 下载地址？客户端会在缓存到期后获取新地址。">保存 scrcpy 地址</button></div>
+        <div class="editor-actions"><button type="submit" class="btn" data-confirm-submit="确认更新 scrcpy 下载地址？客户端会在缓存到期后获取新地址。">保存</button></div>
       </form>
       </section>
       <section class="download-settings-secondary" id="main-program-download-settings">
-      <form data-ajax="main_program_url_save">
+      <form data-ajax="main_program_url_save" class="settings-row">
         <input type="hidden" name="action" value="main_program_url_save">
         <div class="field">
-          <label for="main-program-download-url">官网主程序下载地址（HTTPS）</label>
+          <label for="main-program-download-url">官网主程序（HTTPS）</label>
           <input id="main-program-download-url" name="download_url" type="url" maxlength="512" value="<?=h($mainProgramUrl)?>" placeholder="https://example.com/PhoneHub-setup.exe" required>
         </div>
-        <div class="editor-actions"><button type="submit" class="btn" data-confirm-submit="确认修改官网主程序下载地址？该项不会影响 scrcpy 下载配置。">保存主程序地址</button></div>
+        <div class="editor-actions"><button type="submit" class="btn" data-confirm-submit="确认修改官网主程序下载地址？该项不会影响 scrcpy 下载配置。">保存</button></div>
       </form>
       </section>
       <details class="help-details" data-refresh-key="download-api-help"><summary>客户端查询接口</summary><p><a href="api/phonehub.php?action=scrcpy_download" target="_blank" rel="noopener">scrcpy_download</a> · <a href="api/phonehub.php?action=main_program_download" target="_blank" rel="noopener">main_program_download</a></p><p>公开查询，返回下载地址，缓存最长 5 分钟。</p></details>
@@ -436,7 +436,7 @@ function release_admin_view(): void {
         <div class="field"><label>版本号</label><input name="version" required placeholder="1.0.1" pattern="[0-9]+\.[0-9]+\.[0-9]+([\-][0-9a-zA-Z.-]+)?"></div>
         <div class="field"><label>最低客户端版本</label><input name="min_client" required value="0.7.1"></div>
         <div class="field span2"><label>更新 ZIP</label><input name="file" type="file" accept=".zip,application/zip" required></div>
-        <div class="field span2"><label>版本说明</label><textarea name="notes" maxlength="1000" rows="3" style="padding:12px;border:1px solid var(--control-border);border-radius:8px;width:100%;resize:vertical" placeholder="更新内容与兼容提醒"></textarea></div>
+        <div class="field span2"><label>版本说明</label><textarea name="notes" maxlength="1000" rows="3" placeholder="更新内容与兼容提醒"></textarea></div>
        </div><div class="editor-actions"><button class="btn primary" data-confirm-submit="确认发布此版本并签署更新包？版本号发布后不可重复。">上传并签名发布</button></div>
       </form>
       <details class="help-details"><summary>签名与部署要求</summary>

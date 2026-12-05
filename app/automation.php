@@ -484,8 +484,8 @@ function automation_admin_view(): void {
             <?php endforeach ?></div></div>
         </div><div class="editor-actions"><button class="btn primary">生成一次性令牌</button></div>
       </form></details><?php endif ?>
-      <div class="update-actions"><a class="btn <?=$tokenFilter==='active'?'primary':''?>" href="<?=h($tokenLink('active',1))?>">有效令牌</a><a class="btn <?=$tokenFilter==='all'?'primary':''?>" href="<?=h($tokenLink('all',1))?>">全部记录</a></div>
-      <div class="table-scroll"><table><thead><tr><th>令牌</th><th>范围与权限</th><th>到期 / 最近使用</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      <?php phonehub_admin_tabs('发布令牌状态',$tokenFilter,['active'=>['有效令牌',$tokenLink('active',1)],'all'=>['全部记录',$tokenLink('all',1)]]); ?>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>令牌</th><th>范围与权限</th><th>到期 / 最近使用</th><th>状态</th><th>操作</th></tr></thead><tbody>
       <?php foreach($tokens as $t): ?>
       <tr><td><b>#<?=(int)$t['id']?> <?=h($t['label'])?></b></td>
       <td><?=h(implode('、',automation_csv_list($t['platforms'])))?> / <?=h(implode('、',automation_csv_list($t['channels'])))?><small><?=h(implode('、',automation_csv_list($t['permissions'])))?><?=$t['source_ip']?' · IP '.h($t['source_ip']):''?></small></td>
@@ -501,8 +501,8 @@ function automation_admin_view(): void {
       <?php phonehub_admin_pagination($tokenPage,$tokenPages,static fn(int $n):string=>$tokenLink($tokenFilter,$n),'发布令牌分页','device-pager',false); ?>
     </section>
     <section class="card" id="automation-release-tasks"><div class="card-head"><h2>待发布任务与稳定版审批</h2><span class="count"><?=$pendingCount?> 个待发布</span></div>
-      <div class="update-actions"><a class="btn <?=$stageFilter==='pending'?'primary':''?>" href="<?=h($stageLink('pending',1))?>">待发布</a><a class="btn <?=$stageFilter==='all'?'primary':''?>" href="<?=h($stageLink('all',1))?>">全部记录</a></div>
-      <div class="table-scroll"><table><thead><tr><th>任务 / 来源</th><th>发布目标</th><th>状态 / 审批</th><th>操作</th></tr></thead><tbody>
+      <?php phonehub_admin_tabs('发布任务状态',$stageFilter,['pending'=>['待发布',$stageLink('pending',1)],'all'=>['全部记录',$stageLink('all',1)]]); ?>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>任务 / 来源</th><th>发布目标</th><th>状态 / 审批</th><th>操作</th></tr></thead><tbody>
       <?php foreach($stages as $r): ?>
       <tr><td>#<?=(int)$r['id']?> <?=h($r['token_label']??'已删除令牌')?> <small><?=h($r['created_at'])?> UTC</small></td>
       <td><?=h($r['platform'].' / '.$r['channel'].' / '.$r['version'])?></td>

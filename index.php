@@ -504,7 +504,7 @@ $activeNav=match($view) {
 <div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts">查看客户</a></div>
 <div class="stats"><div class="stat"><span>客户总数</span><strong><?=$total?></strong></div><div class="stat"><span>已启用账号</span><strong><?=$enabled?></strong></div><div class="stat"><span>在线电脑</span><strong><?=$devices?></strong></div><div class="stat"><span>客户分组</span><strong><?=$groupCount?></strong></div></div>
 <div class="card" id="license-usage-alerts">
-<div class="card-head"><h2>到期与名额提醒</h2><a href="?view=accounts">查看客户</a></div>
+<div class="card-head"><h2>到期与名额提醒</h2></div>
 <details class="help-details" data-refresh-key="license-alert-help"><summary>提醒规则</summary><p>仅供查看，不自动停用或解绑；名额使用率阈值为 80%。</p></details>
 <div class="stats">
   <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;expiry=due7"><span>7 天内到期</span><strong><?=(int)($expiryAlerts['due7']??0)?></strong></a>
@@ -513,14 +513,14 @@ $activeNav=match($view) {
   <a class="stat" href="index.php?view=accounts&amp;usage=pc80"><span>电脑名额 ≥ 80%</span><strong><?=(int)($quotaAlerts['pc80']??0)?></strong><small>有效授权</small></a>
   <a class="stat" href="index.php?view=accounts&amp;usage=mobile80"><span>手机名额 ≥ 80%</span><strong><?=(int)($quotaAlerts['mobile80']??0)?></strong><small>有效授权</small></a>
 </div></div>
-<div class="card" id="client-activity"><div class="card-head"><h2>客户活跃度</h2><a href="?view=accounts&amp;status=enabled">查看客户</a></div><div class="stats">
+<div class="card" id="client-activity"><div class="card-head"><h2>客户活跃度</h2></div><div class="stats">
   <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;activity=active7"><span>7 天内活跃</span><strong><?=(int)$activitySummary['active7']?></strong><small>有登录或心跳记录</small></a>
   <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;activity=inactive30"><span>超过 30 天未活跃</span><strong><?=(int)$activitySummary['inactive30']?></strong><small>不含从未登录</small></a>
   <a class="stat" href="index.php?view=accounts&amp;status=enabled&amp;activity=never"><span>从未记录活跃</span><strong><?=(int)$activitySummary['never_active']?></strong><small>首次登录或心跳后开始统计</small></a>
 </div></div>
 <div class="card"><div class="card-head"><h2>最近客户</h2><a href="?view=accounts">查看全部</a></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户账号</th><th>分组</th><th>电脑名额</th><th>最后活跃</th><th>授权期限</th><th>状态</th></tr></thead><tbody><?php foreach (array_slice($accounts,0,8) as $a): ?><tr><td><b><?=h($a['username'])?></b></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td></tr><?php endforeach ?></tbody></table></div></div>
 <?php elseif ($view==='accounts'): ?>
-<div class="page-title"><div><h1>客户授权</h1></div><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><button class="btn primary" data-action="new-account">+ 创建客户</button><?php else: ?><span class="muted">只读查看，不允许修改授权</span><?php endif ?></div>
+<div class="page-title"><div><h1>客户授权</h1></div><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><button class="btn primary" data-action="new-account">+ 创建客户</button><?php else: ?><span class="pill off">只读</span><?php endif ?></div>
 <?php if(phonehub_role_can_action($adminRole,'account_save')): ?>
 <div class="card editor" id="account-editor" hidden><div class="card-head"><h2 id="editor-title">创建客户</h2><button class="text-button" data-action="close-editor">关闭</button></div>
 <form data-ajax="account_save"><input name="action" type="hidden" value="account_save"><input name="id" type="hidden" value="0">
@@ -645,8 +645,6 @@ if ($signingModuleReady) {
  <?php elseif($signing['state']==='pending'): ?>
  <div class="update-actions"><button class="btn primary" data-action="signing-activate">验证镜像并启用签名</button></div>
  <p class="muted">签名发布或镜像同步尚未完成时，验证会安全失败，可稍后重新点击；不会覆盖已有公钥。</p>
- <?php else: ?>
- <p class="muted">更新前自动校验签名与文件完整性。</p>
  <?php endif ?>
  </div>
 <?php endif ?>

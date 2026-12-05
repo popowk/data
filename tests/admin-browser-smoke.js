@@ -68,6 +68,21 @@ async function main(){
       assert.equal(await mainNav.locator('[aria-current="location"]').getAttribute('href'),'?view='+route);
       await noOverflow(view+' navigation');
     }
+    await goto('cloud_features');
+    const capability=page.locator('form[data-ajax="cloud_features_save"]');
+    assert.equal(await capability.locator('.settings-switch').count(),4);
+    for(const name of ['mcp_enabled','skill_enabled','mcp_codex_enabled','mcp_harness_enabled']){
+      assert.equal(await capability.locator('input[name="'+name+'"]').count(),1);
+    }
+    assert.equal(await capability.getByRole('button',{name:'保存能力设置'}).count(),1);
+    await noOverflow('unified capability settings');
+    await goto('plans');
+    const registration=page.locator('#client-registration');
+    assert.equal(await registration.evaluate(el=>el.open),false);
+    await registration.locator(':scope > summary').focus();await page.keyboard.press('Enter');
+    assert.equal(await registration.evaluate(el=>el.open),true);
+    assert.equal(await registration.locator('form[data-ajax="registration_save"]').count(),1);
+    await noOverflow('registration settings');
     await goto('groups');
     assert.equal(await mainNav.locator('[aria-current="page"]').getAttribute('href'),'?view=groups');await noOverflow('groups');
     const groupForm=page.locator('form[data-ajax="group_create"]');
@@ -205,6 +220,10 @@ async function main(){
     assert.equal(await customerSearch.getByLabel('先查找客户').inputValue(),'ci_browser_customer');
     await noOverflow('expanded mobile binding');
     await goto('releases');await noOverflow('release and downloads');
+    for(const name of ['发布令牌状态','发布任务状态']){
+      const nav=page.getByRole('navigation',{name});
+      assert.equal(await nav.locator('[aria-current="page"]').count(),1);
+    }
     for(const [key,action] of [['release-publish','release_publish'],['package-publish','package_publish']]){
       const panel=page.locator('details[data-refresh-key="'+key+'"]');
       const form=panel.locator('form[data-ajax="'+action+'"]');

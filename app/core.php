@@ -759,6 +759,16 @@ function phonehub_admin_page(mixed $raw): int {
     $page=is_string($raw)||is_int($raw)?(string)$raw:'';
     return ctype_digit($page) && strlen($page)<=6 && (int)$page>0?min((int)$page,100000):1;
 }
+/** Native link navigation shared by section and record filters. */
+function phonehub_admin_tabs(string $label,string $active,array $items): void {
+    ?>
+    <nav class="admin-tabs" aria-label="<?=h($label)?>">
+      <?php foreach($items as $key=>[$title,$url]): ?>
+        <a class="admin-tab <?=$key===$active?'active':''?>" <?=$key===$active?'aria-current="page"':''?> href="<?=h($url)?>"><?=h($title)?></a>
+      <?php endforeach ?>
+    </nav>
+    <?php
+}
 /** Shared admin pagination; callers own the filter-preserving URL builder. */
 function phonehub_admin_pagination(int $page,int $pages,callable $link,string $label,string $style='account-pagination',bool $always=true,bool $edges=false,string $caption=''): void {
     if (!$always && $pages<=1) return;
