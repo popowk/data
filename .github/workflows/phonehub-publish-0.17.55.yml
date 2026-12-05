@@ -21,29 +21,24 @@ jobs:
           target="$package"
           parts=()
           pids=()
-          total=52526690
-          stride=8388608
-          for ((start=0; start<total; start+=stride)); do
-            end=$((start+stride-1))
-            if (( end >= total )); then end=$((total-1)); fi
-            bytes=$((end-start+1))
-            part="$target.$start"
-            (
-              code=$(curl -fLsS --retry 3 --retry-max-time 120 --max-time 65 --max-filesize "$bytes" \
-                --range "$start-$end" -o "$part" -w "%{http_code}" "$root/public.zip?offset=$start")
-              test "$code" = 206
-              test "$(stat -c %s "$part")" = "$bytes"
-            ) &
+          for shard in {00..13}; do
+            part="$target.$shard"
+            curl -fLsS --retry 2 --retry-max-time 155 --max-time 120 \
+              "$root/lite-chunks/chunk-$shard" -o "$part" &
             parts+=("$part")
             pids+=("$!")
           done
           for pid in "${pids[@]}"; do wait "$pid"; done
           cat "${parts[@]}" > "$target"
           rm -f -- "${parts[@]}"
-          echo '807d0b88cffc3e17dafc376d962dab91d089afdb674cc7e6be71efbe8fe14fc4  '"$package" | sha256sum -c -
+          echo '747cf20e82bd67128b6dfb60ff3e9a61ca3ca6a21ada51a979b3f53b8318bd73  '"$package" | sha256sum -c -
           out="$RUNNER_TEMP/phonehub-public"
           mkdir -p "$out"
           unzip -q "$package" -d "$out"
+          older="$RUNNER_TEMP/phonehub-previous-public"
+          mkdir -p "$older"
+          gh release download phonehub-components --pattern 'libraries-8939e39a296ae4670b3bbc85c10d21daa6110448575525c504d5aff884d6f418.zip' --pattern 'agent-7b381f1afa1cd828ca462d4fdb00c93a3de3348777257a19355ab357579687c2.zip' --dir "$older"
+          python3 "$out/rebuild_01755_components.py" "$out" "$older/libraries-8939e39a296ae4670b3bbc85c10d21daa6110448575525c504d5aff884d6f418.zip" "$older/agent-7b381f1afa1cd828ca462d4fdb00c93a3de3348777257a19355ab357579687c2.zip"
           if [[ -f "$out/runtime-a5d1d46215cfa861d516c095b90eca458441799c329a68243290df76b945fb94.zip" ]]; then
             echo "a5d1d46215cfa861d516c095b90eca458441799c329a68243290df76b945fb94  $out/runtime-a5d1d46215cfa861d516c095b90eca458441799c329a68243290df76b945fb94.zip" | sha256sum -c -
           fi
