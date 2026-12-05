@@ -307,17 +307,16 @@ function ai_admin_view(bool $embedded=false): void {
           <div class="field"><label>服务器 DeepSeek API Key（留空不修改）</label><input type="password" name="api_key" autocomplete="new-password" placeholder="<?=$s['server_key_configured']?'已安全配置；留空保持不变':'尚未配置，请粘贴服务端密钥'?>"></div>
           <div class="field"><label>单次最大输出 Token</label><input type="number" name="max_tokens" min="256" max="8192" value="<?=$s['max_tokens']?>"></div>
           <div class="field"><label>每客户每分钟请求上限</label><input type="number" name="requests_per_minute" min="1" max="30" value="<?=$s['requests_per_minute']?>"></div>
-          <div class="field"><label>AI 总开关</label><label class="check-row"><input type="checkbox" name="enabled" <?=$s['enabled']?'checked':''?>> 允许客户使用 AI</label></div>
-          <div class="field"><label>允许客户端自带 Key（全局开关）</label><label class="check-row"><input type="checkbox" name="client_key_enabled" <?=$s['client_key_enabled']?'checked':''?>> 仅对已单独授权客户生效</label></div>
-          <div class="field"><label>删除已保存的服务器 Key</label><label class="check-row"><input type="checkbox" name="remove_api_key"> 删除密钥</label></div>
+          <div class="field"><label class="settings-switch"><span>允许客户使用 AI</span><input type="checkbox" name="enabled" <?=$s['enabled']?'checked':''?>><span class="settings-switch-ui" aria-hidden="true"></span></label></div>
+          <div class="field"><label class="settings-switch"><span>允许客户端自带 Key</span><input type="checkbox" name="client_key_enabled" <?=$s['client_key_enabled']?'checked':''?>><span class="settings-switch-ui" aria-hidden="true"></span></label></div>
+          <div class="field"><label class="check-row danger-action"><input type="checkbox" name="remove_api_key"> 删除已保存的服务器 Key</label></div>
         </div><div class="editor-actions"><button class="btn primary">保存 AI 配置</button></div>
       </form>
-      <p class="footnote">请备份 <code>storage/ai-master.key</code>，否则无法恢复服务器 API Key。</p>
-      <details class="help-details"><summary>密钥保存方式</summary><p>服务器 Key 加密保存，固定使用 DeepSeek 官方接口，不向客户端下发密钥。</p></details>
+      <details class="help-details" data-refresh-key="ai-key-help"><summary>密钥与授权规则</summary><p>服务器 Key 加密保存，仅使用 DeepSeek 官方接口，不向客户端下发密钥。自带 Key 仅对单独授权客户生效。请备份 <code>storage/ai-master.key</code>，否则无法恢复服务器 Key。</p></details>
     </div>
-    <div class="stats"><div class="stat"><span>今日 AI 请求</span><strong><?=$today?></strong></div><div class="stat"><span>服务端密钥</span><strong><?=$s['server_key_configured']?'已配置':'未配置'?></strong></div><div class="stat"><span>客户端自带 Key</span><strong><?=$s['client_key_enabled']?'全局允许':'全局关闭'?></strong></div></div>
+    <div class="stats"><div class="stat"><span>今日 AI 请求</span><strong><?=$today?></strong></div><div class="stat"><span>服务端密钥</span><strong><?=$s['server_key_configured']?'已配置':'未配置'?></strong></div><div class="stat"><span>客户端自带 Key</span><strong><?=$s['client_key_enabled']?'允许':'关闭'?></strong></div></div>
     <div class="card"><div class="card-head"><h2>AI 调用记录</h2><span class="count">最近 100 条 · 不记录对话内容</span></div>
-      <div class="table-scroll"><table><thead><tr><th>时间</th><th>客户</th><th>模式</th><th>模型</th><th>状态</th><th>HTTP</th><th>Token</th><th>耗时</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>时间</th><th>客户</th><th>模式</th><th>模型</th><th>状态</th><th>HTTP</th><th>Token</th><th>耗时</th></tr></thead><tbody>
       <?php foreach($usage as $u): ?><tr><td><?=h(utc_to_cn($u['created_at']))?></td><td><?=h($u['username'])?></td><td><?=h($u['mode'])?></td><td><?=h($u['model'])?></td><td><?=h($u['status'])?></td><td><?=(int)$u['http_status']?></td><td><?=(int)$u['prompt_tokens']?> / <?=(int)$u['completion_tokens']?></td><td><?=(int)$u['elapsed_ms']?> ms</td></tr><?php endforeach ?>
       </tbody></table></div>
     </div>
