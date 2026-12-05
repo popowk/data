@@ -694,6 +694,13 @@ curl -fsS -b "$viewerCookies" 'http://127.0.0.1:18765/index.php?view=packages' -
 grep -q '操作包管理中心' "$viewerHtml"
 grep -q 'aria-current="page" href="?view=packages"' "$viewerHtml"
 if grep -q 'href="?view=releases"' "$viewerHtml"; then echo "Legacy viewer received release administration link" >&2;exit 1; fi
+grep -q 'name="view" value="packages"' "$viewerHtml"
+curl -fsS -b "$viewerCookies" 'http://127.0.0.1:18765/index.php?view=packages&pkg_q=ci-history&pkg_page=1' -o "$viewerHtml"
+grep -q 'view=packages&amp;pkg_q=ci-history&amp;pkg_page=2#legacy-operation-packages' "$viewerHtml"
+grep -q 'v1055' "$viewerHtml"
+curl -fsS -b "$viewerCookies" 'http://127.0.0.1:18765/index.php?view=packages&pkg_q=ci-history&pkg_page=6' -o "$viewerHtml"
+grep -q 'v1001' "$viewerHtml"
+if grep -q 'data-ajax="package_publish"\|data-action="package-toggle"' "$viewerHtml"; then echo 'Read-only package page exposed write controls' >&2;exit 1; fi
 status=$(curl -sS -b "$viewerCookies" -o "$viewerHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$viewerCsrf" --data-urlencode 'action=plan_save')
 test "$status" = 403 || { echo "Legacy viewer can write plan" >&2;exit 1; }
 viewerId=$(php -r 'require "app/core.php"; $s=db()->prepare("SELECT id FROM phonehub_admins WHERE username=?");$s->execute(["ci_legacy_viewer"]);echo $s->fetchColumn();')

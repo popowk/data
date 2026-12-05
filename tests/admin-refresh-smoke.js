@@ -62,5 +62,21 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   await retryCheck;assert.equal(checkButton.disabled,false);assert.equal(updateButton.disabled,false);
   const badCheck=checkUpdate();pending.shift()({ok:false,json:async()=>({ok:false,error:'CI failure'})});
   await badCheck;assert.equal(checkButton.disabled,false);assert.equal(updateButton.disabled,true);
-  console.log('PASS: keyed disclosure state, serialized refresh, recovery, account selection and update request deduplication');
+  // A late response must not authorize or overwrite a newly rendered page.
+  const oldStatus=updateStatus,oldApply=updateButton;
+  const staleCheck=checkUpdate();assert.equal(pending.length,1);
+  const replace=refreshContent();await tick();assert.equal(pending.length,2);
+  const replacement=root([]);
+  pending.splice(1,1)[0]({ok:true,text:async()=>{
+    updateStatus={textContent:''};updateButton={disabled:false,textContent:''};checkButton={disabled:false};
+    return replacement;
+  }});
+  await replace;assert.equal(updateStatus.textContent,'请重新检查更新');assert.equal(updateButton.disabled,true);assert.equal(checkButton.disabled,true);
+  pending.shift()({ok:true,json:async()=>({ok:true,available:true,signature_verified:true,current:'0.5.79',latest:'0.5.80'})});
+  await staleCheck;assert.equal(updateButton.disabled,true);assert.equal(oldApply.disabled,true);assert.equal(checkButton.disabled,false);
+  assert.equal(updateStatus.textContent,'请重新检查更新');assert.match(oldStatus.textContent,/正在从国内镜像/);
+  const freshCheck=checkUpdate();
+  pending.shift()({ok:true,json:async()=>({ok:true,available:true,signature_verified:true,current:'0.5.79',latest:'0.5.80'})});
+  await freshCheck;assert.equal(updateButton.disabled,false);
+  console.log('PASS: keyed disclosure state, serialized refresh, recovery, account selection, update deduplication and stale response rejection');
 })().catch(e=>{console.error(e);process.exitCode=1;});
