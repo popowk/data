@@ -399,11 +399,11 @@ grep -q 'v1001' "$adminHtml"
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases&release_q=ci-nonexistent-release' -o "$adminHtml"
 grep -q '0 个版本' "$adminHtml"
 grep -q '没有符合条件的发布版本' "$adminHtml"
-curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases&download_q=ci-nonexistent-download' -o "$adminHtml"
-grep -q '没有符合条件的下载记录' "$adminHtml"
 if grep -q 'name="content_key"\|name="envelope"' "$adminHtml"; then
   echo 'Encrypted secrets must not be editable or visible in admin HTML' >&2; exit 1
 fi
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=releases&download_q=ci-nonexistent-download' -o "$adminHtml"
+grep -q '没有符合条件的下载记录' "$adminHtml"
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=devices' -o "$adminHtml"
 if grep -q '<th>IMEI</th>\|<th>手机号</th>\|name="phone_number"\|name="imei"\|data-action="device-reveal"' "$adminHtml"; then
   echo 'Sensitive device controls were not removed' >&2; exit 1
@@ -1226,6 +1226,10 @@ grep -q '输入至少两个字符' "$adminHtml"
 grep -q 'ci_device_pages（' "$adminHtml"
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=devices&device_tab=mobiles&mobile_customer_q=zzz-no-match' -o "$adminHtml"
 grep -q '未找到匹配客户' "$adminHtml"
+for tab in mobiles blacklist; do
+  curl -fsS -b "$adminCookies" "http://127.0.0.1:18765/index.php?view=devices&device_tab=$tab&device_q=ci_device_pages" -o "$adminHtml"
+  grep -q 'device-search-form' "$adminHtml"
+done
 for tab in computers mobiles blacklist; do
   curl -fsS -b "$adminCookies" "http://127.0.0.1:18765/index.php?view=devices&device_tab=$tab&device_q=ci-no-such-device-0579" -o "$adminHtml"
   grep -q 'device-search-form' "$adminHtml"
