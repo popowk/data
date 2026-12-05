@@ -319,9 +319,9 @@ function release_download_history_view(): void {
     $offset=($page-1)*$pageSize;
     $idFrom=$keyword===''?' FROM phonehub_package_downloads d':$from;
     $ids=phonehub_admin_page_ids('d.id',$idFrom,$pageSize,$offset);
-    $rows=sql('SELECT d.id,d.package_id,d.downloaded_at,u.username FROM '.$ids.
+    $rows=$total>0?sql('SELECT d.id,d.package_id,d.downloaded_at,u.username FROM '.$ids.
         ' JOIN phonehub_package_downloads d ON d.id=page_ids.page_id
-          LEFT JOIN phonehub_users u ON u.id=d.user_id ORDER BY d.id DESC',$params)->fetchAll();
+          LEFT JOIN phonehub_users u ON u.id=d.user_id ORDER BY d.id DESC',$params)->fetchAll():[];
     $pageLink=static fn(int $n): string=>'index.php?'.http_build_query([
         'view'=>'releases','download_q'=>$keyword,'download_page'=>$n]).'#operation-download-history';
     ?>
@@ -358,10 +358,10 @@ function release_admin_view(): void {
     $releasePages=max(1,(int)ceil($releaseCount/$releaseSize));
     $releasePage=min($releasePages,phonehub_admin_page($_GET['release_page']??1));
     $releaseOffset=($releasePage-1)*$releaseSize;
-    $list=sql('SELECT id,platform,channel,version,min_client,size_bytes,enabled
+    $list=$releaseCount>0?sql('SELECT id,platform,channel,version,min_client,size_bytes,enabled
         FROM phonehub_releases WHERE platform LIKE ? ESCAPE \'!\' OR channel LIKE ? ESCAPE \'!\' OR version LIKE ? ESCAPE \'!\'
         ORDER BY id DESC LIMIT '.$releaseSize.' OFFSET '.$releaseOffset,
-        [$releaseLike,$releaseLike,$releaseLike])->fetchAll();
+        [$releaseLike,$releaseLike,$releaseLike])->fetchAll():[];
     $releasePageLink=static fn(int $page): string =>
         'index.php?'.http_build_query(['view'=>'releases','release_q'=>$releaseQ,'release_page'=>$page]).'#release-history';
     // The owner may delete a disabled older core only when the channel has
@@ -463,6 +463,7 @@ function release_admin_view(): void {
           data-id="<?=(int)$x['id']?>" data-label="<?=h($x['channel'].' core v'.$x['version'])?>">永久删除旧版</button>
         <?php endif ?>
         </td></tr><?php endforeach ?>
+        <?php if(!$list): ?><tr><td colspan="7" class="empty-result">没有符合条件的发布版本</td></tr><?php endif ?>
       </tbody></table></div>
       <?php phonehub_admin_pagination($releasePage,$releasePages,$releasePageLink,'签名版本分页','device-pager',false); ?>
     </div>

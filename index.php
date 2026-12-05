@@ -437,8 +437,12 @@ if ($view==='dashboard') {
     $expiryAlerts=$activitySummary=$dashboardSummary;
     $groupCount=(int)sql('SELECT COUNT(*) FROM phonehub_groups')->fetchColumn();
     $devices=(int)sql('SELECT COUNT(DISTINCT user_id,device_id) FROM phonehub_sessions WHERE expires_at>UTC_TIMESTAMP()')->fetchColumn();
-    $accounts=sql($accountFields.' FROM '.phonehub_admin_page_ids('u.id',' FROM phonehub_users u',8,0).
-        ' JOIN phonehub_users u ON u.id=page_ids.page_id LEFT JOIN phonehub_user_meta m ON m.user_id=u.id LEFT JOIN phonehub_groups g ON g.id=m.group_id ORDER BY u.id DESC')->fetchAll();
+    // The dashboard does not render notes, AI permissions, plan or mobile quotas.
+    $dashboardFields="SELECT u.username,u.enabled,u.device_limit,u.license_until,u.last_active_at,g.name AS group_name,
+        (SELECT COUNT(DISTINCT s.device_id) FROM phonehub_sessions s
+          WHERE s.user_id=u.id AND s.expires_at>UTC_TIMESTAMP()) AS active_devices";
+    $accounts=$total>0?sql($dashboardFields.' FROM '.phonehub_admin_page_ids('u.id',' FROM phonehub_users u',8,0).
+        ' JOIN phonehub_users u ON u.id=page_ids.page_id LEFT JOIN phonehub_user_meta m ON m.user_id=u.id LEFT JOIN phonehub_groups g ON g.id=m.group_id ORDER BY u.id DESC')->fetchAll():[];
     $quotaAlerts=sql("SELECT
        COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
          AND u.device_limit>0 AND COALESCE(s.used_pc,0)*5>=u.device_limit*4 THEN 1 ELSE 0 END),0) AS pc80,
@@ -521,7 +525,7 @@ $activeNav=match($view) {
 <div class="card editor" id="account-editor" hidden><div class="card-head"><h2 id="editor-title">创建客户</h2><button class="text-button" data-action="close-editor">关闭</button></div>
 <form data-ajax="account_save"><input name="action" type="hidden" value="account_save"><input name="id" type="hidden" value="0">
 <div class="form-grid">
-<div class="field span2" id="opening-plan-field"><label for="opening-plan">客户套餐（创建后可修改）</label><select id="opening-plan" name="opening_plan" required><option value="">请选择客户套餐</option><?php foreach(phonehub_opening_plans(false) as $code=>$plan): ?><option value="<?=h($code)?>" data-pc="<?=(int)$plan['device_limit']?>" data-mobile="<?=(int)$plan['mobile_limit']?>" data-enabled="<?=(int)$plan['enabled']?>" <?=$plan['enabled']?'':'disabled'?>><?=h($plan['label'])?><?=$plan['enabled']?'':'（已停用）'?> · <?=(int)$plan['device_limit']?> 台电脑 / <?=(int)$plan['mobile_limit']?> 台手机</option><?php endforeach ?><option value="custom">自定义授权额度</option></select><span class="footnote">切换套餐将更新电脑与手机额度，其他权限不变。</span></div>
+<div class="field span2" id="opening-plan-field"><label for="opening-plan">客户套餐（创建后可修改）</label><select id="opening-plan" name="opening_plan" required><option value="">请选择客户套餐</option><?php foreach($accountPlanTemplates as $code=>$plan): ?><option value="<?=h($code)?>" data-pc="<?=(int)$plan['device_limit']?>" data-mobile="<?=(int)$plan['mobile_limit']?>" data-enabled="<?=(int)$plan['enabled']?>" <?=$plan['enabled']?'':'disabled'?>><?=h($plan['label'])?><?=$plan['enabled']?'':'（已停用）'?> · <?=(int)$plan['device_limit']?> 台电脑 / <?=(int)$plan['mobile_limit']?> 台手机</option><?php endforeach ?><option value="custom">自定义授权额度</option></select><span class="footnote">切换套餐将更新电脑与手机额度，其他权限不变。</span></div>
 <div class="field"><label for="account-username">客户账号</label><input id="account-username" name="username" required minlength="3" maxlength="64"></div>
 <div class="field" id="customer-create-password-field"><label for="customer-create-password">初始密码</label>
 <input id="customer-create-password" name="password" type="password" autocomplete="new-password"
