@@ -34,7 +34,19 @@ async function main(){
       await reload;
       await page.waitForTimeout(100);return j;
     };
+    await page.emulateMedia({colorScheme:'light'});
     await page.goto(base+'/index.php');
+    const theme=page.getByRole('combobox',{name:'界面主题'});
+    const scheme=()=>page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme);
+    const surface=()=>page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--surface').trim());
+    assert.equal(await theme.inputValue(),'auto');
+    assert.equal(await scheme(),'light');const lightSurface=await surface();
+    await page.emulateMedia({colorScheme:'dark'});
+    assert.equal(await scheme(),'dark');assert.notEqual(await surface(),lightSurface);
+    await theme.selectOption('light');assert.equal(await scheme(),'light');
+    await theme.selectOption('dark');await page.emulateMedia({colorScheme:'light'});assert.equal(await scheme(),'dark');
+    await page.reload();assert.equal(await theme.inputValue(),'dark');assert.equal(await scheme(),'dark');
+    await noOverflow('dark login');
     await page.getByLabel('管理员账号',{exact:true}).fill('ci_browser_owner');
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(()=>document.activeElement.id),'login-password');
@@ -42,6 +54,11 @@ async function main(){
     await page.keyboard.press('Enter');
     await page.locator('#content').waitFor();
     console.log('PASS browser: keyboard login');
+    assert.equal(await theme.inputValue(),'dark');assert.equal(await scheme(),'dark');
+    await noOverflow('dark dashboard');
+    await theme.selectOption('auto');assert.equal(await scheme(),'light');
+    await page.emulateMedia({colorScheme:'dark'});assert.equal(await scheme(),'dark');
+    await page.emulateMedia({colorScheme:'light'});assert.equal(await scheme(),'light');
     const mainNav=page.getByRole('navigation',{name:'后台主导航'});
     assert.equal(await mainNav.locator('[aria-current="page"]').count(),1);
     assert.equal(await mainNav.getByRole('link',{name:'历史操作包',exact:true}).count(),0);
@@ -215,8 +232,16 @@ async function main(){
     await goto('update');await noOverflow('maintenance');
     const region=page.locator('.table-scroll[tabindex="0"]').first();
     if(await region.count()){await region.focus();assert.equal(await region.evaluate(el=>document.activeElement===el),true);}
+    await theme.selectOption('dark');
+    for(const view of ['accounts','groups','devices','plans','client_logs','releases','cloud_features','communications']){
+      await goto(view);assert.equal(await theme.inputValue(),'dark');assert.equal(await scheme(),'dark');
+      await noOverflow('dark '+view);
+      assert.equal(await page.locator('.card').first().evaluate(el=>getComputedStyle(el).backgroundColor), 'rgb(25, 35, 50)');
+    }
     await page.setViewportSize({width:1280,height:900});
-    await goto('accounts');await noOverflow('desktop');
+    await goto('accounts');await noOverflow('desktop dark');
+    await theme.selectOption('light');assert.equal(await scheme(),'light');
+    await noOverflow('desktop light');
     console.log('PASS browser: account creation, secret keyboard focus, cancellation, batch enable/disable, announcements, feedback, release/maintenance navigation');
   }finally{if(browser)await browser.close();server.kill();fs.unlinkSync(config);}
 }

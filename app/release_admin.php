@@ -436,7 +436,7 @@ function release_admin_view(): void {
         <div class="field"><label>版本号</label><input name="version" required placeholder="1.0.1" pattern="[0-9]+\.[0-9]+\.[0-9]+([\-][0-9a-zA-Z.-]+)?"></div>
         <div class="field"><label>最低客户端版本</label><input name="min_client" required value="0.7.1"></div>
         <div class="field span2"><label>更新 ZIP</label><input name="file" type="file" accept=".zip,application/zip" required></div>
-        <div class="field span2"><label>版本说明</label><textarea name="notes" maxlength="1000" rows="3" style="padding:12px;border:1px solid #dce3ef;border-radius:8px;width:100%;resize:vertical" placeholder="更新内容与兼容提醒"></textarea></div>
+        <div class="field span2"><label>版本说明</label><textarea name="notes" maxlength="1000" rows="3" style="padding:12px;border:1px solid var(--control-border);border-radius:8px;width:100%;resize:vertical" placeholder="更新内容与兼容提醒"></textarea></div>
        </div><div class="editor-actions"><button class="btn primary" data-confirm-submit="确认发布此版本并签署更新包？版本号发布后不可重复。">上传并签名发布</button></div>
       </form>
       <details class="help-details"><summary>签名与部署要求</summary>

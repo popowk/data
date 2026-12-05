@@ -1,5 +1,29 @@
 (() => {
   const $ = (selector, root=document) => root.querySelector(selector);
+  // Only persist a presentation preference; storage access can be blocked.
+  const themeKey='phonehub.theme';
+  function normalizeTheme(value){return ['light','dark'].includes(value)?value:'auto';}
+  function applyTheme(value){
+    const mode=normalizeTheme(value);
+    if(!document.documentElement)return;
+    if(mode==='auto')document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme',mode);
+    document.querySelectorAll('[data-theme-choice]').forEach(select=>{select.value=mode;});
+  }
+  if(document.documentElement){
+    let preference='auto';
+    try{preference=localStorage.getItem(themeKey);}catch{}
+    applyTheme(preference);
+    document.addEventListener('change',event=>{
+      if(!event.target.matches('[data-theme-choice]'))return;
+      const mode=normalizeTheme(event.target.value);
+      applyTheme(mode);
+      try{localStorage.setItem(themeKey,mode);}catch{}
+    });
+    window.addEventListener('storage',event=>{
+      if(event.key===themeKey || event.key===null)applyTheme(event.key===null?'auto':event.newValue);
+    });
+  }
   const token = () => $('meta[name="csrf"]')?.content || '';
   let updateAvailable = false;
   let updateCheckRunning=false;

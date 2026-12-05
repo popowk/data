@@ -330,7 +330,7 @@ if (admin_id()) {
 if (!admin_id()) {
 ?>
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 · PhoneHub</title><link rel="stylesheet" href="assets/app.css?v=<?=rawurlencode(app_version())?>"><meta name="csrf" content="<?=h(csrf())?>"></head>
-<body class="auth-body"><main class="auth-card">
+<body class="auth-body"><main class="auth-card"><div class="auth-theme"><select class="theme-choice" data-theme-choice aria-label="界面主题"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div>
 <div class="brand"><span class="brand-mark">P</span><div><strong>PhoneHub</strong><small>License Console</small></div></div>
 <h1>登录管理后台</h1>
 <form data-ajax="login"><input type="hidden" name="action" value="login"><div class="field"><label for="login-username">管理员账号</label><input id="login-username" name="username" autocomplete="username" required autofocus></div><div class="field"><label for="login-password">管理员密码</label><input id="login-password" type="password" name="password" autocomplete="current-password" required></div>
@@ -498,7 +498,7 @@ $activeNav=match($view) {
 <body><div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">P</span><strong>PhoneHub</strong></div>
 <nav aria-label="后台主导航"><?php foreach ($nav as $route=>$label): if (!phonehub_role_can_view($adminRole,$route)) continue; ?><a class="<?= $activeNav===$route?'active':'' ?>" <?=$activeNav===$route?'aria-current="'.($view===$route?'page':'location').'"':''?> href="?view=<?=h($route)?>"><?=h($label)?></a><?php endforeach ?></nav>
 </aside>
-<div class="main"><header class="topbar"><div class="admin-context"><?=h(phonehub_role_label($adminRole))?> <small>v<?=h(app_version())?></small></div><div class="top-right"><span class="admin-name"><?=h($_SESSION['admin_user']??'管理员')?></span><button class="text-button" data-action="logout">退出</button></div></header>
+<div class="main"><header class="topbar"><div class="admin-context"><?=h(phonehub_role_label($adminRole))?> <small>v<?=h(app_version())?></small></div><div class="top-right"><select class="theme-choice" data-theme-choice aria-label="界面主题"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><span class="admin-name"><?=h($_SESSION['admin_user']??'管理员')?></span><button class="text-button" data-action="logout">退出</button></div></header>
 <main id="content" class="content">
 <?php if ($view==='dashboard'): ?>
 <div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts">查看客户</a></div>
