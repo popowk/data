@@ -43,7 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 ?>
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>安装 · PhoneHub</title><link rel="stylesheet" href="assets/app.css"></head>
-<body class="auth-body"><main class="auth-card"><div class="brand"><span class="brand-mark">P</span><div><strong>PhoneHub</strong><small>授权管理 · 初始安装</small></div></div>
+<body class="auth-body"><main class="auth-card"><div class="auth-theme"><select class="theme-choice" data-theme-choice aria-label="界面主题"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="brand"><span class="brand-mark">P</span><div><strong>PhoneHub</strong><small>授权管理 · 初始安装</small></div></div>
 <h1>欢迎使用 PhoneHub</h1><p class="muted">只需填写数据库连接与管理员账号，网页自动建表，不会删除现有 PhoneHub 客户数据。</p>
 <?php if ($error): ?><p class="alert"><?=h($error)?></p><?php endif ?>
 <form method="post"><input type="hidden" name="csrf" value="<?=h(csrf())?>">
@@ -53,4 +53,4 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <hr><div class="field"><label>管理员账号</label><input required name="admin_user" value="admin"></div>
 <div class="field"><label>管理员密码（至少 9 位）</label><input required name="admin_pass" type="password" minlength="9" autocomplete="new-password"></div>
 <button class="btn primary full" type="submit">连接数据库并完成安装</button></form>
-<p class="footnote">需要 PHP 8.2+、PDO MySQL、MySQL 5.7.8+；升级功能另需 cURL 与 ZipArchive。</p></main></body></html>
+<p class="footnote">需要 PHP 8.2+、PDO MySQL、MySQL 5.7.8+；升级功能另需 cURL 与 ZipArchive。</p></main><script src="assets/app.js" defer></script></body></html>
