@@ -803,6 +803,9 @@ if (!str_contains($embeddedBackupHtml,'id="maintenance-backup"') ||
 ob_start();feature_view('group_bulk');$bulkHtml=ob_get_clean();
 if (strpos($bulkHtml,'bulk-option-toggle')===false || strpos($bulkHtml,'bulk-member-count')===false ||
     strpos($bulkHtml,'成员或原授权值变化时')===false ||
+    strpos($bulkHtml,'预览批量修改')===false ||
+    strpos($bulkHtml,'bulk-option-icon')!==false ||
+    strpos($bulkHtml,'bulk-intro')!==false ||
     strpos($bulkHtml,'分批任务')===false)
     throw new RuntimeException('redesigned group bulk form render failed');
 // Keep retired browser-only device panels out of the live CSS/JS and preserve
