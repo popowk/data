@@ -488,7 +488,6 @@ if (!phonehub_role_can_view($adminRole,'releases') && phonehub_role_can_view($ad
 $activeNav=match($view) {
     'performance','audit'=>'update',
     'account_history'=>'accounts',
-    'group_bulk'=>'groups',
     'packages'=>isset($nav['packages'])?'packages':'releases',
     default=>$view,
 };
@@ -535,7 +534,7 @@ $activeNav=match($view) {
 <div class="field"><label for="account-license_until">到期时间（留空永久，北京时间）</label><input id="account-license_until" name="license_until" type="datetime-local" step="1"></div>
 <div class="field"><label for="account-device_limit">电脑授权名额（1–100）</label><input id="account-device_limit" name="device_limit" type="number" min="1" max="100" value="3"></div>
 <div class="field"><label for="account-mobile_limit">安卓手机名额（0 表示禁止绑定）</label><input id="account-mobile_limit" name="mobile_limit" type="number" min="0" max="1000" value="1"></div>
-<div class="field span2"><label>平台与扩展权限</label><div class="check-row"><label><input type="checkbox" name="entitlements[]" value="douyin" checked> 抖音</label><label><input type="checkbox" name="entitlements[]" value="xiaohongshu"> 小红书</label><label><input type="checkbox" name="entitlements[]" value="mcp" <?=$adminRole==='admin'?'disabled':''?>> MCP</label><label><input type="checkbox" name="entitlements[]" value="mcp-codex" <?=$adminRole==='admin'?'disabled':''?>> Codex MCP</label><label><input type="checkbox" name="entitlements[]" value="mcp-harness" <?=$adminRole==='admin'?'disabled':''?>> DeepSeek Harness MCP</label><label><input type="checkbox" name="entitlements[]" value="skill" <?=$adminRole==='admin'?'disabled':''?>> Skill</label></div><span class="footnote">MCP / Skill 须同时开启全局权限。</span></div>
+<fieldset class="field span2 entitlement-field"><legend>平台与扩展权限</legend><?php phonehub_admin_entitlement_options(['douyin'],$adminRole==='admin'?['mcp','skill','mcp-codex','mcp-harness']:[]); ?><small class="muted">MCP / Skill 须同时开启全局权限。</small></fieldset>
 <div class="field"><label class="check-row"><input type="checkbox" name="enabled" checked> 启用账号</label></div>
 <div class="field"><label class="check-row"><input type="checkbox" name="ai_enabled" checked> 允许使用 AI</label></div>
 <div class="field"><label for="account-ai_daily_limit">AI 每日请求额度（0–5000）</label><input id="account-ai_daily_limit" name="ai_daily_limit" type="number" min="0" max="5000" value="100"></div>
@@ -592,7 +591,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <output class="bulk-selection-count" aria-live="polite" data-account-selection-count>已选 0 位</output><button class="btn" type="submit" disabled>执行所选客户</button></form><?php endif ?>
 <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-account-select-all aria-label="选择本页全部客户"></th><?php endif ?><th>客户账号</th><th>客户套餐</th><th>分组</th><th>电脑名额</th><th>手机额度</th><th>最后活跃（北京时间）</th><th>授权截止（北京时间）</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
 <?php foreach($accounts as $a): $payload=['id'=>(int)$a['id'],'username'=>$a['username'],'group_id'=>(int)$a['group_id'],'device_limit'=>(int)$a['device_limit'],'mobile_limit'=>(int)$a['mobile_limit'],'opening_plan_code'=>$a['opening_plan_code']??null,'license_until'=>utc_to_input($a['license_until']),'entitlements'=>json_decode((string)$a['entitlements'],true)?:[],'notes'=>$a['notes'],'enabled'=>(bool)$a['enabled'],'ai_enabled'=>(bool)$a['ai_enabled'],'allow_client_ai_key'=>(bool)$a['allow_client_ai_key'],'ai_daily_limit'=>(int)$a['ai_daily_limit']]; ?>
-<tr><?php if($canBulk): ?><td><input type="checkbox" form="customer-bulk-form" name="ids[]" value="<?=(int)$a['id']?>" aria-label="选择 <?=h($a['username'])?>"></td><?php endif ?><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><?=h(implode('、',array_map(static fn($x)=>['douyin'=>'抖音','xiaohongshu'=>'小红书','mcp'=>'MCP','skill'=>'Skill','mcp-codex'=>'Codex MCP','mcp-harness'=>'DeepSeek Harness MCP'][$x]??$x,json_decode((string)$a['entitlements'],true)?:[])))?></td>
+<tr><?php if($canBulk): ?><td><input type="checkbox" form="customer-bulk-form" name="ids[]" value="<?=(int)$a['id']?>" aria-label="选择 <?=h($a['username'])?>"></td><?php endif ?><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><?=h(implode('、',array_map(static fn($x)=>phonehub_admin_entitlement_labels()[$x]??$x,$payload['entitlements'])))?></td>
 <td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><td class="actions">
 <button class="small-link" data-edit="<?=h(json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP|JSON_HEX_TAG))?>">编辑</button>
 <details class="account-more" data-refresh-key="account-more-<?=(int)$a['id']?>"><summary>更多</summary><div class="account-more-actions"><button class="small-link" data-action="reset-account-password" data-id="<?=(int)$a['id']?>">重置密码</button>
@@ -606,7 +605,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <?php elseif($view==='groups'): ?>
 <div class="page-title"><div><h1>客户分组</h1></div><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="btn primary" href="#group-bulk">批量配置授权</a><?php endif ?></div><?php if(phonehub_role_can_action($adminRole,'group_create')): ?><div class="card"><form class="inline-form" data-ajax="group_create"><input type="hidden" name="action" value="group_create"><input name="name" aria-label="新建分组名称" placeholder="新建分组名称" maxlength="100" required><button class="btn primary">创建分组</button></form></div><?php endif ?>
 <div class="card" id="group-list"><div class="card-head"><h2>已创建分组</h2></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
-<?php if(phonehub_role_can_view($adminRole,'group_bulk')): require_once __DIR__.'/app/features.php'; feature_view('group_bulk',true); endif; ?>
+<?php if(phonehub_role_can_view($adminRole,'group_bulk')): require_once __DIR__.'/app/features.php'; feature_view('group_bulk'); endif; ?>
 <?php elseif($view==='plans'): require_once __DIR__.'/app/features.php'; plan_admin_view(); ?>
 <?php elseif($view==='packages'): require_once __DIR__.'/app/release_admin.php'; ?>
 <div class="page-title"><div><h1>历史操作包</h1></div></div>
@@ -652,7 +651,7 @@ if ($signingModuleReady) {
 <?php
 require_once __DIR__.'/app/features.php';
 history_cleanup_admin_view();
-if($adminRole==='owner') backup_admin_view(true);
+if($adminRole==='owner') backup_admin_view();
 ?>
 <?php elseif($view==='account_history' && !isset($_GET['user_id'])):
 phonehub_require_view('account_history');

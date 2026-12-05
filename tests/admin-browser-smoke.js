@@ -82,6 +82,8 @@ async function main(){
     await registration.locator(':scope > summary').focus();await page.keyboard.press('Enter');
     assert.equal(await registration.evaluate(el=>el.open),true);
     assert.equal(await registration.locator('form[data-ajax="registration_save"]').count(),1);
+    assert.equal(await registration.locator('.entitlement-options input[name="entitlements[]"]').count(),6);
+    assert.equal(await registration.locator('.entitlement-options input:disabled').count(),0);
     await noOverflow('registration settings');
     await goto('groups');
     assert.equal(await mainNav.locator('[aria-current="page"]').getAttribute('href'),'?view=groups');await noOverflow('groups');
@@ -105,6 +107,7 @@ async function main(){
       assert.equal(await input.isDisabled(),true);
       assert.equal(await batchForm.evaluate((form,name)=>new FormData(form).has(name),field),false);
     }
+    assert.equal(await batchForm.locator('.entitlement-options input:disabled').count(),6);
     const permissionsToggle=batchForm.locator('[name="apply_entitlements"]');
     await permissionsToggle.check();
     assert.ok(await batchForm.evaluate(form=>new FormData(form).getAll('entitlements[]').includes('douyin')));
