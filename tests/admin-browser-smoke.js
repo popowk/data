@@ -47,6 +47,29 @@ async function main(){
     await groupForm.getByLabel('新建分组名称').fill('CI Browser Group');
     await refreshed('group_create',()=>groupForm.getByRole('button',{name:'创建分组'}).click());
     await page.getByText('CI Browser Group',{exact:true}).waitFor();
+    const batchForm=page.locator('#group-bulk-form');
+    const targetGroup=batchForm.getByLabel('目标客户分组');
+    const groupOption=targetGroup.locator('option').filter({hasText:'CI Browser Group'});
+    await targetGroup.selectOption(await groupOption.getAttribute('value'));
+    assert.match(await batchForm.locator('#bulk-member-count').innerText(),/位客户将受到影响/);
+    for(const [flag,field] of [['apply_device_limit','device_limit'],['apply_mobile_limit','mobile_limit'],['apply_enabled','enabled'],['apply_license_until','license_until']]){
+      const toggle=batchForm.locator('[name="'+flag+'"]');
+      const input=batchForm.locator('[name="'+field+'"]');
+      assert.equal(await input.isDisabled(),true);
+      await toggle.focus();await page.keyboard.press('Space');
+      assert.equal(await input.isEnabled(),true);
+      assert.ok(await batchForm.evaluate((form,name)=>new FormData(form).has(name),field));
+      await page.keyboard.press('Space');
+      assert.equal(await input.isDisabled(),true);
+      assert.equal(await batchForm.evaluate((form,name)=>new FormData(form).has(name),field),false);
+    }
+    const permissionsToggle=batchForm.locator('[name="apply_entitlements"]');
+    await permissionsToggle.check();
+    assert.ok(await batchForm.evaluate(form=>new FormData(form).getAll('entitlements[]').includes('douyin')));
+    await permissionsToggle.uncheck();
+    assert.equal(await batchForm.evaluate(form=>new FormData(form).has('entitlements[]')),false);
+    assert.equal(await batchForm.getByRole('button',{name:'预览批量修改'}).count(),1);
+    await noOverflow('compact group bulk form');
     await goto('accounts');await noOverflow('accounts list');
     const filters=page.locator('form.account-filter-form');
     const extra=filters.locator('details');
