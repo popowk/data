@@ -290,16 +290,14 @@ function api_ai_chat(array $input,array $session,int $userId): never {
     ai_finish_request($requestId,'success',$status,(int)($usage['prompt_tokens']??0),(int)($usage['completion_tokens']??0),$elapsed);
     api_out($decoded);
 }
-function ai_admin_view(bool $embedded=false): void {
+function ai_admin_view(): void {
     require_global_admin();
     $s=ai_settings();
     $usage=sql("SELECT u.username,g.mode,g.model,g.status,g.http_status,g.prompt_tokens,g.completion_tokens,g.elapsed_ms,g.created_at
         FROM phonehub_ai_usage g JOIN phonehub_users u ON u.id=g.user_id ORDER BY g.id DESC LIMIT 100")->fetchAll();
     $today=(int)sql("SELECT COUNT(*) FROM phonehub_ai_usage WHERE created_at>=UTC_DATE()")->fetchColumn();
     ?>
-    <?php if(!$embedded): ?><div class="page-title"><div><h1>AI 接口管理</h1><p>默认由服务器代理 DeepSeek；服务端密钥不会下发给客户端</p></div></div><?php endif ?>
-    <?php if($embedded): ?><div id="ai-management" class="page-title"><div><h2>AI 设置</h2></div></div><?php endif ?>
-    <div class="card"><div class="card-head"><h2>服务端 AI 中转</h2><span class="pill <?=$s['enabled']?'ok':'off'?>"><?=$s['enabled']?'已开放':'已关闭'?></span></div>
+    <div class="card" id="ai-management"><div class="card-head"><h2>服务端 AI 中转</h2><span class="pill <?=$s['enabled']?'ok':'off'?>"><?=$s['enabled']?'已开放':'已关闭'?></span></div>
       <form data-ajax="ai_settings_save">
         <input type="hidden" name="action" value="ai_settings_save">
         <div class="form-grid">
@@ -312,10 +310,9 @@ function ai_admin_view(bool $embedded=false): void {
           <div class="field"><label class="check-row danger-action"><input type="checkbox" name="remove_api_key"> 删除已保存的服务器 Key</label></div>
         </div><div class="editor-actions"><button class="btn primary">保存 AI 配置</button></div>
       </form>
-      <details class="help-details" data-refresh-key="ai-key-help"><summary>密钥与授权规则</summary><p>服务器 Key 加密保存，仅使用 DeepSeek 官方接口，不向客户端下发密钥。自带 Key 仅对单独授权客户生效。请备份 <code>storage/ai-master.key</code>，否则无法恢复服务器 Key。</p></details>
+      <details class="help-details" data-refresh-key="ai-key-help"><summary>密钥与授权规则</summary><p>服务器 Key 加密保存，仅使用 DeepSeek 官方接口，不向客户端下发密钥；调用记录不保存对话内容。自带 Key 仅对单独授权客户生效。请备份 <code>storage/ai-master.key</code>，否则无法恢复服务器 Key。</p></details>
     </div>
-    <div class="stats"><div class="stat"><span>今日 AI 请求</span><strong><?=$today?></strong></div><div class="stat"><span>服务端密钥</span><strong><?=$s['server_key_configured']?'已配置':'未配置'?></strong></div><div class="stat"><span>客户端自带 Key</span><strong><?=$s['client_key_enabled']?'允许':'关闭'?></strong></div></div>
-    <div class="card"><div class="card-head"><h2>AI 调用记录</h2><span class="count">最近 100 条 · 不记录对话内容</span></div>
+    <div class="card"><div class="card-head"><h2>AI 调用记录</h2><span class="count">今日 <?=$today?> 次 · 最近 100 条</span></div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>时间</th><th>客户</th><th>模式</th><th>模型</th><th>状态</th><th>HTTP</th><th>Token</th><th>耗时</th></tr></thead><tbody>
       <?php foreach($usage as $u): ?><tr><td><?=h(utc_to_cn($u['created_at']))?></td><td><?=h($u['username'])?></td><td><?=h($u['mode'])?></td><td><?=h($u['model'])?></td><td><?=h($u['status'])?></td><td><?=(int)$u['http_status']?></td><td><?=(int)$u['prompt_tokens']?> / <?=(int)$u['completion_tokens']?></td><td><?=(int)$u['elapsed_ms']?> ms</td></tr><?php endforeach ?>
       </tbody></table></div>

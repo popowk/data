@@ -495,7 +495,7 @@ $settings=ai_settings();
 if (!$settings['enabled'] || $settings['model']!=='deepseek-flash' || $settings['client_key_enabled'] || $settings['server_key_configured'])
     throw new RuntimeException('AI default settings incorrect');
 ob_start();ai_admin_view();$aiHtml=ob_get_clean();
-if (strpos($aiHtml,'AI 接口管理')===false || strpos($aiHtml,'remove_api_key')===false)
+if (strpos($aiHtml,'id="ai-management"')===false || strpos($aiHtml,'remove_api_key')===false)
     throw new RuntimeException('AI admin settings page render failed');
 require_once dirname(__DIR__).'/app/features.php';
 // Preview signatures must bind both the selected members and their intended changes.
@@ -519,7 +519,7 @@ if (strpos($cloudHtml,'settings-switch-grid')===false || substr_count($cloudHtml
 if (strpos($cloudHtml,'name="mcp_codex_enabled"')===false ||
     strpos($cloudHtml,'name="mcp_harness_enabled"')===false)
     throw new RuntimeException('MCP subplatform switches missing');
-if (strpos($cloudHtml,'<h2>AI 设置</h2>')===false ||
+if (strpos($cloudHtml,'id="ai-management"')===false ||
     strpos($cloudHtml,'data-ajax="ai_settings_save"')===false ||
     strpos($cloudHtml,'服务端 AI 中转')===false)
     throw new RuntimeException('AI settings were not embedded in client capability view');
@@ -790,17 +790,17 @@ if (!array_filter($diagnostics['checks'],static fn($check)=>($check['name']??'')
 if (phonehub_role_can_view('owner','diagnostics') || phonehub_role_can_action('owner','diagnostic_report'))
     throw new RuntimeException('removed diagnostic page/action is still accessible');
 
-ob_start();feature_view('group_bulk',true);$mergedBulkHtml=ob_get_clean();
+ob_start();feature_view('group_bulk');$mergedBulkHtml=ob_get_clean();
 if (!str_contains($mergedBulkHtml,'id="group-bulk"') ||
     !str_contains($mergedBulkHtml,'id="group-bulk-form"') ||
     str_contains($mergedBulkHtml,'<h1>分组批量配置</h1>'))
     throw new RuntimeException('embedded group batch management panel missing or duplicates page title');
-ob_start();backup_admin_view(true);$embeddedBackupHtml=ob_get_clean();
+ob_start();backup_admin_view();$embeddedBackupHtml=ob_get_clean();
 if (!str_contains($embeddedBackupHtml,'id="maintenance-backup"') ||
     !str_contains($embeddedBackupHtml,'Curve25519') ||
     str_contains($embeddedBackupHtml,'<h1>备份密钥管理</h1>'))
     throw new RuntimeException('embedded backup key panel missing or duplicates page title');
-ob_start();feature_view('group_bulk');$bulkHtml=ob_get_clean();
+$bulkHtml=$mergedBulkHtml;
 if (strpos($bulkHtml,'bulk-option-toggle')===false || strpos($bulkHtml,'bulk-member-count')===false ||
     strpos($bulkHtml,'成员或原授权值变化时')===false ||
     strpos($bulkHtml,'预览批量修改')===false ||
@@ -808,11 +808,21 @@ if (strpos($bulkHtml,'bulk-option-toggle')===false || strpos($bulkHtml,'bulk-mem
     strpos($bulkHtml,'bulk-intro')!==false ||
     strpos($bulkHtml,'分批任务')===false)
     throw new RuntimeException('redesigned group bulk form render failed');
+// Verify all three entitlement rendering modes keep the original form contract.
+foreach ([[['douyin'],['mcp','skill','mcp-codex','mcp-harness'],false,4],
+          [['mcp'],[],false,0],[['douyin'],[],true,6]] as [$selected,$disabled,$bulk,$count]) {
+    ob_start();phonehub_admin_entitlement_options($selected,$disabled,$bulk);$optionsHtml=ob_get_clean();
+    if(substr_count($optionsHtml,'name="entitlements[]"')!==6 ||
+       substr_count($optionsHtml,'disabled')!==$count ||
+       substr_count($optionsHtml,'checked')!==1 ||
+       substr_count($optionsHtml,'data-bulk-field')!==($bulk?6:0))
+        throw new RuntimeException('shared entitlement input contract changed');
+}
 // Keep retired browser-only device panels out of the live CSS/JS and preserve
 // form-level destructive confirmation (the JS handler reads both locations).
 $adminJs=file_get_contents(APP_ROOT.'/assets/app.js');
 $adminCss=file_get_contents(APP_ROOT.'/assets/app.css');
-if (str_contains($adminJs,'data-device-tab') || str_contains($adminCss,'[data-device-panel]'))
+if (str_contains($adminJs,'data-device-tab') || str_contains($adminCss,'[data-device-panel]') || str_contains($adminCss,'.bulk-entitlements'))
     throw new RuntimeException('retired browser device tabs still present');
 foreach (['form.dataset.confirmSubmit','submittingForms.has(form)','submittingForms.delete(form)'] as $guard)
     if (!str_contains($adminJs,$guard)) throw new RuntimeException('admin form guard missing: '.$guard);

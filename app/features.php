@@ -792,7 +792,7 @@ function phonehub_performance_view(): void {
     </div>
     <?php
 }
-function feature_view(string $view,bool $embedded=false): void {
+function feature_view(string $view): void {
     phonehub_require_view($view);
     if ($view==='performance') { phonehub_performance_view(); return; }
     if ($view==='communications') { phonehub_communications_view(); return; }
@@ -824,11 +824,7 @@ function feature_view(string $view,bool $embedded=false): void {
     } elseif ($view==='group_bulk') {
         $groups=sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=g.id) AS cnt FROM phonehub_groups g ORDER BY name')->fetchAll();
         ?>
-        <?php if (!$embedded): ?>
-        <div class="page-title"><div><h1>分组批量配置</h1></div><a class="btn" href="?view=groups">返回客户分组</a></div>
-        <?php else: ?>
         <div class="page-title" id="group-bulk"><div><h2>批量授权</h2></div><a class="btn" href="#group-list">返回分组列表</a></div>
-        <?php endif ?>
         <form id="group-bulk-form" data-ajax="group_bulk">
         <input name="action" type="hidden" value="group_bulk">
         <section class="card bulk-target-card">
@@ -855,14 +851,7 @@ function feature_view(string $view,bool $embedded=false): void {
           <section class="bulk-option bulk-option-wide">
             <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_entitlements"><span><strong>平台与扩展权限</strong><small>勾选的权限将成为该分组客户的完整权限集合</small></span></label>
             <div class="bulk-option-body">
-              <div class="bulk-entitlements">
-                <label><input data-bulk-field type="checkbox" name="entitlements[]" value="douyin" checked disabled> 抖音</label>
-                <label><input data-bulk-field type="checkbox" name="entitlements[]" value="xiaohongshu" disabled> 小红书</label>
-                <label><input data-bulk-field type="checkbox" name="entitlements[]" value="mcp" disabled> MCP</label>
-                <label><input data-bulk-field type="checkbox" name="entitlements[]" value="mcp-codex" disabled> Codex MCP</label>
-                <label><input data-bulk-field type="checkbox" name="entitlements[]" value="mcp-harness" disabled> DeepSeek Harness MCP</label>
-                <label><input data-bulk-field type="checkbox" name="entitlements[]" value="skill" disabled> Skill</label>
-              </div><small>未勾选的平台将从客户授权中移除；MCP/Skill 还需要主管理员开启云端总开关。</small>
+              <?php phonehub_admin_entitlement_options(['douyin'],bulk:true); ?><small>未勾选的平台将从客户授权中移除；MCP/Skill 还需要主管理员开启云端总开关。</small>
             </div>
           </section>
         </div>
@@ -938,7 +927,7 @@ function feature_view(string $view,bool $embedded=false): void {
         <?php
         if (is_file(__DIR__.'/ai.php')) {
             require_once __DIR__.'/ai.php';
-            try { ai_admin_view(true); }
+            try { ai_admin_view(); }
             catch (Throwable $e) {
                 $errorRef=bin2hex(random_bytes(4));
                 error_log('PhoneHub embedded AI settings ['.$errorRef.']: '.get_class($e));
@@ -1138,9 +1127,8 @@ function plan_admin_view(): void {
           <div class="field"><label>默认客户分组</label><select name="group_id"><option value="0">未分组</option>
           <?php foreach($registrationGroups as $g): ?><option value="<?=(int)$g['id']?>" <?=(int)($registration['group_id']??0)===(int)$g['id']?'selected':''?>><?=h($g['name'])?></option><?php endforeach ?></select></div>
           <div class="field"><label>授权天数（0 为永久）</label><input type="number" name="license_days" min="0" max="3650" required value="<?=(int)($registration['license_days']??0)?>"></div>
-          <div class="field span2"><label>默认平台与扩展权限</label><div class="check-row">
-          <?php foreach(['douyin'=>'抖音','xiaohongshu'=>'小红书','mcp'=>'MCP','mcp-codex'=>'Codex MCP','mcp-harness'=>'DeepSeek Harness MCP','skill'=>'Skill'] as $scope=>$label): ?>
-          <label><input type="checkbox" name="entitlements[]" value="<?=h($scope)?>" <?=in_array($scope,$registrationScopes,true)?'checked':''?>> <?=h($label)?></label><?php endforeach ?></div></div>
+          <fieldset class="field span2 entitlement-field"><legend>默认平台与扩展权限</legend>
+          <?php phonehub_admin_entitlement_options($registrationScopes); ?></fieldset>
           <div class="field"><label><input type="checkbox" name="ai_enabled" value="1" <?=!empty($registration['ai_enabled'])?'checked':''?>> 开放 AI</label></div>
           <div class="field"><label>AI 每日额度（0–5000）</label><input type="number" name="ai_daily_limit" min="0" max="5000" required value="<?=(int)($registration['ai_daily_limit']??0)?>"></div>
           <div class="field span2"><label><input type="checkbox" name="allow_client_ai_key" value="1" <?=!empty($registration['allow_client_ai_key'])?'checked':''?>> 允许自带 API Key</label></div>
@@ -1258,19 +1246,11 @@ function backup_admin_download_once(): never {
     } finally {sodium_memzero($secret);}
     exit;
 }
-function backup_admin_view(bool $embedded=false): void {
+function backup_admin_view(): void {
     require_owner();
     $status=backup_recipient_status();
     ?>
-    <?php if (!$embedded): ?>
-    <div class="page-title"><div><h1>备份密钥管理</h1>
-        <p>初始化加密备份接收公钥；解密私钥只下载一次，不修改现有 Ed25519 更新签名</p></div>
-        <a class="btn" href="?view=update">运行环境自检</a>
-    </div>
-    <?php else: ?>
-    <div class="page-title" id="maintenance-backup"><div><h2>备份密钥</h2><p>私钥仅可下载一次，请妥善保存。</p></div><a class="btn" href="#maintenance-update">返回系统更新</a></div>
-    <?php endif ?>
-    <div class="card"><div class="card-head"><h2>Curve25519 备份密钥</h2>
+    <div class="card" id="maintenance-backup"><div class="card-head"><h2>Curve25519 备份密钥</h2>
         <span class="pill <?=$status['configured']?'ok':'off'?>"><?=$status['configured']?'已配置公钥':'尚未配置'?></span></div>
         <?php if ($status['configured']): ?>
           
