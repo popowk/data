@@ -231,9 +231,11 @@ function release_package_overview(): void {
         $category=phonehub_operation_package_category($id);
         $categories[$category][$id]=$entry;
     }
+    $role=admin_role();
+    $packageView=phonehub_role_can_view($role,'releases')?'releases':'packages';
     $packagePageLink=static fn(int $page): string =>
-        'index.php?'.http_build_query(['view'=>'releases','pkg_q'=>$pkgQ,'pkg_page'=>$page]).'#legacy-operation-packages';
-    $canEdit=phonehub_role_can_action(admin_role(),'package_publish');
+        'index.php?'.http_build_query(['view'=>$packageView,'pkg_q'=>$pkgQ,'pkg_page'=>$page]).'#legacy-operation-packages';
+    $canEdit=phonehub_role_can_action($role,'package_publish');
     ?>
     <section class="card" id="legacy-operation-packages">
       <div class="card-head"><h2>操作包管理中心</h2><span class="count"><?=count($categories)?> 个分类 · <?=count($groups)?> 个独立包 · 共 <?=$pkgTotal?> 个版本</span></div>
@@ -265,24 +267,24 @@ function release_package_overview(): void {
       <?php endif ?>
       <div class="card-head package-subsection-head"><h2>操作包概览</h2></div>
       <form class="device-search-form admin-search-form" method="get" action="index.php">
-        <input type="hidden" name="view" value="releases">
+        <input type="hidden" name="view" value="<?=h($packageView)?>">
         <label for="pkg-history-filter">操作包 ID</label>
         <input id="pkg-history-filter" name="pkg_q" maxlength="32" pattern="[a-z0-9-]*"
           value="<?=h($pkgQ)?>" placeholder="筛选操作包 ID">
         <button type="submit" class="btn">筛选历史</button>
         <span class="muted">共 <?=$pkgTotal?> 个版本</span>
       </form>
-      <div class="table-scroll package-summary-table"><table><thead><tr><th>包 ID</th><th>最新版本</th><th>当前可下载版本</th><th>版本总数</th><th>累计下载</th><th>近 30 天</th><th>最后下载</th></tr></thead><tbody>
+      <div class="table-scroll package-summary-table" tabindex="0" role="region" aria-label="操作包概览表格"><table><thead><tr><th>包 ID</th><th>最新版本</th><th>当前可下载版本</th><th>版本总数</th><th>累计下载</th><th>近 30 天</th><th>最后下载</th></tr></thead><tbody>
         <?php foreach ($categories as $category=>$packages): ?>
         <tr class="package-category-row"><td colspan="7"><strong><?=h($category)?></strong> <small class="muted">· <?=count($packages)?> 个独立操作包</small></td></tr>
         <?php foreach ($packages as $id=>$g): $c=$stats[$id]??[]; ?>
         <tr><td><b><?=h($id)?></b><?php if($id==='douyin'): ?> <small class="muted">主操作包</small><?php elseif($id==='douyin-notification'): ?> <small class="muted">通知操作包</small><?php endif ?></td><td>v<?=(int)$g['latest_version']?></td><td><?= $g['latest_enabled']===null?'<span class="pill off">全部停用</span>':'v'.(int)$g['latest_enabled']?></td><td><?=(int)$g['versions']?></td><td><?=(int)($c['total']??0)?></td><td><?=(int)($c['last30']??0)?></td><td><?=h($c['latest']??'—')?></td></tr>
         <?php endforeach ?>
         <?php endforeach ?>
-        <?php if (!$groups): ?><tr><td colspan="7" class="empty-result">尚无操作包，可以上传第一份加密封装 JSON</td></tr><?php endif ?>
+        <?php if (!$groups): ?><tr><td colspan="7" class="empty-result"><?=$pkgQ!==''?'没有符合条件的操作包':($canEdit?'尚无操作包，可以上传第一份加密封装 JSON':'尚无操作包')?></td></tr><?php endif ?>
       </tbody></table></div>
       <div class="card-head package-subsection-head package-history-head"><h2>历史版本与上下架</h2><span class="count">每页 10 条</span></div>
-      <div class="table-scroll package-history-table"><table><thead><tr><th>操作包</th><th>版本</th><th>状态</th><th>发布时间（UTC）</th><th>操作</th></tr></thead><tbody>
+      <div class="table-scroll package-history-table" tabindex="0" role="region" aria-label="操作包历史版本表格"><table><thead><tr><th>操作包</th><th>版本</th><th>状态</th><th>发布时间（UTC）</th><th>操作</th></tr></thead><tbody>
         <?php foreach ($rows as $p): ?>
         <tr><td><small class="muted"><?=h(phonehub_operation_package_category((string)$p['package_id']))?></small> · <?=h($p['package_id'])?></td><td>v<?=(int)$p['version']?></td><td><span class="pill <?=(int)$p['enabled']?'ok':'off'?>"><?=(int)$p['enabled']?'已启用':'已停用'?></span></td><td><?=h($p['created_at'])?></td><td>
           <?php if ($canEdit): ?><button class="small-link" data-action="package-toggle" data-id="<?=(int)$p['id']?>"><?=(int)$p['enabled']?'停用':'恢复'?></button>
@@ -476,7 +478,7 @@ function release_admin_view(): void {
         // An old pinned updater can only install its historical allowlist on
         // pass one. Keep the release page usable until the second repair pass
         // installs the new automation module.
-        echo '<div class="card"><p>旧版更新器已更新基础程序，但自动化发布模块尚未补齐。请前往「系统更新」再次检查，执行「补齐缺失模块」。</p><a href="index.php?view=update">系统更新</a></div>';
+        echo '<div class="card"><p>旧版更新器已更新基础程序，但自动化发布模块尚未补齐。请前往「系统维护」再次检查，执行「补齐缺失模块」。</p><a href="index.php?view=update">系统维护</a></div>';
     }
 }
 

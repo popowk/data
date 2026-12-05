@@ -91,6 +91,16 @@
       if(!updated || !root.isConnected)throw new Error('页面会话可能已失效');
       preserveDetails(root,updated);
       root.replaceWith(updated);
+      // Refreshing maintenance replaces the verification controls. Never carry
+      // the old page's approval into a new set of controls.
+      updateAvailable=false;
+      const updateStatus=$('#update-status');
+      if(updateStatus){
+        updateStatus.textContent='请重新检查更新';
+        const apply=$('#apply-update'),check=$('[data-action="check-update"]');
+        if(apply)apply.disabled=true;
+        if(check)check.disabled=updateCheckRunning;
+      }
       syncAccountSelection();
     });
     refreshQueue=refresh;
@@ -345,6 +355,7 @@
     if(button)button.disabled=true; updateAvailable=false;
     try {
       const info=await request('update_check');
+      if($('#update-status')!==el)return;
       if(info.recovery_pending){
         updateAvailable=true;
         if(button){button.disabled=false;button.textContent='恢复中断升级';}
@@ -360,8 +371,12 @@
       el.textContent=(info.mirror_older ? ('镜像版本 v'+info.latest+' 低于当前 v'+info.current+'，已禁止降级') :
         info.repair ? ('检测到 '+(info.repair_files?.length||0)+' 个签名文件缺失、变更或待清理：'+(info.repair_files||[]).join('、')+'。确认后备份并修复') :
         info.available ? ('发现新版本 v'+info.latest+'（当前 v'+info.current+'），可下载安装') : ('当前已是最新版本 v'+info.current+'，签名文件完整'))+trustLabel;
-    } catch(err){el.textContent='检查失败：'+err.message;toast(err.message,true);}
-    finally{updateCheckRunning=false;if(check)check.disabled=false;}
+    } catch(err){if($('#update-status')===el){el.textContent='检查失败：'+err.message;toast(err.message,true);}}
+    finally{
+      updateCheckRunning=false;
+      const currentCheck=$('[data-action="check-update"]');
+      if(currentCheck)currentCheck.disabled=false;
+    }
   }
   document.addEventListener('click',async event=>{
     const edit=event.target.closest('[data-edit]');
