@@ -17,7 +17,29 @@ jobs:
         run: |
           set -euo pipefail
           package="$RUNNER_TEMP/public.zip"
-          curl -fLsS --retry 3 --max-time 180 'https://data.tmd.pet/phonehub-release-stage-553730a4f6454df38a7703c6b53ad1fe/public.zip' -o "$package"
+          root='https://data.tmd.pet/phonehub-release-stage-553730a4f6454df38a7703c6b53ad1fe'
+          target="$package"
+          parts=()
+          pids=()
+          total=52526690
+          stride=8388608
+          for ((start=0; start<total; start+=stride)); do
+            end=$((start+stride-1))
+            if (( end >= total )); then end=$((total-1)); fi
+            bytes=$((end-start+1))
+            part="$target.$start"
+            (
+              code=$(curl -fLsS --retry 3 --retry-max-time 120 --max-time 65 --max-filesize "$bytes" \
+                --range "$start-$end" -o "$part" -w "%{http_code}" "$root/public.zip?offset=$start")
+              test "$code" = 206
+              test "$(stat -c %s "$part")" = "$bytes"
+            ) &
+            parts+=("$part")
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          cat "${parts[@]}" > "$target"
+          rm -f -- "${parts[@]}"
           echo '807d0b88cffc3e17dafc376d962dab91d089afdb674cc7e6be71efbe8fe14fc4  '"$package" | sha256sum -c -
           out="$RUNNER_TEMP/phonehub-public"
           mkdir -p "$out"
