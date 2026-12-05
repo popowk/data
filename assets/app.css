@@ -11,32 +11,23 @@ input[readonly]{background:#f7f8fb;color:#9099a6}
 @media(max-width:640px){.secret-dialog{padding:22px}.secret-value{font-size:15px}.secret-buttons{flex-direction:column}}
 
 /* Group bulk configuration: explicit opt-in cards and compact native controls. */
-.bulk-intro{padding:12px 16px;margin:0 0 16px;border:1px solid #e5eaf2;border-radius:10px;background:#fff}
 
-.bulk-intro strong{display:block;color:#263c5c;font-size:13px}.bulk-intro p{margin:3px 0 0;color:#7888a1;font-size:12px;line-height:1.5}
 .bulk-target-card{padding:24px 26px}
-.bulk-section-head,.bulk-section-title{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:19px}
-.bulk-section-head>div,.bulk-section-title>div{display:flex;align-items:center;gap:13px}
-.bulk-step{width:32px;height:32px;display:grid;place-items:center;border-radius:10px;background:#edf3ff;color:#3569d9;font-size:12px;font-weight:800;flex:0 0 32px}
-.bulk-section-head h2,.bulk-section-title h2{margin:0;font-size:16px;color:#263a57}
-.bulk-section-head p,.bulk-section-title p{margin:4px 0 0;color:#8b98aa;font-size:12px}
-.bulk-required{font-size:11px;color:#d27b35;background:#fff5e9;border-radius:20px;padding:5px 10px}
+.bulk-section-title{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:20px 2px 12px}
+.bulk-section-title h2{margin:0;font-size:16px;color:#263a57}
 .bulk-target-card .field{margin:0}
-.bulk-target-card .field select{max-width:100%;height:46px}
 .bulk-group-meta{display:flex;justify-content:space-between;gap:10px;color:#8996a8;font-size:12px}
 .bulk-group-meta span:first-child{color:#4771c4;font-weight:600}
-.bulk-section-title{margin:28px 2px 16px}
 .bulk-tip{font-size:12px;color:#8794a7}
 .bulk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
 .bulk-option{border:1px solid #e5eaf2;border-radius:13px;background:#fff;padding:18px 19px;transition:border-color .16s,background .16s,box-shadow .16s;min-width:0}
 .bulk-option.is-selected{border-color:#91aff5;background:#fbfcff;box-shadow:0 0 0 3px #3168e80c}
 .bulk-option-head{display:flex;align-items:center;gap:12px;cursor:pointer;min-height:42px}
 .bulk-option-head>input[type=checkbox]{appearance:auto;width:17px;height:17px;min-height:17px;padding:0;margin:0;accent-color:var(--blue);flex:0 0 17px}
-.bulk-option-icon{display:grid;place-items:center;width:39px;height:39px;border-radius:11px;background:#eff4ff;color:#3769cf;font-size:12px;font-weight:800;flex:0 0 39px}
 .bulk-option-head>span:last-child{display:grid;gap:4px;min-width:0}
 .bulk-option-head strong{font-size:13px;color:#2c405d}
 .bulk-option-head small{font-size:11px;color:#929eaf;line-height:1.5}
-.bulk-option-body{margin:16px 0 0 29px;display:grid;gap:7px}
+.bulk-option-body{margin:8px 0 0 29px;display:grid;gap:7px}
 .bulk-option-body>label{font-size:11px;color:#667791;font-weight:650}
 .bulk-option-body input:not([type=checkbox]),.bulk-option-body select{width:100%;height:41px;padding:9px 11px;border:1px solid #dfe6f0;border-radius:8px;background:#fff;color:#344963}
 .bulk-option-body input:disabled,.bulk-option-body select:disabled{background:#f4f6f9;color:#a5afbd;cursor:not-allowed}
@@ -65,7 +56,7 @@ input[readonly]{background:#f7f8fb;color:#9099a6}
 .download-settings-secondary{border-top:1px solid #e4eaf2;margin-top:16px;padding-top:16px}
 
 @media(max-width:800px){.bulk-grid,.cloud-feature-grid{grid-template-columns:1fr}.bulk-option-wide{grid-column:auto}.bulk-submit,.cloud-savebar{align-items:stretch;flex-direction:column}.bulk-submit .btn,.cloud-savebar .btn{width:100%}}
-@media(max-width:560px){.bulk-target-card{padding:18px}.bulk-section-head,.bulk-section-title{align-items:flex-start}.bulk-tip{display:none}.bulk-option{padding:15px}.bulk-option-body{margin-left:0}.bulk-group-meta{flex-direction:column;gap:4px}}
+@media(max-width:560px){.bulk-target-card{padding:18px}.bulk-section-title{align-items:flex-start}.bulk-option{padding:15px}.bulk-option-body{margin-left:0}.bulk-group-meta{flex-direction:column;gap:4px}}
 
 /* Unified computer/mobile device dashboard */
 .device-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:0 0 20px}
@@ -97,7 +88,7 @@ input[readonly]{background:#f7f8fb;color:#9099a6}
 /* Client log keyword/mode search, responsive at narrow widths. */
 .client-log-filter-form{display:grid;grid-template-columns:minmax(175px,230px) minmax(250px,1fr) auto;gap:14px;align-items:end}
 .client-log-filter-form .field,.account-filter-form .field{margin-bottom:0}
-.client-log-filter-actions{display:flex;gap:8px;align-items:center;padding-bottom:1px}
+.client-log-filter-actions,.account-filter-actions{display:flex;gap:8px;align-items:center}.client-log-filter-actions{padding-bottom:1px}
 @media(max-width:750px){.client-log-filter-form{grid-template-columns:1fr 1fr}.client-log-filter-actions{grid-column:1/-1}}
 @media(max-width:500px){.client-log-filter-form{grid-template-columns:1fr}.client-log-filter-actions{grid-column:1}}
 
@@ -108,7 +99,7 @@ input[readonly]{background:#f7f8fb;color:#9099a6}
 .account-filter-extra-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:8px}
 .bulk-selection-count{font-size:13px;color:#586983;white-space:nowrap}
 .customer-bulk-form select[hidden]{display:none}
-.account-filter-actions{display:flex;align-items:center;gap:8px;grid-column:1/-1}
+.account-filter-actions{grid-column:1/-1}
 .account-pagination,.device-pager{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px;color:#586983;font-size:13px}
 .account-pagination{padding:19px 0 0}
 .empty-result{text-align:center;white-space:normal;color:#7d8ba2;padding:35px}
@@ -171,7 +162,7 @@ input[readonly]{background:#f7f8fb;color:#9099a6}
 
 /* Shared form controls: long text and narrow screens. */
 .field textarea{resize:vertical;line-height:1.6;min-width:0}
-@media(max-width:640px){.editor-actions,.card-head{flex-wrap:wrap;gap:8px}.check-row{flex-wrap:wrap}.inline-form{flex-wrap:wrap}.inline-form input{min-width:0}.toast{right:12px;left:12px;bottom:12px;max-width:none}.page-title h1:last-child{margin-bottom:0}}
+@media(max-width:640px){.page-title h1:last-child{margin-bottom:0}}
 
 .customer-bulk-form{margin:0 0 16px;max-width:none;flex-wrap:wrap;align-items:center}.account-more summary{cursor:pointer;color:var(--blue);font-size:12px}.account-more-actions{display:grid;gap:6px;margin-top:8px;justify-items:start}.account-more{min-width:45px}
 

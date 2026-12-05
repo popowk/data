@@ -827,35 +827,33 @@ function feature_view(string $view,bool $embedded=false): void {
         <?php if (!$embedded): ?>
         <div class="page-title"><div><h1>分组批量配置</h1></div><a class="btn" href="?view=groups">返回客户分组</a></div>
         <?php else: ?>
-        <div class="page-title" id="group-bulk"><div><h2>批量授权</h2><p>先预览，再确认。</p></div><a class="btn" href="#group-list">返回分组列表</a></div>
+        <div class="page-title" id="group-bulk"><div><h2>批量授权</h2></div><a class="btn" href="#group-list">返回分组列表</a></div>
         <?php endif ?>
-        <div class="bulk-intro"><div><strong>批量授权</strong><p>只修改勾选字段；增加额度和权限不会让客户下线。</p></div></div>
         <form id="group-bulk-form" data-ajax="group_bulk">
         <input name="action" type="hidden" value="group_bulk">
         <section class="card bulk-target-card">
-          <div class="bulk-section-head"><div><span class="bulk-step">01</span><div><h2>选择分组</h2></div></div><span class="bulk-required">必选</span></div>
-          <div class="field"><label for="bulk-group">目标客户分组</label><select id="bulk-group" name="group_id" required><option value="">请选择客户分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>" data-members="<?=(int)$g['cnt']?>"><?=h($g['name'])?>（<?=(int)$g['cnt']?> 位客户）</option><?php endforeach ?></select><div class="bulk-group-meta"><span id="bulk-member-count">尚未选择分组</span><span>只会修改该分组内的客户</span></div></div>
+          <div class="field"><label for="bulk-group">目标客户分组</label><select id="bulk-group" name="group_id" required><option value="">请选择客户分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>" data-members="<?=(int)$g['cnt']?>"><?=h($g['name'])?>（<?=(int)$g['cnt']?> 位客户）</option><?php endforeach ?></select><div class="bulk-group-meta"><span id="bulk-member-count">尚未选择分组</span></div></div>
         </section>
-        <div class="bulk-section-title"><div><span class="bulk-step">02</span><div><h2>修改字段</h2></div></div><span class="bulk-tip">未勾选 = 保持原值</span></div>
+        <div class="bulk-section-title"><h2>修改字段</h2><span class="bulk-tip">未勾选 = 保持原值</span></div>
         <div class="bulk-grid">
           <section class="bulk-option">
-            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_device_limit"><span class="bulk-option-icon">PC</span><span><strong>电脑数量上限</strong><small>每个客户允许登录的电脑数量</small></span></label>
-            <div class="bulk-option-body"><label for="bulk-device">新的电脑名额</label><input id="bulk-device" data-bulk-field type="number" name="device_limit" min="1" max="100" value="3" disabled><small>允许范围：1–100 台</small></div>
+            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_device_limit"><span><strong>电脑数量上限</strong></span></label>
+            <div class="bulk-option-body"><label for="bulk-device">电脑名额（1–100 台）</label><input id="bulk-device" data-bulk-field type="number" name="device_limit" min="1" max="100" value="3" disabled></div>
           </section>
           <section class="bulk-option">
-            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_mobile_limit"><span class="bulk-option-icon">手机</span><span><strong>安卓手机数量上限</strong><small>每个客户允许绑定的手机数量</small></span></label>
+            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_mobile_limit"><span><strong>安卓手机数量上限</strong></span></label>
             <div class="bulk-option-body"><label for="bulk-mobile">新的手机名额</label><input id="bulk-mobile" data-bulk-field type="number" name="mobile_limit" min="0" max="1000" value="1" disabled><small>设置为 0 将禁止绑定手机</small></div>
           </section>
           <section class="bulk-option">
-            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_enabled"><span class="bulk-option-icon">状态</span><span><strong>客户账号状态</strong><small>统一启用或停用该分组客户</small></span></label>
+            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_enabled"><span><strong>客户账号状态</strong></span></label>
             <div class="bulk-option-body"><label for="bulk-enabled">设置为</label><select id="bulk-enabled" data-bulk-field name="enabled" disabled><option value="1">启用账号</option><option value="0">停用账号</option></select><small>停用后客户无法继续登录</small></div>
           </section>
           <section class="bulk-option">
-            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_license_until"><span class="bulk-option-icon">期限</span><span><strong>授权有效期</strong><small>统一修改客户授权截止时间</small></span></label>
+            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_license_until"><span><strong>授权有效期</strong></span></label>
             <div class="bulk-option-body"><label for="bulk-expiry">新的授权截止时间（北京时间）</label><input id="bulk-expiry" data-bulk-field type="datetime-local" name="license_until" step="1" disabled><small>勾选后留空代表永久授权</small></div>
           </section>
           <section class="bulk-option bulk-option-wide">
-            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_entitlements"><span class="bulk-option-icon">权限</span><span><strong>平台与扩展权限</strong><small>勾选的权限将成为该分组客户的完整权限集合</small></span></label>
+            <label class="bulk-option-head"><input class="bulk-option-toggle" type="checkbox" name="apply_entitlements"><span><strong>平台与扩展权限</strong><small>勾选的权限将成为该分组客户的完整权限集合</small></span></label>
             <div class="bulk-option-body">
               <div class="bulk-entitlements">
                 <label><input data-bulk-field type="checkbox" name="entitlements[]" value="douyin" checked disabled> 抖音</label>
@@ -868,8 +866,8 @@ function feature_view(string $view,bool $embedded=false): void {
             </div>
           </section>
         </div>
-        <details class="help-details" data-refresh-key="bulk-session-help"><summary>会话影响说明</summary><p>停用账号、收回权限、授权提前到期或降额超出占用时，才撤销相关电脑会话。手机额度变更不会主动解绑。</p></details>
-        <div class="bulk-submit"><div><strong id="bulk-summary">尚未选择修改项</strong><small>确认前预览差异；成员或原授权值变化时须重新预览</small></div><button class="btn primary" type="submit" data-confirm-submit="此操作将批量修改所选分组的指定授权字段，确认继续？">应用批量配置</button></div>
+        <details class="help-details" data-refresh-key="bulk-session-help"><summary>会话影响说明</summary><p>只修改勾选字段；增加额度和权限不会让客户下线。停用账号、收回权限、授权提前到期或降额超出占用时，才撤销相关电脑会话。手机额度变更不会主动解绑。</p></details>
+        <div class="bulk-submit"><div><strong id="bulk-summary">尚未选择修改项</strong><small>确认前预览差异；成员或原授权值变化时须重新预览</small></div><button class="btn primary" type="submit" data-confirm-submit="此操作将批量修改所选分组的指定授权字段，确认继续？">预览批量修改</button></div>
         </form>
         <?php
         $jobSql="SELECT j.id,j.group_id,j.actor_name,j.status,j.total_count,
