@@ -439,7 +439,7 @@ function history_cleanup_admin_view(): void {
     ?>
     <div class="card" id="maintenance-history">
       <div class="card-head"><h2>历史记录清理</h2><span class="count">每次最多 500 条</span></div>
-      <p class="muted">只清理所选日志，不删除授权、设备或密钥。执行前需确认。</p>
+      <details class="help-details" data-refresh-key="history-cleanup-help"><summary>清理范围</summary><p>仅清理所选历史记录，不删除授权、设备或密钥。</p></details>
       <form data-ajax="history_cleanup_apply">
         <input type="hidden" name="action" value="history_cleanup_apply">
         <div class="form-grid">
@@ -763,7 +763,7 @@ function phonehub_performance_view(): void {
     $formatTail=static fn(array $values): string=>count($values)>=$minTailSamples?$percentile($values,0.95).' ms':'样本不足';
     $failed=count(array_filter($rows,static fn(array $row)=>(int)$row['http_status']>=400));
     ?>
-    <div class="page-title"><div><h1>接口性能监控</h1><p>登录及授权查询的脱敏 PHP 服务端耗时，采样关闭时不会产生新记录</p></div></div>
+    <div class="page-title"><div><h1>接口性能监控</h1></div></div>
     <div class="device-summary">
       <div class="device-summary-card"><span>近 7 天已加载采样</span><strong><?=$sampleCount?></strong><small>只展示最近最多 3000 条</small></div>
       <div class="device-summary-card"><span>采样中 4xx/5xx 比例</span><strong><?=$sampleCount?number_format($failed/$sampleCount*100,1).'%' : '—'?></strong><small>非全量请求成功率</small></div>
@@ -780,7 +780,7 @@ function phonehub_performance_view(): void {
           <td><?=number_format($entry['queries']/max(1,$entry['count']),1)?></td></tr>
         <?php endforeach ?>
       </tbody></table></div>
-      <p class="footnote">采样仅包含 action、状态码、PHP 总耗时、数据库耗时、SQL 数和 UTC 时间；不记录客户账号、电脑 ID、Token、IP、请求正文。P95 至少需要 40 条样本才显示；仍只是近似分位数，不代表全站或客户端总等待。PHP 分段时间有重叠，不能直接相加。</p>
+      <details class="help-details" data-refresh-key="perf-privacy"><summary>指标与隐私说明</summary><p>仅采集 action、状态码、PHP 总耗时、数据库耗时、SQL 数及 UTC 时间，不记录账号、电脑 ID、Token、IP、请求正文。P95 至少 40 条样本，非客户端总等待；PHP 分段时间不能直接相加。</p></details>
     </div>
     <div class="card"><div class="card-head"><h2>每日采样趋势（UTC）</h2></div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>日期</th><th>采样数</th><th>4xx/5xx</th><th>错误占比</th></tr></thead><tbody>
@@ -808,8 +808,8 @@ function feature_view(string $view,bool $embedded=false): void {
         <?php endif ?>
         <div class="card"><div class="card-head"><h2>管理员列表</h2></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>管理员</th><th>权限</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
         <?php foreach($admins as $a): ?><tr><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_role_label((string)$a['role']))?><?= $a['role']==='owner'?'（受保护）':'' ?></td><td><span class="pill <?=(int)$a['enabled']?'ok':'off'?>"><?=(int)$a['enabled']?'正常':'已停用'?></span></td><td><?=h(utc_to_cn($a['created_at']))?></td><td>
-        <?php if($a['role']==='owner'): ?><span class="muted">受保护的主账号</span><?php elseif($canManageAdmins): ?>
-        <form data-ajax="admin_role_change" class="inline-form" style="display:inline-flex;vertical-align:middle;gap:6px;margin-right:12px">
+        <?php if($a['role']==='owner'): ?><span class="muted">受保护</span><?php elseif($canManageAdmins): ?>
+        <form data-ajax="admin_role_change" class="inline-form row-action-form">
           <input type="hidden" name="action" value="admin_role_change"><input type="hidden" name="id" value="<?=(int)$a['id']?>">
           <select name="role" aria-label="调整 <?=h($a['username'])?> 的角色"><option value="admin" <?=$a['role']==='admin'?'selected':''?>>普通管理员</option><option value="global" <?=$a['role']==='global'?'selected':''?>>全局管理员</option></select><button type="submit" class="small-link" data-confirm-submit="确认更改管理员权限？该管理员需要重新登录。">保存角色</button>
         </form>
@@ -818,7 +818,7 @@ function feature_view(string $view,bool $embedded=false): void {
         <button class="small-link" data-action="admin-delete" data-id="<?=(int)$a['id']?>">删除</button>
         <?php else: ?><span class="muted">仅主账号可管理</span>
         <?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
-        <?php if($canManageAdmins): ?><div class="card"><div class="card-head"><h2>修改自己的主管理员密码</h2></div>
+        <?php if($canManageAdmins): ?><div class="card"><div class="card-head"><h2>修改密码</h2></div>
         <form data-ajax="owner_password" class="inline-form"><input name="action" type="hidden" value="owner_password"><input type="password" name="old_password" required placeholder="当前密码"><input type="password" name="new_password" required minlength="9" placeholder="新密码（至少9位）"><button class="btn primary">修改密码</button></form></div><?php endif; ?>
         <?php
     } elseif ($view==='group_bulk') {
@@ -923,28 +923,18 @@ function feature_view(string $view,bool $embedded=false): void {
         $mcp=!empty($flags['mcp_enabled']);$skill=!empty($flags['skill_enabled']);
         $codex=!empty($flags['mcp_codex_enabled']);$harness=!empty($flags['mcp_harness_enabled']);
         ?><div class="page-title"><div><h1>客户端能力与 AI</h1></div></div>
-        <form data-ajax="cloud_features_save" class="cloud-feature-form"><input type="hidden" name="action" value="cloud_features_save">
-          <div class="cloud-feature-grid">
-            <div class="cloud-feature-card">
-              <label class="cloud-switch"><span>MCP 连接能力</span><input type="checkbox" name="mcp_enabled" <?=$mcp?'checked':''?>><span class="cloud-switch-ui" aria-hidden="true"></span></label>
-
+        <section class="card">
+          <div class="card-head"><h2>客户端能力</h2></div>
+          <form data-ajax="cloud_features_save"><input type="hidden" name="action" value="cloud_features_save">
+            <div class="settings-switch-grid">
+              <?php foreach(['mcp_enabled'=>['MCP 连接能力',$mcp],'skill_enabled'=>['Skill 技能能力',$skill],'mcp_codex_enabled'=>['Codex MCP',$codex],'mcp_harness_enabled'=>['DeepSeek Harness MCP',$harness]] as $name=>[$label,$enabled]): ?>
+              <label class="settings-switch"><span><?=h($label)?></span><input type="checkbox" name="<?=h($name)?>" <?=$enabled?'checked':''?>><span class="settings-switch-ui" aria-hidden="true"></span></label>
+              <?php endforeach ?>
             </div>
-            <div class="cloud-feature-card">
-              <label class="cloud-switch"><span>Skill 技能能力</span><input type="checkbox" name="skill_enabled" <?=$skill?'checked':''?>><span class="cloud-switch-ui" aria-hidden="true"></span></label>
-
-            </div>
-          </div>
-          <div class="card" style="margin-top:14px">
-          <div class="card-head"><h2>MCP 平台独立授权</h2></div>
-          
-          <div class="form-grid">
-            <div class="field"><label class="check-row"><input type="checkbox" name="mcp_codex_enabled" <?=$codex?'checked':''?>> Codex MCP 全局开放</label></div>
-            <div class="field"><label class="check-row"><input type="checkbox" name="mcp_harness_enabled" <?=$harness?'checked':''?>> DeepSeek Harness MCP 全局开放</label></div>
-          </div>
-        </div>
-          <div class="cloud-savebar"><button class="btn primary" type="submit">保存能力设置</button></div>
-        </form>
-        <details class="help-details" data-refresh-key="cloud-help"><summary>客户端权限生效规则</summary><p>保存后立即影响后续授权检查与下载请求。Codex 和 DeepSeek Harness 还需开启 MCP 总开关并单独授权客户。权限需要全局开关、客户授权和已启用版本同时满足。关闭后阻止后续查询与下载，不能远程删除已下载文件；客户端仍须定期校验授权。</p></details>
+            <div class="editor-actions"><button class="btn primary" type="submit">保存能力设置</button></div>
+          </form>
+          <details class="help-details" data-refresh-key="cloud-help"><summary>权限生效规则</summary><p>全局开关、客户授权及已启用版本须同时满足；Codex 和 DeepSeek Harness 还需开启 MCP。关闭后阻止后续查询与下载，不会远程删除已下载文件。</p></details>
+        </section>
         <?php
         if (is_file(__DIR__.'/ai.php')) {
             require_once __DIR__.'/ai.php';
@@ -1135,8 +1125,7 @@ function plan_admin_view(): void {
         $registrationGroups=sql('SELECT id,name FROM phonehub_groups ORDER BY name,id')->fetchAll();
         $registrationScopes=json_decode((string)($registration['entitlements']??'[]'),true)?:[];
     ?>
-    <div class="card" id="client-registration">
-      <div class="card-head"><h2>客户端注册</h2><span class="pill <?=!empty($registration['enabled'])?'ok':'off'?>"><?=!empty($registration['enabled'])?'已开启':'已关闭'?></span></div>
+    <details class="card admin-disclosure" id="client-registration" data-refresh-key="client-registration"><summary>客户端注册 <span class="pill <?=!empty($registration['enabled'])?'ok':'off'?>"><?=!empty($registration['enabled'])?'已开启':'已关闭'?></span></summary>
       <form data-ajax="registration_save"><input type="hidden" name="action" value="registration_save">
         <div class="form-grid">
           <div class="field"><label><input type="checkbox" name="enabled" value="1" <?=!empty($registration['enabled'])?'checked':''?>> 允许客户端注册</label></div>
@@ -1156,10 +1145,10 @@ function plan_admin_view(): void {
           <div class="field"><label>AI 每日额度（0–5000）</label><input type="number" name="ai_daily_limit" min="0" max="5000" required value="<?=(int)($registration['ai_daily_limit']??0)?>"></div>
           <div class="field span2"><label><input type="checkbox" name="allow_client_ai_key" value="1" <?=!empty($registration['allow_client_ai_key'])?'checked':''?>> 允许自带 API Key</label></div>
         </div>
-        <p class="footnote">仅影响新注册客户；高级权限仍需全局开关。默认套餐停用或默认分组删除时自动关闭注册。</p>
-        <button class="btn primary" type="submit">保存设置</button>
+        <details class="help-details" data-refresh-key="registration-help"><summary>注册规则</summary><p>仅影响新客户；高级权限仍需全局开关。默认套餐停用或分组删除时自动关闭注册。</p></details>
+        <div class="editor-actions"><button class="btn primary" type="submit">保存设置</button></div>
       </form>
-    </div>
+    </details>
     <?php endif ?>
     <div class="stats plan-stats">
       <div class="stat"><span>已启用模板</span><strong><?=$activePlans?></strong><small>共 <?=count($plans)?> 个模板</small></div>
@@ -1176,8 +1165,8 @@ function plan_admin_view(): void {
           <div class="field"><label>安卓手机名额</label><input name="mobile_limit" type="number" min="0" max="1000" required value="5"></div>
           <div class="field"><label>排序</label><input name="sort_order" type="number" min="0" max="9999" required value="100"></div>
         </div>
-        <p class="footnote">修改或停用套餐不影响已有客户，也不开放额外软件、AI 或 MCP 权限。</p>
-        <button class="btn primary" type="submit">保存套餐</button>
+        <details class="help-details" data-refresh-key="plan-edit-help"><summary>套餐规则</summary><p>修改或停用套餐不影响已有客户，不额外开放权限。</p></details>
+        <div class="editor-actions"><button class="btn primary" type="submit">保存套餐</button></div>
       </form>
     </div>
     <div class="card"><div class="card-head"><h2>开户套餐</h2><span class="count"><?=count($plans)?> 个</span></div>
@@ -1196,7 +1185,7 @@ function plan_admin_view(): void {
         </tr>
       <?php endforeach ?></tbody></table></div>
     </div>
-    <p class="footnote">“模板电脑/手机”是新开户采用的额度；“历史客户当前总额度”汇总实际客户名额，修改或停用模板不会改变历史客户。点击开户客户数可查看对应客户。</p>
+    <details class="help-details" data-refresh-key="plan-summary-help"><summary>统计口径</summary><p>模板额度适用于新开户；历史客户额度为实际名额合计。点击开户客户数查看客户。</p></details>
     <?php
 }
 
@@ -1284,7 +1273,7 @@ function backup_admin_view(bool $embedded=false): void {
     <div class="card"><div class="card-head"><h2>Curve25519 备份密钥</h2>
         <span class="pill <?=$status['configured']?'ok':'off'?>"><?=$status['configured']?'已配置公钥':'尚未配置'?></span></div>
         <?php if ($status['configured']): ?>
-          <p>备份接收公钥已安装，支持现有 CLI 加密备份工具。</p>
+          
           <p class="muted">公钥 SHA-256 指纹：<code><?=h($status['fingerprint'])?></code></p>
           <p class="footnote">解密私钥在创建时只提供一次，不会保存在服务器，也不能再次下载。如已经遗失，请先确认是否存在需要恢复的旧备份，不能直接重置密钥。</p>
         <?php else: ?>
@@ -1500,8 +1489,10 @@ function phonehub_communications_view(): void {
     $pages=max(1,(int)ceil($total/20));$page=min($page,$pages);$offset=($page-1)*20;
     ?>
     <div class="page-title"><div><h1>公告与反馈</h1></div></div>
-    <div class="update-actions"><a class="btn <?=$tab==='announcements'?'primary':''?>" href="?view=communications">公告管理</a>
-    <a class="btn <?=$tab==='feedback'?'primary':''?>" href="?view=communications&amp;tab=feedback">客户反馈（<?=$pending?> 待处理）</a></div>
+    <?php phonehub_admin_tabs('公告与反馈分类',$tab,[
+        'announcements'=>['公告管理','?view=communications'],
+        'feedback'=>['客户反馈（'.$pending.' 待处理）','?view=communications&tab=feedback'],
+    ]); ?>
     <?php if($tab==='announcements'):
       $groups=sql('SELECT id,name FROM phonehub_groups ORDER BY name,id')->fetchAll();
       $rows=sql('SELECT a.*,g.name AS legacy_group_name FROM phonehub_announcements a LEFT JOIN phonehub_groups g ON g.id=a.group_id'.$announcementWhere.' ORDER BY a.pinned DESC,a.id DESC LIMIT 20 OFFSET '.$offset,$announcementParams)->fetchAll();
@@ -1521,7 +1512,7 @@ function phonehub_communications_view(): void {
           unset($row);
       }
     ?>
-    <div class="card"><details class="help-details" data-refresh-key="new-announcement"><summary>新建公告</summary><?php phonehub_announcement_form($groups); ?></details></div>
+    <details class="card admin-disclosure" data-refresh-key="new-announcement"><summary>新建公告</summary><?php phonehub_announcement_form($groups); ?></details>
     <div class="card"><div class="card-head"><h2>公告列表</h2><span class="count"><?=$total?> 条</span></div>
       <form method="get" class="inline-form admin-search-form" aria-label="搜索公告"><input type="hidden" name="view" value="communications"><select name="announcement_status" aria-label="公告状态"><option value="active" <?=$announcementFilter==='active'?'selected':''?>>有效公告</option><option value="all" <?=$announcementFilter==='all'?'selected':''?>>全部公告</option></select><input aria-label="公告关键词" name="announcement_q" value="<?=h($announcementQ)?>" placeholder="搜索公告"><button class="btn">查询</button></form>
       <?php foreach($rows as $a):
@@ -1545,7 +1536,10 @@ function phonehub_communications_view(): void {
       $rows=sql('SELECT f.id,f.user_id,f.username,f.content,f.contact,f.handled_at,f.handled_by,f.handled_note,f.created_at,g.name AS group_name FROM phonehub_feedback f LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id LEFT JOIN phonehub_groups g ON g.id=m.group_id'.$whereSql.' ORDER BY f.id DESC LIMIT 20 OFFSET '.$offset,$params)->fetchAll();
     ?>
     <div class="card"><div class="card-head"><h2>客户反馈</h2><span class="count"><?=$total?> 条</span></div>
-      <div class="update-actions"><a class="btn <?=$filter==='pending'?'primary':''?>" href="?view=communications&amp;tab=feedback">待处理</a><a class="btn <?=$filter==='all'?'primary':''?>" href="?view=communications&amp;tab=feedback&amp;status=all">全部</a></div>
+      <?php phonehub_admin_tabs('反馈状态',$filter,[
+        'pending'=>['待处理','?view=communications&tab=feedback'],
+        'all'=>['全部','?view=communications&tab=feedback&status=all'],
+      ]); ?>
       <form method="get" action="index.php" class="inline-form admin-search-form" aria-label="搜索客户反馈">
         <input type="hidden" name="view" value="communications"><input type="hidden" name="tab" value="feedback"><input type="hidden" name="status" value="<?=h($filter)?>">
         <select name="source" aria-label="反馈来源"><option value="all" <?=$source==='all'?'selected':''?>>全部来源</option><option value="account" <?=$source==='account'?'selected':''?>>已登录</option><option value="guest" <?=$source==='guest'?'selected':''?>>未登录</option></select>

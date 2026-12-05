@@ -139,11 +139,12 @@ function device_admin_view(): void {
       <div class="device-summary-card"><span>手机记录</span><strong><?=$mobileCount?></strong><small>包含已解绑</small></div>
       <div class="device-summary-card"><span>黑名单</span><strong><?=$blacklistCount?></strong></div>
     </div>
-    <nav class="device-tabs" aria-label="设备管理分类">
-      <a class="device-tab <?=$tab==='computers'?'active':''?>" <?=$tab==='computers'?'aria-current="page"':''?> href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'computers','device_q'=>$search]))?>">电脑设备</a>
-      <a class="device-tab <?=$tab==='mobiles'?'active':''?>" <?=$tab==='mobiles'?'aria-current="page"':''?> href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'mobiles','device_q'=>$search]))?>">安卓手机</a>
-      <a class="device-tab <?=$tab==='blacklist'?'active':''?>" <?=$tab==='blacklist'?'aria-current="page"':''?> href="<?=h('index.php?'.http_build_query(['view'=>'devices','device_tab'=>'blacklist','device_q'=>$search]))?>">禁止访问</a>
-    </nav>
+    <?php
+    $deviceTabItems=[];
+    foreach(['computers'=>'电脑设备','mobiles'=>'安卓手机','blacklist'=>'禁止访问'] as $key=>$label)
+        $deviceTabItems[$key]=[$label,'index.php?'.http_build_query(['view'=>'devices','device_tab'=>$key,'device_q'=>$search])];
+    phonehub_admin_tabs('设备管理分类',$tab,$deviceTabItems);
+    ?>
     <form method="get" action="index.php" class="device-search-form admin-search-form">
       <input type="hidden" name="view" value="devices"><input type="hidden" name="device_tab" value="<?=h($tab)?>"><?php if($tab==='mobiles' && $mobileCustomerQ!==''): ?><input type="hidden" name="mobile_customer_q" value="<?=h($mobileCustomerQ)?>"><?php endif ?>
       <label for="device-search">搜索设备</label>

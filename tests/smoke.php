@@ -511,10 +511,10 @@ if ($previewA===$previewB || $previewA===$previewC || strlen($previewA)!==64)
 ob_start();feature_view('cloud_features');$cloudHtml=ob_get_clean();
 if (strpos($cloudHtml,'MCP 连接能力')===false || strpos($cloudHtml,'Skill 技能能力')===false)
     throw new RuntimeException('cloud feature control page render failed');
-if (strpos($cloudHtml,'cloud-feature-card')===false || strpos($cloudHtml,'cloud-savebar')===false ||
+if (strpos($cloudHtml,'settings-switch-grid')===false || substr_count($cloudHtml,'class="settings-switch"')<4 || strpos($cloudHtml,'cloud-feature-card')!==false || strpos($cloudHtml,'cloud-savebar')!==false ||
     strpos($cloudHtml,'cloud-summary')!==false || strpos($cloudHtml,'cloud-live-indicator')!==false ||
     strpos($cloudHtml,'cloud-feature-icon')!==false || strpos($cloudHtml,'cloud-state')!==false ||
-    strpos($cloudHtml,'<details class="help-details">')===false)
+    strpos($cloudHtml,'data-refresh-key="ai-key-help"')===false)
     throw new RuntimeException('simplified cloud feature controls missing or redundant header remains');
 if (strpos($cloudHtml,'name="mcp_codex_enabled"')===false ||
     strpos($cloudHtml,'name="mcp_harness_enabled"')===false)
