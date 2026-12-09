@@ -130,6 +130,16 @@ def eligible(tag, item, protected_names, protected_tags, cutoff):
         return bool(match and digest == "sha256:" + match[2] and item["name"] not in protected_names)
     return bool(BOOTSTRAP.fullmatch(tag) and tag not in protected_tags and item["name"] == "PhoneHub.exe")
 
+def public_download():
+    raw = run("curl", "--fail", "--silent", "--show-error", "--proto", "=https",
+              "--max-time", "30", "--max-filesize", "1048576", "-H", "Cache-Control: no-cache",
+              "https://data.tmd.pet/license/api/phonehub.php?action=main_program_download")
+    data = json.loads(raw)
+    url = data.get("download_url")
+    require(data.get("ok") is True and isinstance(url, str) and url.startswith("https://"),
+            "Cannot verify configured main-program download")
+    return url
+
 def build_plan(directory):
     current = latest_asset()
     expected = CATALOGS[0][3]
@@ -162,6 +172,13 @@ def build_plan(directory):
     # Keep the newest three legacy bootstrap installers in addition to all launchers
     # and every installer explicitly mentioned by the signed retention catalogs.
     protected_tags.update(r["tag_name"] for r in bootstraps[:3])
+    download = public_download()
+    direct = re.fullmatch(r"https://github\.com/popowk/data/releases/download/(phonehub-(?:bootstrap|launcher)-[a-z0-9.]+)/PhoneHub\.exe", download)
+    if direct:
+        protected_tags.add(direct[1])
+    else:
+        # A mirror or other indirection may reference any historical installer.
+        protected_tags.update(r["tag_name"] for r in bootstraps)
     cutoff = timestamp(current["updated_at"]) - dt.timedelta(hours=24)
     candidates = [asset_record(COMPONENTS, a) for a in components if eligible(COMPONENTS, a, protected, protected_tags, cutoff)]
     for r in bootstraps:
@@ -170,7 +187,8 @@ def build_plan(directory):
             candidates.extend(asset_record(tag, a) for a in assets(r) if eligible(tag, a, protected, protected_tags, cutoff))
     require(latest_asset()["digest"] == current["digest"], "Catalog changed during inventory")
     return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in CATALOGS],
-            "protected_components": sorted(protected), "protected_bootstraps": sorted(protected_tags),
+            "public_download_digest": sha(download.encode()), "protected_components": sorted(protected),
+            "protected_bootstraps": sorted(protected_tags),
             "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"], a["id"]))}
 
 def no_publisher():
@@ -186,6 +204,8 @@ def check_current(plan):
     item = latest_asset()
     require(item["id"] == plan["catalog_id"] and item["digest"] == plan["catalog_digest"],
             "Current catalog changed; stop cleanup")
+    require(sha(public_download().encode()) == plan["public_download_digest"],
+            "Main program download changed; stop cleanup")
 
 def apply_plan(plan):
     # The operator must pause client publishers before applying. Recheck live
