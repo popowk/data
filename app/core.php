@@ -697,7 +697,8 @@ function phonehub_role_can_action(string $role,string $action): bool {
         'automation_token_create','automation_token_revoke','automation_token_rotate',
         'automation_release_approve','automation_release_reject',
         'admin_create','admin_role_change','admin_toggle','admin_reset',
-        'admin_delete','owner_password','release_delete','release_cleanup_preview','release_cleanup_apply'
+        'admin_delete','owner_password','release_delete','release_cleanup_preview','release_cleanup_apply',
+        'github_cleanup_save','github_cleanup_remove','github_cleanup_preview','github_cleanup_status','github_cleanup_apply'
     ]);
     return match($role) {
         'owner'=>in_array($action,$owner,true),

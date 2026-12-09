@@ -675,6 +675,25 @@ if (!str_contains($groupedHtml,'douyin-notification') ||
     !str_contains($groupedHtml,'通知操作包'))
     throw new RuntimeException('Douyin notification package grouping UI missing');
 
+// GitHub maintenance stays owner-only and never sends a token back to HTML.
+foreach(['github_cleanup_save','github_cleanup_remove','github_cleanup_preview','github_cleanup_status','github_cleanup_apply'] as $action){
+    if(!phonehub_role_can_action('owner',$action)||phonehub_role_can_action('global',$action)||phonehub_role_can_action('admin',$action)||phonehub_role_can_action('viewer',$action))
+        throw new RuntimeException('GitHub cleanup permission mismatch');
+}
+$fakeGitHubToken='github_pat_'.str_repeat('A',64);
+$ghCipher=gh_maint_crypt($fakeGitHubToken,true);
+if($ghCipher===$fakeGitHubToken||gh_maint_crypt($ghCipher,false)!==$fakeGitHubToken)
+    throw new RuntimeException('GitHub credential encryption failed');
+gh_maint_setting('github_cleanup_ciphertext',$ghCipher);
+ob_start();gh_maint_view();$ghHtml=ob_get_clean();
+if(str_contains($ghHtml,$fakeGitHubToken)||str_contains($ghHtml,$ghCipher)||!str_contains($ghHtml,'已授权'))
+    throw new RuntimeException('GitHub credential leaked or state absent');
+gh_maint_setting('github_cleanup_ciphertext','');
+$ghReport=['digest'=>str_repeat('a',64),'versions'=>['0.17.68','0.17.67','0.17.66','0.17.65'],
+    'candidates'=>[['tag'=>'phonehub-components','name'=>'runtime-'.str_repeat('b',64).'.zip','size'=>1024]]];
+if(gh_maint_report_validate($ghReport)['bytes']!==1024)throw new RuntimeException('GitHub preview total mismatch');
+$ghReport['candidates'][0]['tag']='phonehub-latest';
+try{gh_maint_report_validate($ghReport);throw new LogicException('unsafe preview accepted');}catch(RuntimeException $expected){}
 // Bulk cleanup: independent exact package IDs, semantic core version ordering,
  // retain newer disabled version, current enabled and older compatibility fallback.
 foreach(['release_cleanup_preview','release_cleanup_apply'] as $action) {

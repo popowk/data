@@ -1,0 +1,72 @@
+name: PhoneHub historical release cleanup
+run-name: PhoneHub cleanup ${{ inputs.request_id || 'manual' }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview first; pause client publishing before apply
+        type: choice
+        options: [preview, apply]
+        default: preview
+      request_id:
+        description: Website request correlation ID
+        type: string
+        required: false
+      plan_sha256:
+        description: Exact preview SHA256 (required for apply)
+        type: string
+        required: false
+  pull_request:
+    paths:
+      - '.github/workflows/phonehub-release-cleanup.yml'
+      - '.github/scripts/phonehub-release-cleanup.py'
+permissions:
+  contents: read
+concurrency:
+  group: phonehub-historical-release-cleanup
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/phonehub-release-cleanup.py --self-test
+  preview:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview' && github.repository == 'popowk/data' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PHONEHUB_PREVIEW_JSON: ${{ runner.temp }}/preview.json
+        run: python3 .github/scripts/phonehub-release-cleanup.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phonehub-cleanup-preview
+          path: ${{ runner.temp }}/preview.json
+          retention-days: 3
+          if-no-files-found: error
+  apply:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'apply' && github.repository == 'popowk/data' && github.ref == 'refs/heads/main'
+    needs: test
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+        run: python3 .github/scripts/phonehub-release-cleanup.py --apply "$PLAN_SHA256"
