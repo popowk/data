@@ -639,7 +639,7 @@ function release_cleanup_action(string $action): never {
 
 /** Fixed-repository GitHub Actions client. Never return upstream response bodies or credentials. */
 const GH_MAINT_WORKFLOW='actions/workflows/phonehub-release-cleanup.yml';
-function gh_maint_setting(string $key,string $value=null): string {
+function gh_maint_setting(string $key,?string $value=null): string {
     if (!in_array($key,['github_cleanup_ciphertext','github_cleanup_job'],true)) throw new LogicException('Invalid maintenance setting');
     if($value!==null) {
         sql('INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,$value]);
@@ -672,7 +672,7 @@ function gh_maint_crypt(string $value,bool $encrypt): string {
 function gh_maint_http(string $url,?string $token=null,?array $body=null): array {
     if(!extension_loaded('curl'))throw new RuntimeException('需要 PHP cURL 扩展');
     $parts=parse_url($url);$host=strtolower((string)($parts['host']??''));
-    if(($parts['scheme']??'')!=='https'||isset($parts['user'],$parts['pass'])||isset($parts['port']))
+    if(($parts['scheme']??'')!=='https'||isset($parts['user'])||isset($parts['pass'])||isset($parts['port']))
         throw new RuntimeException('GitHub 请求地址不安全');
     if($token!==null && $host!=='api.github.com')throw new RuntimeException('GitHub 授权目标无效');
     if($token===null && !preg_match('/\A[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:blob\.core\.windows\.net|actions\.githubusercontent\.com)\z/D',$host))
@@ -763,7 +763,7 @@ function gh_maint_refresh(string $token,array $job): array {
     }
     $r=gh_maint_api('actions/runs/'.$run,$token);
     if(($r['display_title']??'')!=='PhoneHub cleanup '.$job['request']||($r['head_branch']??'')!=='main'||($r['event']??'')!=='workflow_dispatch'||
-        ($r['path']??'')!=='.github/workflows/phonehub-release-cleanup.yml')throw new RuntimeException('任务身份校验失败');
+        !in_array($r['path']??'',['.github/workflows/phonehub-release-cleanup.yml','.github/workflows/phonehub-release-cleanup.yml@refs/heads/main'],true))throw new RuntimeException('任务身份校验失败');
     if(($r['status']??'')!=='completed')return $job;
     if(($r['conclusion']??'')!=='success'){$job['state']='failed';}
     elseif($job['mode']==='preview'){
@@ -776,12 +776,11 @@ function gh_maint_execute(string $action): array {
     $job=gh_maint_read_job();$cipher=gh_maint_setting('github_cleanup_ciphertext');
     $busy=($job['state']??'')==='pending';
     if($action==='github_cleanup_save'){
-        if($busy)throw new RuntimeException('请先核对在途任务');
         $token=gh_maint_validate_token($_POST['github_token']??null);
         $workflow=gh_maint_api(GH_MAINT_WORKFLOW,$token);
         if(($workflow['state']??'')!=='active')throw new RuntimeException('清理工作流未启用');
         gh_maint_setting('github_cleanup_ciphertext',gh_maint_crypt($token,true));
-        gh_maint_write_job([]);audit('github_cleanup_save','popowk/data');
+        if(!$busy)gh_maint_write_job([]);audit('github_cleanup_save','popowk/data');
         return ['ok'=>true,'message'=>'已加密保存；读取权限正常，触发权限将在预览时验证'];
     }
     if($action==='github_cleanup_remove'){
@@ -835,8 +834,8 @@ function gh_maint_view(): void {
     <details class="card admin-disclosure" data-refresh-key="github-maintenance" <?=!empty($job)?'open':''?>>
       <summary>GitHub 发布资源 <span class="pill <?=$configured?'ok':'off'?>"><?=$configured?'已授权':'未授权'?></span></summary>
       <form class="settings-row" data-ajax="github_cleanup_save">
-        <div class="field"><label for="github-token">GitHub Token</label><input id="github-token" type="password" name="github_token" autocomplete="new-password" required maxlength="251" placeholder="<?=$configured?'已加密保存，填写以替换':'github_pat_…'?>" <?=$busy?'disabled':''?>></div>
-        <div class="editor-actions"><button class="btn" type="submit" <?=$busy?'disabled':''?>>检测并保存</button></div>
+        <div class="field"><label for="github-token">GitHub Token</label><input id="github-token" type="password" name="github_token" autocomplete="new-password" required maxlength="251" placeholder="<?=$configured?'已加密保存，填写以替换':'github_pat_…'?>"></div>
+        <div class="editor-actions"><button class="btn" type="submit">检测并保存</button></div>
       </form>
       <?php if($configured): ?>
         <div class="editor-actions">
@@ -852,7 +851,7 @@ function gh_maint_view(): void {
       <?php if($report): ?>
         <p>保留 <?=h(implode(' / ',$report['versions']))?> · <?=count($report['candidates'])?> 个附件 · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
         <?php if($report['candidates']): ?>
-          <details class="help-details" data-refresh-key="github-cleanup-files"><summary>待清理附件</summary>
+          <details class="help-details" data-refresh-key="github-cleanup-files"><summary>本次预览附件</summary>
             <div class="table-scroll" tabindex="0" role="region" aria-label="待清理附件"><table><thead><tr><th>发布</th><th>文件</th><th>大小</th></tr></thead><tbody>
               <?php foreach($report['candidates'] as $row): ?><tr><td><?=h($row['tag'])?></td><td><?=h($row['name'])?></td><td><?=h(number_format($row['size']/1048576,2))?> MiB</td></tr><?php endforeach ?>
             </tbody></table></div>
@@ -860,7 +859,7 @@ function gh_maint_view(): void {
           <?php if($state==='ready'&&$configured): ?><div class="editor-actions"><button class="btn danger-action" type="button" data-action="github-cleanup-apply" data-digest="<?=h($report['digest'])?>">确认清理 <?=count($report['candidates'])?> 个附件</button></div><?php endif ?>
         <?php endif ?>
       <?php endif ?>
-      <details class="help-details" data-refresh-key="github-cleanup-help"><summary>授权与清理规则</summary><p>仅 popowk/data；使用 Fine-grained Token（Actions 读写、Contents 只读）。清理前暂停客户端发布任务；依赖、签名或预览摘要变化时停止。移除网站授权不会撤销 GitHub Token。<a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">创建令牌</a></p></details>
+      <details class="help-details" data-refresh-key="github-cleanup-help"><summary>授权与清理规则</summary><p>仅 popowk/data；使用 Fine-grained Token（Actions 读写、Contents 只读）。清理前暂停客户端发布任务；依赖、签名或预览摘要变化时停止。令牌过期可替换，保留在途任务。移除网站授权不会撤销 GitHub Token。<a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">创建令牌</a></p></details>
     </details>
     <?php
 }
