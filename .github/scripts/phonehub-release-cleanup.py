@@ -259,6 +259,12 @@ def main():
         require(HASH.fullmatch(args.apply) and args.apply == digest, "Preview digest changed or absent; no deletion")
         apply_plan(plan)
     else:
+        # Report contains public filenames and metadata only, never tokens or staging URLs.
+        output = os.environ.get("PHONEHUB_PREVIEW_JSON")
+        if output:
+            Path(output).write_text(json.dumps({"digest": digest, "versions": plan["versions"],
+                "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"]} for a in plan["candidates"]]},
+                separators=(",", ":")), encoding="utf-8")
         print("Dry run only: nothing deleted.")
 
 if __name__ == "__main__":

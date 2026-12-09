@@ -413,6 +413,19 @@
     }
     const trigger=event.target.closest('[data-action]');if(!trigger || trigger.disabled)return;
     const action=trigger.dataset.action, id=trigger.dataset.id;
+    if (['github-cleanup-preview','github-cleanup-status','github-cleanup-remove','github-cleanup-apply'].includes(action)) {
+      const fields={};
+      if(action==='github-cleanup-apply'){
+        if(!confirm('确认已暂停客户端发布任务，并永久删除预览中的历史附件？此操作不可撤销。'))return;
+        fields.plan_sha256=trigger.dataset.digest;fields.confirmed='1';
+      }
+      if(action==='github-cleanup-remove'&&!confirm('移除网站保存的 GitHub 授权？令牌本身需在 GitHub 撤销。'))return;
+      trigger.disabled=true;
+      try{const result=await request(action.replaceAll('-','_'),fields);toast(result.message);}
+      catch(err){toast(err.message,true);}
+      finally{await refreshAfterSuccess();trigger.disabled=false;}
+      return;
+    }
     if (action==='bulk-job-resume') {
       const jobId=Number(trigger.dataset.jobId);
       if(!Number.isSafeInteger(jobId)||jobId<1)return;
