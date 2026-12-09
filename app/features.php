@@ -1138,7 +1138,7 @@ function plan_admin_view(): void {
       </form>
     </details>
     <?php endif ?>
-    <div class="stats plan-stats">
+    <div class="stats">
       <div class="stat"><span>已启用模板</span><strong><?=$activePlans?></strong><small>共 <?=count($plans)?> 个模板</small></div>
       <div class="stat"><span>模板开户客户</span><strong><?=$assignedAccounts?></strong><small>仅统计目前仍可识别的模板代码</small></div>
       <div class="stat"><span>自定义开户</span><strong><?=(int)($historical['custom']??0)?></strong><small>客户当前额度独立管理</small></div>

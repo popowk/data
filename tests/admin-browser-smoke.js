@@ -262,6 +262,18 @@ async function main(){
     }
     await page.setViewportSize({width:1280,height:900});
     await goto('accounts');await noOverflow('desktop dark');
+    const controlSizes=await page.evaluate(()=>{
+      const root=getComputedStyle(document.documentElement);
+      const height=parseFloat(root.getPropertyValue('--control-height'));
+      const select=document.querySelector('.account-filter-form select');
+      const input=document.querySelector('.account-filter-form input:not([type=hidden])');
+      const button=document.querySelector('.account-filter-form button');
+      const card=document.querySelector('#content .card');
+      return {height,select:select.getBoundingClientRect().height,input:input.getBoundingClientRect().height,button:button.getBoundingClientRect().height,padding:parseFloat(getComputedStyle(card).paddingLeft)};
+    });
+    assert.equal(controlSizes.height,40);
+    for(const key of ['select','input','button'])assert.ok(Math.abs(controlSizes[key]-controlSizes.height)<=1,key+' height '+controlSizes[key]);
+    assert.equal(controlSizes.padding,18);
     await theme.selectOption('light');assert.equal(await scheme(),'light');
     await noOverflow('desktop light');
     console.log('PASS browser: account creation, secret keyboard focus, cancellation, batch enable/disable, announcements, feedback, release/maintenance navigation');
