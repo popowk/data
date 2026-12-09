@@ -402,7 +402,7 @@ function release_admin_view(): void {
       </form>
       <details class="help-details" data-refresh-key="release-cleanup-help"><summary>保留规则</summary><p>按包 ID / 核心渠道保留最新、当前可用和必要兼容版本；先预览再确认。</p></details>
     </div>
-    <?php endif ?>
+    <?php gh_maint_view(); endif ?>
     <div class="card" id="download-settings">
       <div class="card-head"><h2>下载地址</h2></div>
       <section id="scrcpy-download-settings">
@@ -634,4 +634,233 @@ function release_cleanup_action(string $action): never {
     $snapshot=$_POST['snapshot']??'';
     if(!is_string($snapshot)) throw new RuntimeException('清理预览无效');
     json_response(['ok'=>true]+release_cleanup_apply($scope,$snapshot));
+}
+
+
+/** Fixed-repository GitHub Actions client. Never return upstream response bodies or credentials. */
+const GH_MAINT_WORKFLOW='actions/workflows/phonehub-release-cleanup.yml';
+function gh_maint_setting(string $key,string $value=null): string {
+    if (!in_array($key,['github_cleanup_ciphertext','github_cleanup_job'],true)) throw new LogicException('Invalid maintenance setting');
+    if($value!==null) {
+        sql('INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,$value]);
+        return $value;
+    }
+    return (string)sql('SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?',[$key])->fetchColumn();
+}
+function gh_maint_validate_token(mixed $raw): string {
+    if(!is_string($raw) || !preg_match('/\Agithub_pat_[A-Za-z0-9_]{30,240}\z/D',$raw))
+        throw new RuntimeException('请输入 Fine-grained personal access token');
+    return $raw;
+}
+function gh_maint_crypt(string $value,bool $encrypt): string {
+    require_once __DIR__.'/ai.php';
+    if(!extension_loaded('sodium'))throw new RuntimeException('需要 PHP sodium 扩展');
+    $key=sodium_crypto_generichash('PhoneHub GitHub maintenance v1',ai_master_key($encrypt),SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
+    try {
+        if($encrypt){
+            $nonce=random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+            return base64_encode($nonce.sodium_crypto_secretbox($value,$nonce,$key));
+        }
+        $raw=base64_decode($value,true);
+        if(!is_string($raw)||strlen($raw)<=SODIUM_CRYPTO_SECRETBOX_NONCEBYTES)throw new RuntimeException('GitHub 授权密文无效');
+        $nonce=substr($raw,0,SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+        $plain=sodium_crypto_secretbox_open(substr($raw,SODIUM_CRYPTO_SECRETBOX_NONCEBYTES),$nonce,$key);
+        if(!is_string($plain))throw new RuntimeException('GitHub 授权解密失败');
+        return gh_maint_validate_token($plain);
+    } finally {sodium_memzero($key);}
+}
+function gh_maint_http(string $url,?string $token=null,?array $body=null): array {
+    if(!extension_loaded('curl'))throw new RuntimeException('需要 PHP cURL 扩展');
+    $parts=parse_url($url);$host=strtolower((string)($parts['host']??''));
+    if(($parts['scheme']??'')!=='https'||isset($parts['user'],$parts['pass'])||isset($parts['port']))
+        throw new RuntimeException('GitHub 请求地址不安全');
+    if($token!==null && $host!=='api.github.com')throw new RuntimeException('GitHub 授权目标无效');
+    if($token===null && !preg_match('/\A[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:blob\.core\.windows\.net|actions\.githubusercontent\.com)\z/D',$host))
+        throw new RuntimeException('GitHub 附件下载域名不受信任');
+    $data='';$location='';$headers=['Accept: application/vnd.github+json','User-Agent: PhoneHub-Maintenance','X-GitHub-Api-Version: 2026-03-10'];
+    if($token!==null)$headers[]='Authorization: Bearer '.$token;
+    if($body!==null)$headers[]='Content-Type: application/json';
+    $ch=curl_init($url);
+    try {
+        curl_setopt_array($ch,[CURLOPT_HTTPHEADER=>$headers,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_FOLLOWLOCATION=>false,
+            CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>15,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
+            CURLOPT_WRITEFUNCTION=>static function($ch,string $chunk)use(&$data):int{
+                if(strlen($data)+strlen($chunk)>1048576)return 0;$data.=$chunk;return strlen($chunk);
+            },CURLOPT_HEADERFUNCTION=>static function($ch,string $line)use(&$location):int{
+                if(stripos($line,'Location:')===0)$location=trim(substr($line,9));return strlen($line);
+            }]);
+        if($body!==null){curl_setopt($ch,CURLOPT_POST,true);curl_setopt($ch,CURLOPT_POSTFIELDS,json_encode($body,JSON_THROW_ON_ERROR));}
+        if(curl_exec($ch)===false)throw new RuntimeException('GitHub 请求未确认，请刷新任务状态，勿重复提交');
+        return [(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE),$data,$location];
+    } finally {curl_close($ch);}
+}
+function gh_maint_api(string $path,string $token,?array $body=null): array {
+    [$status,$data]=gh_maint_http('https://api.github.com/repos/popowk/data/'.$path,$token,$body);
+    if($status===204)return [];
+    if($status!==200 && $status!==201)throw new RuntimeException('GitHub 请求失败（HTTP '.$status.'），请核对授权及工作流状态');
+    $result=json_decode($data,true,32);
+    if(!is_array($result))throw new RuntimeException('GitHub 响应格式无效');
+    return $result;
+}
+function gh_maint_read_job(): array {
+    $job=json_decode(gh_maint_setting('github_cleanup_job'),true);
+    return is_array($job)?$job:[];
+}
+function gh_maint_write_job(array $job): void {
+    gh_maint_setting('github_cleanup_job',json_encode($job,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+}
+function gh_maint_report_validate(array $report): array {
+    $digest=$report['digest']??null;$rows=$report['candidates']??null;$versions=$report['versions']??null;
+    if(!is_string($digest)||!preg_match('/\A[a-f0-9]{64}\z/D',$digest)||!is_array($rows)||!array_is_list($rows)||count($rows)>1000||
+        !is_array($versions)||count($versions)!==4)throw new RuntimeException('清理预览数据无效');
+    foreach($versions as $v)if(!is_string($v)||!preg_match('/\A\d+\.\d+\.\d+\z/D',$v))throw new RuntimeException('预览版本无效');
+    $bytes=0;$seen=[];
+    foreach($rows as $row){
+        $tag=$row['tag']??null;$name=$row['name']??null;$size=$row['size']??null;
+        if(!is_string($tag)||!is_string($name)||!is_int($size)||$size<0||$size>2147483648||
+            !(($tag==='phonehub-components'&&preg_match('/\A(runtime|workbench|libraries|assets|agent|updater-engine|tools)-[a-f0-9]{64}\.zip\z/D',$name))||
+              (preg_match('/\Aphonehub-bootstrap-\d+\.\d+\.\d+\z/D',$tag)&&$name==='PhoneHub.exe'))||
+            isset($seen[$tag.'/'.$name]))throw new RuntimeException('清理预览附件无效');
+        $seen[$tag.'/'.$name]=true;$bytes+=$size;
+    }
+    return ['digest'=>$digest,'versions'=>array_values($versions),'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes];
+}
+function gh_maint_read_report(string $token,int $run): array {
+    $list=gh_maint_api('actions/runs/'.$run.'/artifacts?per_page=100',$token);
+    $found=array_values(array_filter($list['artifacts']??[],static fn($r)=>($r['name']??'')==='phonehub-cleanup-preview' && empty($r['expired'])));
+    if(count($found)!==1)throw new RuntimeException('未找到唯一有效的预览附件，请刷新或重新预览');
+    $item=$found[0];$id=$item['id']??0;$digest=$item['digest']??'';
+    if(!is_int($id)||$id<1||!is_string($digest)||!preg_match('/\Asha256:[a-f0-9]{64}\z/D',$digest)||($item['size_in_bytes']??1048577)>1048576)
+        throw new RuntimeException('预览附件元数据无效');
+    [$status,,$url]=gh_maint_http('https://api.github.com/repos/popowk/data/actions/artifacts/'.$id.'/zip',$token);
+    if($status!==302||$url==='')throw new RuntimeException('无法获取预览附件');
+    [$status,$zip]=gh_maint_http($url);
+    if($status!==200||!hash_equals($digest,'sha256:'.hash('sha256',$zip)))throw new RuntimeException('预览附件校验失败');
+    if(!class_exists('ZipArchive'))throw new RuntimeException('需要 PHP ZipArchive 扩展');
+    $file=tempnam(APP_STORE,'gh-preview-');if($file===false)throw new RuntimeException('无法读取预览附件');
+    try{
+        if(file_put_contents($file,$zip)!==strlen($zip))throw new RuntimeException('预览附件写入失败');
+        $z=new ZipArchive();
+        if($z->open($file)!==true)throw new RuntimeException('预览附件无效');
+        try{
+            $entry=$z->statName('preview.json');
+            if($z->numFiles!==1||!is_array($entry)||$entry['size']>1048576)throw new RuntimeException('预览文件格式无效');
+            $raw=$z->getFromName('preview.json',1048577);
+            $report=is_string($raw)?json_decode($raw,true,32):null;
+            if(!is_array($report))throw new RuntimeException('预览内容无效');
+            return gh_maint_report_validate($report);
+        }finally{$z->close();}
+    }finally{@unlink($file);}
+}
+function gh_maint_refresh(string $token,array $job): array {
+    if(empty($job)||in_array($job['state']??'',['ready','failed','success'],true))return $job;
+    $run=(int)($job['run']??0);
+    if(!$run){
+        $list=gh_maint_api(GH_MAINT_WORKFLOW.'/runs?branch=main&event=workflow_dispatch&per_page=100',$token);
+        $found=array_values(array_filter($list['workflow_runs']??[],static fn($r)=>($r['display_title']??'')==='PhoneHub cleanup '.$job['request']));
+        if(count($found)!==1)return $job;
+        $run=(int)$found[0]['id'];$job['run']=$run;gh_maint_write_job($job);
+    }
+    $r=gh_maint_api('actions/runs/'.$run,$token);
+    if(($r['display_title']??'')!=='PhoneHub cleanup '.$job['request']||($r['head_branch']??'')!=='main'||($r['event']??'')!=='workflow_dispatch'||
+        ($r['path']??'')!=='.github/workflows/phonehub-release-cleanup.yml')throw new RuntimeException('任务身份校验失败');
+    if(($r['status']??'')!=='completed')return $job;
+    if(($r['conclusion']??'')!=='success'){$job['state']='failed';}
+    elseif($job['mode']==='preview'){
+        $job['report']=gh_maint_read_report($token,$run);$job['state']='ready';
+    }else{$job['state']='success';}
+    gh_maint_write_job($job);return $job;
+}
+function gh_maint_execute(string $action): array {
+    require_owner();
+    $job=gh_maint_read_job();$cipher=gh_maint_setting('github_cleanup_ciphertext');
+    $busy=($job['state']??'')==='pending';
+    if($action==='github_cleanup_save'){
+        if($busy)throw new RuntimeException('请先核对在途任务');
+        $token=gh_maint_validate_token($_POST['github_token']??null);
+        $workflow=gh_maint_api(GH_MAINT_WORKFLOW,$token);
+        if(($workflow['state']??'')!=='active')throw new RuntimeException('清理工作流未启用');
+        gh_maint_setting('github_cleanup_ciphertext',gh_maint_crypt($token,true));
+        gh_maint_write_job([]);audit('github_cleanup_save','popowk/data');
+        return ['ok'=>true,'message'=>'已加密保存；读取权限正常，触发权限将在预览时验证'];
+    }
+    if($action==='github_cleanup_remove'){
+        if($busy)throw new RuntimeException('请先核对在途任务');
+        gh_maint_setting('github_cleanup_ciphertext','');gh_maint_write_job([]);
+        audit('github_cleanup_remove','popowk/data');return ['ok'=>true,'message'=>'已移除本地授权'];
+    }
+    if($cipher==='')throw new RuntimeException('请先配置 GitHub 授权');
+    $token=gh_maint_crypt($cipher,false);
+    if($action==='github_cleanup_status'){
+        gh_maint_refresh($token,$job);return ['ok'=>true,'message'=>'已刷新任务状态'];
+    }
+    if(!in_array($action,['github_cleanup_preview','github_cleanup_apply'],true))throw new RuntimeException('未知清理操作');
+    if($busy)throw new RuntimeException('有在途任务，请先刷新状态');
+    $mode=$action==='github_cleanup_apply'?'apply':'preview';$digest='';
+    if($mode==='apply'){
+        $report=$job['report']??[];
+        if(($job['state']??'')!=='ready'||($job['mode']??'')!=='preview'||empty($report['candidates'])||
+            !is_string($_POST['plan_sha256']??null)||!hash_equals($report['digest'],$_POST['plan_sha256'])||
+            ($_POST['confirmed']??'')!=='1')throw new RuntimeException('须先完成有效预览并确认清理');
+        $digest=$report['digest'];
+    }
+    $request=bin2hex(random_bytes(16));
+    $new=['state'=>'pending','mode'=>$mode,'request'=>$request,'run'=>0,'created'=>time()];
+    if($mode==='apply')$new['report']=$report;
+    // Persist before network I/O. An ambiguous dispatch must never cause automatic replay.
+    gh_maint_write_job($new);
+    audit('github_cleanup_'.$mode,'request='.$request);
+    [$status,$raw]=gh_maint_http('https://api.github.com/repos/popowk/data/'.GH_MAINT_WORKFLOW.'/dispatches',$token,
+        ['ref'=>'main','inputs'=>['mode'=>$mode,'plan_sha256'=>$digest,'request_id'=>$request]]);
+    if(!in_array($status,[200,204],true)){
+        if(in_array($status,[400,401,403,404,422],true)){$new['state']='failed';gh_maint_write_job($new);}
+        throw new RuntimeException('GitHub 触发返回 HTTP '.$status.'；请核对任务状态');
+    }
+    $response=json_decode($raw,true);$run=$response['workflow_run_id']??0;
+    if(is_int($run)&&$run>0){$new['run']=$run;gh_maint_write_job($new);}
+    return ['ok'=>true,'message'=>'任务已提交，点击刷新状态查看结果'];
+}
+function gh_maint_action(string $action): never {
+    require_owner();
+    $lock=hash('sha256','phonehub-github-maintenance|'.db()->query('SELECT DATABASE()')->fetchColumn());
+    if((int)sql('SELECT GET_LOCK(?,2)',[$lock])->fetchColumn()!==1)throw new RuntimeException('维护任务繁忙');
+    try{$result=gh_maint_execute($action);}finally{sql('SELECT RELEASE_LOCK(?)',[$lock]);}
+    json_response($result);
+}
+function gh_maint_view(): void {
+    require_owner();
+    $configured=gh_maint_setting('github_cleanup_ciphertext')!=='';
+    $job=gh_maint_read_job();$state=$job['state']??'';$busy=$state==='pending';$report=$job['report']??[];
+    ?>
+    <details class="card admin-disclosure" data-refresh-key="github-maintenance" <?=!empty($job)?'open':''?>>
+      <summary>GitHub 发布资源 <span class="pill <?=$configured?'ok':'off'?>"><?=$configured?'已授权':'未授权'?></span></summary>
+      <form class="settings-row" data-ajax="github_cleanup_save">
+        <div class="field"><label for="github-token">GitHub Token</label><input id="github-token" type="password" name="github_token" autocomplete="new-password" required maxlength="251" placeholder="<?=$configured?'已加密保存，填写以替换':'github_pat_…'?>" <?=$busy?'disabled':''?>></div>
+        <div class="editor-actions"><button class="btn" type="submit" <?=$busy?'disabled':''?>>检测并保存</button></div>
+      </form>
+      <?php if($configured): ?>
+        <div class="editor-actions">
+          <button class="btn" type="button" data-action="github-cleanup-preview" <?=$busy?'disabled':''?>>预览清理</button>
+          <?php if($busy): ?><button class="btn" type="button" data-action="github-cleanup-status">刷新状态</button><?php endif ?>
+          <button class="small-link danger-action" type="button" data-action="github-cleanup-remove" <?=$busy?'disabled':''?>>移除授权</button>
+        </div>
+      <?php endif ?>
+      <?php if($job): ?>
+        <p class="muted" role="status"><?=h(match($state){'pending'=>'任务处理中或尚未确认，请刷新状态','ready'=>'预览已完成','success'=>'清理已通过工作流验证','failed'=>'任务未成功；清理失败可能已部分执行，请查看日志',default=>'状态未知'})?>
+          <?php if(!empty($job['run'])): ?> · <a href="https://github.com/popowk/data/actions/runs/<?=(int)$job['run']?>" target="_blank" rel="noopener">查看工作流</a><?php endif ?></p>
+      <?php endif ?>
+      <?php if($report): ?>
+        <p>保留 <?=h(implode(' / ',$report['versions']))?> · <?=count($report['candidates'])?> 个附件 · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
+        <?php if($report['candidates']): ?>
+          <details class="help-details" data-refresh-key="github-cleanup-files"><summary>待清理附件</summary>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="待清理附件"><table><thead><tr><th>发布</th><th>文件</th><th>大小</th></tr></thead><tbody>
+              <?php foreach($report['candidates'] as $row): ?><tr><td><?=h($row['tag'])?></td><td><?=h($row['name'])?></td><td><?=h(number_format($row['size']/1048576,2))?> MiB</td></tr><?php endforeach ?>
+            </tbody></table></div>
+          </details>
+          <?php if($state==='ready'&&$configured): ?><div class="editor-actions"><button class="btn danger-action" type="button" data-action="github-cleanup-apply" data-digest="<?=h($report['digest'])?>">确认清理 <?=count($report['candidates'])?> 个附件</button></div><?php endif ?>
+        <?php endif ?>
+      <?php endif ?>
+      <details class="help-details" data-refresh-key="github-cleanup-help"><summary>授权与清理规则</summary><p>仅 popowk/data；使用 Fine-grained Token（Actions 读写、Contents 只读）。清理前暂停客户端发布任务；依赖、签名或预览摘要变化时停止。移除网站授权不会撤销 GitHub Token。<a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">创建令牌</a></p></details>
+    </details>
+    <?php
 }

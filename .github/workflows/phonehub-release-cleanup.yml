@@ -1,4 +1,5 @@
 name: PhoneHub historical release cleanup
+run-name: PhoneHub cleanup ${{ inputs.request_id || 'manual' }}
 on:
   workflow_dispatch:
     inputs:
@@ -7,6 +8,10 @@ on:
         type: choice
         options: [preview, apply]
         default: preview
+      request_id:
+        description: Website request correlation ID
+        type: string
+        required: false
       plan_sha256:
         description: Exact preview SHA256 (required for apply)
         type: string
@@ -40,7 +45,14 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PHONEHUB_PREVIEW_JSON: ${{ runner.temp }}/preview.json
         run: python3 .github/scripts/phonehub-release-cleanup.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phonehub-cleanup-preview
+          path: ${{ runner.temp }}/preview.json
+          retention-days: 3
+          if-no-files-found: error
   apply:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'apply' && github.repository == 'popowk/data' && github.ref == 'refs/heads/main'
     needs: test

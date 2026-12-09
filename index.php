@@ -303,6 +303,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             require __DIR__.'/app/automation.php';
             automation_admin_action($action);
         }
+        if (str_starts_with($action,'github_cleanup_')) {
+            require __DIR__.'/app/release_admin.php';
+            gh_maint_action($action);
+        }
         if (in_array($action,['release_publish','release_toggle','release_delete','release_cleanup_preview','release_cleanup_apply','package_publish','package_toggle','scrcpy_url_save','main_program_url_save'],true)) {
             require __DIR__.'/app/release_admin.php';
             release_admin_action($action);
