@@ -822,7 +822,7 @@ foreach ([[['douyin'],['mcp','skill','mcp-codex','mcp-harness'],false,4],
 // form-level destructive confirmation (the JS handler reads both locations).
 $adminJs=file_get_contents(APP_ROOT.'/assets/app.js');
 $adminCss=file_get_contents(APP_ROOT.'/assets/app.css');
-if (str_contains($adminJs,'data-device-tab') || str_contains($adminCss,'[data-device-panel]') || str_contains($adminCss,'.bulk-entitlements'))
+if (str_contains($adminJs,'data-device-tab') || str_contains($adminCss,'[data-device-panel]') || str_contains($adminCss,'.bulk-entitlements') || str_contains($adminCss,'.plan-stats') || str_contains($adminCss,'#opening-plan-field select'))
     throw new RuntimeException('retired browser device tabs still present');
 foreach (['form.dataset.confirmSubmit','submittingForms.has(form)','submittingForms.delete(form)'] as $guard)
     if (!str_contains($adminJs,$guard)) throw new RuntimeException('admin form guard missing: '.$guard);
