@@ -166,8 +166,11 @@ TEST_RESPONSE="$comList" python3 -c 'import os,json;j=json.loads(os.environ["TES
 comInvalid=$(comApi feedback_submit "{\"device_id\":\"$regDevice\",\"content\":[]}")
 TEST_RESPONSE="$comInvalid" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 comBody="{\"device_id\":\"$regDevice\",\"content\":\"CI <script>alert(1)</script> feedback\",\"username\":\"spoofed\"}"
-comFeedback=$(comApi feedback_submit "$comBody")
+comRequest="${comBody%?},\"request_id\":\"0123456789abcdef0123456789abcdef\"}"
+comFeedback=$(comApi feedback_submit "$comRequest")
 comFeedbackId=$(TEST_RESPONSE="$comFeedback" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"];print(j["id"])')
+comReplay=$(comApi feedback_submit "$comRequest")
+printf '%s' "$comReplay" | php -r '$x=json_decode(stream_get_contents(STDIN),true);if((string)($x["id"]??0)!==$argv[1])exit(1);' "$comFeedbackId"
 comHtml=$(mktemp)
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=communications&tab=feedback' -o "$comHtml"
 grep -q 'ci_self_registered' "$comHtml"
@@ -192,8 +195,11 @@ comFeedback=$(comApi feedback_submit "$comBody")
 TEST_RESPONSE="$comFeedback" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["error_code"]=="FEEDBACK_RATE_LIMIT",j'
 # Anonymous feedback must not link a claimed username to an existing customer.
 guestBody="{\"device_id\":\"$regDevice\",\"username\":\"ci_self_registered\",\"contact\":\"CI contact <test>\",\"content\":\"CI guest feedback\"}"
-guestResponse=$(curl -fsS -X POST "${regBase}feedback_submit" -H 'Content-Type: application/json' -d "$guestBody")
+guestRequest="${guestBody%?},\"request_id\":\"0123456789abcdef0123456789abcdef\"}"
+guestResponse=$(curl -fsS -X POST "${regBase}feedback_submit" -H 'Content-Type: application/json' -d "$guestRequest")
 guestId=$(TEST_RESPONSE="$guestResponse" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j;print(j["id"])')
+guestReplay=$(curl -fsS -X POST "${regBase}feedback_submit" -H 'Content-Type: application/json' -d "$guestRequest")
+printf '%s' "$guestReplay" | php -r '$x=json_decode(stream_get_contents(STDIN),true);if((string)($x["id"]??0)!==$argv[1])exit(1);' "$guestId"
 GUEST_ID="$guestId" php -r 'require "app/core.php";$f=sql("SELECT * FROM phonehub_feedback WHERE id=?",[(int)getenv("GUEST_ID")])->fetch();if(!$f || $f["user_id"]!==null || $f["username"]!=="ci_self_registered" || $f["contact"]!=="CI contact <test>" || strlen($f["guest_ip_hash"])!==64 || strlen($f["guest_device_hash"])!==64)exit(1);'
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=communications&tab=feedback&source=guest' -o "$comHtml"
 grep -q '未登录（账号未验证）' "$comHtml"

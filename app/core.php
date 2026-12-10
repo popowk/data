@@ -62,7 +62,7 @@ function migrate(PDO $conn): void {
     // acquire a MySQL named lock or repeatedly query information_schema.
     try {
         $ready=(int)$conn->query("SELECT COALESCE(MAX(version),0) FROM phonehub_admin_migrations")->fetchColumn();
-        if ($ready>=29) return;
+        if ($ready>=30) return;
     } catch (PDOException $e) {
         if ($e->getCode()!=='42S02') throw $e;
     }
@@ -613,6 +613,17 @@ function migrate(PDO $conn): void {
             FROM phonehub_admin_audit WHERE action='account_delete' AND target REGEXP '^id=[0-9]{1,18} username=[A-Za-z0-9_-]{3,64}$'
           ) d LEFT JOIN phonehub_users u ON u.id=d.user_id WHERE u.id IS NULL AND d.user_id>0");
         $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(29,UTC_TIMESTAMP())");
+    }
+    if ($version < 30) {
+        $column=$conn->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+            AND TABLE_NAME='phonehub_feedback' AND COLUMN_NAME='request_key'")->fetchColumn();
+        if (!(int)$column)
+            $conn->exec("ALTER TABLE phonehub_feedback ADD request_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL");
+        $index=$conn->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+            AND TABLE_NAME='phonehub_feedback' AND INDEX_NAME='uniq_feedback_request'")->fetchColumn();
+        if (!(int)$index)
+            $conn->exec("ALTER TABLE phonehub_feedback ADD UNIQUE INDEX uniq_feedback_request(request_key), ALGORITHM=INPLACE, LOCK=NONE");
+        $conn->exec("INSERT IGNORE INTO phonehub_admin_migrations(version,applied_at) VALUES(30,UTC_TIMESTAMP())");
     }
     } finally {
         $conn->query("SELECT RELEASE_LOCK('phonehub_admin_schema_v1')");
