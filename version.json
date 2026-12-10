@@ -1,7 +1,7 @@
 {
   "name": "PhoneHub 授权管理",
-  "version": "0.5.87",
+  "version": "0.5.88",
   "channel": "stable",
   "released_at": "2026-12-10",
-  "notes": "反馈提交支持使用同一编号安全重试并返回原回执，继续兼容旧版客户端。"
+  "notes": "GitHub 历史清理改为现行签名索引与固定 Pages 发布清单交叉核对，仅处理覆盖组件，保护其他附件。"
 }

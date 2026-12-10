@@ -730,7 +730,18 @@ function gh_maint_report_validate(array $report): array {
         throw new RuntimeException('清理预览依赖验证状态无效');
     foreach($blockers as $reason)if(!is_string($reason)||strlen($reason)>300||preg_match('/[\x00-\x1f\x7f]/',$reason))
         throw new RuntimeException('清理预览诊断无效');
-    return ['digest'=>$digest,'versions'=>array_values($versions),'verified_versions'=>$verified,'blockers'=>$blockers,
+    $signed=$report['signed_versions']??$verified;$families=$report['covered_families']??[];
+    if(!is_array($signed)||!array_is_list($signed)||array_diff($signed,$versions)||!is_array($families)||!array_is_list($families)||
+        array_diff($families,['runtime','workbench','libraries','assets','agent']))
+        throw new RuntimeException('清理预览来源无效');
+    if($families){
+        foreach($rows as $row){
+            $family=explode('-',$row['name'],2)[0];
+            if($row['tag']!=='phonehub-components'||!in_array($family,$families,true))
+                throw new RuntimeException('清理附件超出已核对范围');
+        }
+    }
+    return ['digest'=>$digest,'versions'=>array_values($versions),'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,
         'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes];
 }
 function gh_maint_read_report(string $token,int $run): array {
@@ -858,8 +869,11 @@ function gh_maint_view(): void {
       <?php endif ?>
       <?php if($report): ?>
         <?php if(!empty($report['blockers'])): ?>
-          <p class="muted">已验签目录：<?=h(implode(' / ',$report['verified_versions']??[]))?>。以下依赖未能验证：</p>
+          <p class="muted">已核对版本：<?=h(implode(' / ',$report['verified_versions']??[]))?>。以下依赖未能验证：</p>
           <div class="alert" role="status"><?php foreach($report['blockers'] as $reason): ?><div><?=h($reason)?></div><?php endforeach ?></div>
+        <?php endif ?>
+        <?php if(!empty($report['covered_families'])): ?>
+          <p class="muted">签名目录：<?=h(implode(' / ',$report['signed_versions']))?>；历史依赖来自固定 Git 发布清单。未覆盖组件及历史安装包全部保留。</p>
         <?php endif ?>
         <p>保留 <?=h(implode(' / ',$report['versions']))?> · <?=count($report['candidates'])?> 个附件 · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
         <?php if($report['candidates']): ?>
