@@ -33,6 +33,20 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 .github/scripts/phonehub-release-cleanup.py --self-test
+      - name: Read-only dependency diagnostic
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PHONEHUB_PREVIEW_JSON: ${{ runner.temp }}/diagnostic.json
+        run: python3 .github/scripts/phonehub-release-cleanup.py
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: phonehub-cleanup-diagnostic
+          path: ${{ runner.temp }}/diagnostic.json
+          retention-days: 3
+          if-no-files-found: error
   preview:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview' && github.repository == 'popowk/data' && github.ref == 'refs/heads/main'
     needs: test
