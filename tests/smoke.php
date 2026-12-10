@@ -692,6 +692,10 @@ gh_maint_setting('github_cleanup_ciphertext','');
 $ghReport=['digest'=>str_repeat('a',64),'versions'=>['0.17.68','0.17.67','0.17.66','0.17.65'],
     'candidates'=>[['tag'=>'phonehub-components','name'=>'runtime-'.str_repeat('b',64).'.zip','size'=>1024]]];
 if(gh_maint_report_validate($ghReport)['bytes']!==1024)throw new RuntimeException('GitHub preview total mismatch');
+$mirrorReport=$ghReport;$mirrorReport['signed_versions']=['0.17.68'];$mirrorReport['covered_families']=['runtime','workbench','libraries','assets','agent'];
+if(gh_maint_report_validate($mirrorReport)['signed_versions']!==['0.17.68'])throw new RuntimeException('GitHub inventory source lost');
+$mirrorReport['candidates'][0]['name']='tools-'.str_repeat('b',64).'.zip';
+try{gh_maint_report_validate($mirrorReport);throw new LogicException('uncovered component accepted');}catch(RuntimeException $expected){}
 $blockedReport=$ghReport;$blockedReport['candidates']=[];$blockedReport['verified_versions']=['0.17.68'];
 $blockedReport['blockers']=['Historical catalog 0.17.67: curl exit 22, HTTP 404'];
 if(count(gh_maint_report_validate($blockedReport)['blockers'])!==1)throw new RuntimeException('GitHub blocked preview lost diagnostics');
