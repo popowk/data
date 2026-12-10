@@ -723,7 +723,15 @@ function gh_maint_report_validate(array $report): array {
             isset($seen[$tag.'/'.$name]))throw new RuntimeException('清理预览附件无效');
         $seen[$tag.'/'.$name]=true;$bytes+=$size;
     }
-    return ['digest'=>$digest,'versions'=>array_values($versions),'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes];
+    $blockers=$report['blockers']??[];$verified=$report['verified_versions']??$versions;
+    if(!is_array($blockers)||!array_is_list($blockers)||count($blockers)>8||!is_array($verified)||!array_is_list($verified)||
+        count($verified)>4||array_diff($verified,$versions)||count(array_unique($verified))!==count($verified)||
+        ($blockers&&$rows)||(!$blockers&&$verified!==array_values($versions)))
+        throw new RuntimeException('清理预览依赖验证状态无效');
+    foreach($blockers as $reason)if(!is_string($reason)||strlen($reason)>300||preg_match('/[\x00-\x1f\x7f]/',$reason))
+        throw new RuntimeException('清理预览诊断无效');
+    return ['digest'=>$digest,'versions'=>array_values($versions),'verified_versions'=>$verified,'blockers'=>$blockers,
+        'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes];
 }
 function gh_maint_read_report(string $token,int $run): array {
     $list=gh_maint_api('actions/runs/'.$run.'/artifacts?per_page=100',$token);
@@ -753,7 +761,7 @@ function gh_maint_read_report(string $token,int $run): array {
     }finally{@unlink($file);}
 }
 function gh_maint_refresh(string $token,array $job): array {
-    if(empty($job)||in_array($job['state']??'',['ready','failed','success'],true))return $job;
+    if(empty($job)||in_array($job['state']??'',['ready','blocked','failed','success'],true))return $job;
     $run=(int)($job['run']??0);
     if(!$run){
         $list=gh_maint_api(GH_MAINT_WORKFLOW.'/runs?branch=main&event=workflow_dispatch&per_page=100',$token);
@@ -767,7 +775,7 @@ function gh_maint_refresh(string $token,array $job): array {
     if(($r['status']??'')!=='completed')return $job;
     if(($r['conclusion']??'')!=='success'){$job['state']='failed';}
     elseif($job['mode']==='preview'){
-        $job['report']=gh_maint_read_report($token,$run);$job['state']='ready';
+        $job['report']=gh_maint_read_report($token,$run);$job['state']=empty($job['report']['blockers'])?'ready':'blocked';
     }else{$job['state']='success';}
     gh_maint_write_job($job);return $job;
 }
@@ -845,10 +853,14 @@ function gh_maint_view(): void {
         </div>
       <?php endif ?>
       <?php if($job): ?>
-        <p class="muted" role="status"><?=h(match($state){'pending'=>'任务处理中或尚未确认，请刷新状态','ready'=>'预览已完成','success'=>'清理已通过工作流验证','failed'=>'任务未成功；清理失败可能已部分执行，请查看日志',default=>'状态未知'})?>
+        <p class="muted" role="status"><?=h(match($state){'pending'=>'任务处理中或尚未确认，请刷新状态','ready'=>'预览已完成','blocked'=>'依赖验证不完整，已保护历史包，禁止删除','success'=>'清理已通过工作流验证','failed'=>'任务未成功；清理失败可能已部分执行，请查看日志',default=>'状态未知'})?>
           <?php if(!empty($job['run'])): ?> · <a href="https://github.com/popowk/data/actions/runs/<?=(int)$job['run']?>" target="_blank" rel="noopener">查看工作流</a><?php endif ?></p>
       <?php endif ?>
       <?php if($report): ?>
+        <?php if(!empty($report['blockers'])): ?>
+          <p class="muted">已验签目录：<?=h(implode(' / ',$report['verified_versions']??[]))?>。以下依赖未能验证：</p>
+          <div class="alert" role="status"><?php foreach($report['blockers'] as $reason): ?><div><?=h($reason)?></div><?php endforeach ?></div>
+        <?php endif ?>
         <p>保留 <?=h(implode(' / ',$report['versions']))?> · <?=count($report['candidates'])?> 个附件 · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
         <?php if($report['candidates']): ?>
           <details class="help-details" data-refresh-key="github-cleanup-files"><summary>本次预览附件</summary>

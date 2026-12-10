@@ -692,6 +692,11 @@ gh_maint_setting('github_cleanup_ciphertext','');
 $ghReport=['digest'=>str_repeat('a',64),'versions'=>['0.17.68','0.17.67','0.17.66','0.17.65'],
     'candidates'=>[['tag'=>'phonehub-components','name'=>'runtime-'.str_repeat('b',64).'.zip','size'=>1024]]];
 if(gh_maint_report_validate($ghReport)['bytes']!==1024)throw new RuntimeException('GitHub preview total mismatch');
+$blockedReport=$ghReport;$blockedReport['candidates']=[];$blockedReport['verified_versions']=['0.17.68'];
+$blockedReport['blockers']=['Historical catalog 0.17.67: curl exit 22, HTTP 404'];
+if(count(gh_maint_report_validate($blockedReport)['blockers'])!==1)throw new RuntimeException('GitHub blocked preview lost diagnostics');
+$blockedReport['candidates']=$ghReport['candidates'];
+try{gh_maint_report_validate($blockedReport);throw new LogicException('blocked preview offered deletions');}catch(RuntimeException $expected){}
 $ghReport['candidates'][0]['tag']='phonehub-latest';
 try{gh_maint_report_validate($ghReport);throw new LogicException('unsafe preview accepted');}catch(RuntimeException $expected){}
 // Bulk cleanup: independent exact package IDs, semantic core version ordering,
