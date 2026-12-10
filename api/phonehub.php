@@ -95,6 +95,19 @@ function api_feedback_content(array $input): string {
         api_error('反馈仅支持 1–2000 字的纯文字');
     return $content;
 }
+function api_feedback_request_key(array $input,string $owner): ?string {
+    if (!array_key_exists('request_id',$input)) return null;
+    $id=$input['request_id'];
+    if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/D',$id))
+        api_problem('INVALID_FEEDBACK_REQUEST','反馈提交编号无效');
+    return hash('sha256',$owner.'|'.$id);
+}
+function api_feedback_receipt(array $existing,string $content,?string $name=null,string $contact=''): never {
+    if (!hash_equals($existing['content'],$content) ||
+        ($name!==null && ($existing['username']!==$name || ($existing['contact']??'')!==$contact)))
+        api_problem('FEEDBACK_REQUEST_MISMATCH','这个提交编号已用于另一条反馈',409);
+    api_out(['ok'=>true,'id'=>(int)$existing['id'],'message'=>'反馈已提交'],200);
+}
 function api_guest_feedback(array $input,array $cfg): never {
     global $pdo;
     $content=api_feedback_content($input);
@@ -111,24 +124,32 @@ function api_guest_feedback(array $input,array $cfg): never {
     if (device_blacklisted_computer($pdo,$device)) api_problem('DEVICE_BLACKLISTED','此电脑已被管理员禁止访问',403);
     $ipHash=hash('sha256','feedback-ip|'.$ip);
     $deviceHash=hash('sha256','feedback-device|'.$device);
+    $key=api_feedback_request_key($input,'guest:'.$deviceHash);
+    $contact=trim($contact);
     // The existing user/time index bounds this rolling guest-only window.
     // One database-scoped lock makes IP, device and global limits atomic.
     $lock=hash('sha256','phonehub-guest-feedback|'.$cfg['db_name']);
     if ((int)client_sql('SELECT GET_LOCK(?,2)',[$lock])->fetchColumn()!==1)
         api_problem('FEEDBACK_UNAVAILABLE','反馈服务繁忙，请稍后再试',503);
     $id=null;
+    $existing=false;
     try {
-        $counts=client_sql('SELECT COUNT(*) AS total,COALESCE(SUM(guest_ip_hash=?),0) AS ip_count,
-            COALESCE(SUM(guest_device_hash=?),0) AS device_count FROM phonehub_feedback
-            WHERE user_id IS NULL AND created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)',[$ipHash,$deviceHash])->fetch();
-        if ((int)$counts['total']<100 && (int)$counts['ip_count']<3 && (int)$counts['device_count']<3) {
-            client_sql('INSERT INTO phonehub_feedback(user_id,username,content,guest_ip_hash,guest_device_hash,contact)
-                VALUES(NULL,?,?,?,?,?)',[$name,$content,$ipHash,$deviceHash,trim($contact)===''?null:trim($contact)]);
-            $id=(int)$pdo->lastInsertId();
+        if ($key!==null)
+            $existing=client_sql('SELECT id,content,username,contact FROM phonehub_feedback WHERE request_key=?',[$key])->fetch();
+        if (!$existing) {
+            $counts=client_sql('SELECT COUNT(*) AS total,COALESCE(SUM(guest_ip_hash=?),0) AS ip_count,
+                COALESCE(SUM(guest_device_hash=?),0) AS device_count FROM phonehub_feedback
+                WHERE user_id IS NULL AND created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)',[$ipHash,$deviceHash])->fetch();
+            if ((int)$counts['total']<100 && (int)$counts['ip_count']<3 && (int)$counts['device_count']<3) {
+                client_sql('INSERT INTO phonehub_feedback(user_id,username,content,guest_ip_hash,guest_device_hash,contact,request_key)
+                    VALUES(NULL,?,?,?,?,?,?)',[$name,$content,$ipHash,$deviceHash,$contact===''?null:$contact,$key]);
+                $id=(int)$pdo->lastInsertId();
+            }
         }
     } finally {
         client_sql('SELECT RELEASE_LOCK(?)',[$lock]);
     }
+    if ($existing) api_feedback_receipt($existing,$content,$name,$contact);
     if ($id===null) api_problem('FEEDBACK_RATE_LIMIT','反馈提交过于频繁，请稍后再试',429);
     api_out(['ok'=>true,'id'=>$id,'message'=>'反馈已提交'],201);
 }
@@ -520,6 +541,7 @@ try {
     if ($action==='announcements') api_announcements($input,$userId);
     if ($action==='feedback_submit') {
         $content=api_feedback_content($input);
+        $key=api_feedback_request_key($input,'account:'.$userId);
         // Serialize per customer so multiple devices cannot exceed the rate limit.
         $pdo->beginTransaction();
         $account=client_sql('SELECT username,enabled,license_until FROM phonehub_users WHERE id=? FOR UPDATE',[$userId])->fetch();
@@ -528,9 +550,13 @@ try {
             $pdo->rollBack();
             api_error('登录或授权已失效，请重新登录',401);
         }
+        if ($key!==null && ($existing=client_sql('SELECT id,content FROM phonehub_feedback WHERE request_key=?',[$key])->fetch())) {
+            $pdo->commit();
+            api_feedback_receipt($existing,$content);
+        }
         $count=(int)client_sql('SELECT COUNT(*) FROM phonehub_feedback WHERE user_id=? AND created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 HOUR)',[$userId])->fetchColumn();
         if ($count>=5) {$pdo->rollBack();api_out(['ok'=>false,'error'=>'反馈提交过于频繁，请稍后再试','error_code'=>'FEEDBACK_RATE_LIMIT'],429);}
-        client_sql('INSERT INTO phonehub_feedback(user_id,username,content) VALUES(?,?,?)',[$userId,$account['username'],$content]);
+        client_sql('INSERT INTO phonehub_feedback(user_id,username,content,request_key) VALUES(?,?,?,?)',[$userId,$account['username'],$content,$key]);
         $id=(int)$pdo->lastInsertId();
         $pdo->commit();
         api_out(['ok'=>true,'id'=>$id,'message'=>'反馈已提交'],201);
