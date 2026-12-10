@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-time, fail-closed cleanup for the 0.17.65–0.17.68 public catalog window."""
+"""Fail-closed cleanup using the signed current catalog and pinned Pages inventories."""
 import argparse
 import base64
 import datetime as dt
@@ -9,24 +9,29 @@ import os
 import re
 import subprocess
 import tempfile
-import zipfile
 from pathlib import Path
 
 REPO = "popowk/data"
 LATEST = "phonehub-latest"
 COMPONENTS = "phonehub-components"
 PUBLIC_KEY = "Su3zkY8m4VJjPs2sSwVSCvSU6WOzyHbLnVW4Y3Bk8bk="
-CATALOGS = [
-    ("0.17.68", "71852db626a978944dc25c8804bbccbfae0c2aba", "phonehub-release-01768.yml", "d3881b495977ac748a6c4835a93fdef117dc453086cbd0b251bf388b7054d285"),
-    ("0.17.67", "189cbae84d6401f8446d56a1bbe1c878f22f61cd", "phonehub-release-01767.yml", "9d240a14f014e86d23d952e19d17e7fcae5ff5d10843a31e36940583a051e272"),
-    ("0.17.66", "0842320524ccc2b7a3c932e0ce24bd3614e84df7", "phonehub-release-01766.yml", "669ad13a148f07075e9f681fe021ca3d7b3271d591989cc56d496260112941c6"),
-    ("0.17.65", "00ad631abd9f045b6c2c352bbe248023cbab7854", "phonehub-01765.yml", "c7fca45a810689f709048c855af84f1e759d52c5e864fdba9e6bfd465a5d76a2"),
+# Historical Pages inventories are immutable Git commits, not signed update
+# envelopes. Only the five component families covered by ALL inventories may
+# be considered; retain all other families and every legacy installer.
+PAGES_REPO = "popowk/phonehub-downloads"
+PAGES_HISTORY = [
+    ("0.17.69", "45f140758af36c0278be49f4c80b3d673816c7d8"),
+    ("0.17.68", "e96a3aba29b7350616185b0d0875231f3e8035c8"),
+    ("0.17.67", "66edb3a54557e86612c51e181d6b7137893514fa"),
+    ("0.17.66", "dcb565708c42fba85b5b6b63ca67d8b6f055540f"),
 ]
+CURRENT_CATALOG_SHA = "7a1d0e673d2d1e3bfc4d790cd66662d3cedb332d7b8c8a281b83428bba5477ea"
+COVERED = frozenset(("runtime", "workbench", "libraries", "assets", "agent"))
 HASH = re.compile(r"[a-f0-9]{64}")
 COMPONENT = re.compile(r"(runtime|workbench|libraries|assets|agent|updater-engine|tools)-([a-f0-9]{64})\.zip")
 BOOTSTRAP = re.compile(r"phonehub-bootstrap-(\d+)\.(\d+)\.(\d+)")
-LAUNCHER = "phonehub-launcher-65bb70d712ae040a"
-LAUNCHER_SHA = "65bb70d712ae040a6430efce9f8eab1514df6fa6b6eaf98b0c655f1e30fbb01a"
+LAUNCHER = "phonehub-launcher-4cd449a4423c9a20"
+LAUNCHER_SHA = "4cd449a4423c9a20f38cd38e63d92499ed4e9d31c9b88d400215488fb8c19f25"
 
 def require(ok, message):
     if not ok:
@@ -106,28 +111,69 @@ def verify_catalog(data, version, expected, directory):
     tags = set(re.findall(r"phonehub-bootstrap-\d+\.\d+\.\d+", manifest.decode("utf-8")))
     return list(result.values()), tags
 
-def recover_catalog(entry, directory):
-    version, ref, workflow, expected = entry
-    source = api("contents/.github/workflows/" + workflow + "?ref=" + ref)
-    workflow_text = base64.b64decode(source["content"]).decode("utf-8")
-    urls = set(re.findall(r"https://data\.tmd\.pet/phonehub-release-stage-[a-f0-9]{32}/public\.zip", workflow_text))
-    checks = set(re.findall(r"echo '([a-f0-9]{64})  '", workflow_text))
-    require(len(urls) == len(checks) == 1 and "expected=" + expected in workflow_text,
-            "Cannot identify pinned release archive for " + version)
-    archive = directory / "public.zip"
-    # Read the immutable source metadata only; never execute historical workflow text.
-    # No URLs or response bodies are printed in logs.
-    curl_download("Historical catalog " + version, next(iter(urls)), archive,
-                  max_bytes=314572800, timeout=120)
-    with archive.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    require(digest == next(iter(checks)), "Historical archive digest mismatch")
-    with zipfile.ZipFile(archive) as z:
-        item = z.getinfo("latest.json")
-        require(item.file_size <= 1048576, "Oversized catalog")
-        data = z.read(item)
-    archive.unlink()
-    return data
+def pages_head():
+    doc = json.loads(run("gh", "api", "repos/" + PAGES_REPO + "/branches/main"))
+    return doc["commit"]["sha"]
+
+def pages_file(ref, path):
+    source = json.loads(run("gh", "api", "repos/" + PAGES_REPO + "/contents/" + path + "?ref=" + ref))
+    require(source.get("encoding") == "base64" and source.get("type") == "file", "Invalid Pages inventory source")
+    raw = base64.b64decode(source["content"])
+    require(len(raw) == source["size"] and len(raw) <= 1048576, "Invalid Pages inventory length")
+    return raw
+
+def inventory_rows(doc, version, load_parts, directory):
+    require(doc.get("schema") == 1 and doc.get("version") == version and isinstance(doc.get("files"), list),
+            "Pages inventory schema/version mismatch")
+    names = {}
+    rows = {}
+    parts = {}
+    launcher = None
+    for item in doc["files"]:
+        path, digest, size = item["path"], item["sha256"], item["size"]
+        require(isinstance(path, str) and path not in names and isinstance(digest, str) and HASH.fullmatch(digest)
+                and type(size) is int and 0 < size <= 25000000, "Invalid Pages inventory entry")
+        names[path] = (digest, size)
+        if path == "phonehub/PhoneHub.exe":
+            launcher = (digest, size)
+            continue
+        match = re.fullmatch(r"phonehub/components/(runtime|workbench|libraries|assets|agent)-([a-f0-9]{64})\.zip", path)
+        if match:
+            family, expected = match.groups()
+            require(family not in rows and expected == digest, "Duplicate or mismatched Pages component")
+            rows[family] = (path.rsplit("/", 1)[1], digest, size)
+            continue
+        match = re.fullmatch(r"phonehub/components/(libraries-[a-f0-9]{64})/(parts\.json|part-\d{2}\.bin)", path)
+        require(match is not None, "Unsupported Pages component path")
+        folder, name = match.groups()
+        parts.setdefault(folder, {})[name] = (digest, size)
+    for folder, files in parts.items():
+        require("libraries" not in rows and "parts.json" in files, "Ambiguous split libraries")
+        raw = load_parts("public/phonehub/components/" + folder + "/parts.json")
+        require((sha(raw), len(raw)) == files["parts.json"], "Split libraries inventory digest mismatch")
+        envelope = json.loads(raw)
+        manifest = base64.b64decode(envelope["manifest"], validate=True)
+        signature = base64.b64decode(envelope["signature"], validate=True)
+        require(len(signature) == 64, "Invalid split libraries signature")
+        (directory / "parts-manifest.json").write_bytes(manifest)
+        (directory / "parts.sig").write_bytes(signature)
+        (directory / "pub.der").write_bytes(bytes.fromhex("302a300506032b6570032100") + base64.b64decode(PUBLIC_KEY))
+        run("openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey",
+            str(directory / "pub.der"), "-rawin", "-in", str(directory / "parts-manifest.json"),
+            "-sigfile", str(directory / "parts.sig"))
+        split = json.loads(manifest)
+        digest = folder.removeprefix("libraries-")
+        require(split["schema"] == 1 and split["sha256"] == digest and isinstance(split["parts"], list), "Invalid signed split libraries")
+        expected = {f"part-{i:02d}.bin": (part["sha256"], part["size"]) for i, part in enumerate(split["parts"], 1)}
+        require(expected and {k: v for k, v in files.items() if k != "parts.json"} == expected
+                and sum(v[1] for v in expected.values()) == split["size"], "Split libraries part mismatch")
+        rows["libraries"] = (folder + ".zip", digest, split["size"])
+    require(set(rows) == COVERED and launcher is not None, "Incomplete Pages dependency inventory")
+    return rows, launcher
+
+def pages_inventory(version, ref, directory):
+    doc = json.loads(pages_file(ref, "pages-assets.json"))
+    return inventory_rows(doc, version, lambda path: pages_file(ref, path), directory)
 
 def timestamp(value):
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -164,34 +210,35 @@ def public_download():
 
 def build_plan(directory):
     current = latest_asset()
-    expected = CATALOGS[0][3]
-    require(current["digest"] == "sha256:" + expected,
-            "Current catalog changed; update the pinned retention window before cleanup")
+    require(current["digest"] == "sha256:" + CURRENT_CATALOG_SHA,
+            "Current catalog changed; update the retention window before cleanup")
+    require(pages_head() == PAGES_HISTORY[0][1], "Pages release changed; update retention window")
     run("gh", "release", "download", LATEST, "--repo", REPO, "--pattern", "latest.json", "--dir", str(directory))
-    protected = {}
-    protected_tags = set()
+    signed, _ = verify_catalog((directory / "latest.json").read_bytes(), PAGES_HISTORY[0][0], CURRENT_CATALOG_SHA, directory)
+    protected = {name: (digest, size) for name, digest, size in signed}
+    signed_covered = {COMPONENT.fullmatch(name)[1]: (name, digest, size)
+                      for name, digest, size in signed if COMPONENT.fullmatch(name)[1] in COVERED}
+    require(set(signed_covered) == COVERED, "Current signed catalog coverage mismatch")
     verified_versions = []
     blockers = []
-    for entry in CATALOGS:
-        version = entry[0]
+    for version, ref in PAGES_HISTORY:
         try:
-            data = (directory / "latest.json").read_bytes() if entry == CATALOGS[0] else recover_catalog(entry, directory)
-            rows, tags = verify_catalog(data, version, entry[3], directory)
-        except (RuntimeError, OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
-            if entry == CATALOGS[0]:
-                raise
-            # An unavailable historical manifest can reference any historical
-            # component. Do NOT guess retention from dates or download counts.
-            reason = str(exc) if isinstance(exc, RuntimeError) else "invalid or unavailable archive"
-            prefix = "Historical catalog " + version + ": "
-            blockers.append(reason if reason.startswith(prefix) else prefix + reason)
+            rows, launcher = pages_inventory(version, ref, directory)
+            if version == PAGES_HISTORY[0][0]:
+                require(rows == signed_covered and launcher == (LAUNCHER_SHA, 111104),
+                        "Current signed catalog and Pages inventory disagree")
+            launcher_tag = "phonehub-launcher-" + launcher[0][:16]
+            require(any(a["name"] == "PhoneHub.exe" and a.get("digest") == "sha256:" + launcher[0]
+                        and a["size"] == launcher[1] and a["state"] == "uploaded" for a in assets(release(launcher_tag))),
+                    "Retained launcher missing")
+            for name, digest, size in rows.values():
+                require(name not in protected or protected[name] == (digest, size), "Conflicting component metadata")
+                protected[name] = (digest, size)
+            verified_versions.append(version)
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError) as exc:
+            reason = str(exc) if isinstance(exc, RuntimeError) else "invalid or unavailable Pages inventory"
+            blockers.append("Pages " + version + ": " + reason)
             print("Protected:", blockers[-1], flush=True)
-            continue
-        verified_versions.append(version)
-        protected_tags.update(tags)
-        for name, digest, size in rows:
-            require(name not in protected or protected[name] == (digest, size), "Conflicting component metadata")
-            protected[name] = (digest, size)
     components = assets(release(COMPONENTS))
     indexed = {a["name"]: a for a in components}
     require(len(indexed) == len(components), "Duplicate component asset names")
@@ -199,43 +246,32 @@ def build_plan(directory):
         item = indexed.get(name, {})
         require(item.get("digest") == "sha256:" + digest and item.get("size") == size and item.get("state") == "uploaded",
                 "Protected asset unavailable: " + name)
-    launch = assets(release(LAUNCHER))
-    require(any(a["name"] == "PhoneHub.exe" and a.get("digest") == "sha256:" + LAUNCHER_SHA and
-                a["size"] == 111104 and a["state"] == "uploaded" for a in launch), "Current launcher unavailable")
     releases = api("releases?per_page=100", True)
-    bootstraps = [r for r in releases if BOOTSTRAP.fullmatch(r["tag_name"]) and r["prerelease"] and not r["draft"]]
-    bootstraps.sort(key=lambda r: tuple(map(int, BOOTSTRAP.fullmatch(r["tag_name"]).groups())), reverse=True)
-    # Keep the newest three legacy bootstrap installers in addition to all launchers
-    # and every installer explicitly mentioned by the signed retention catalogs.
-    protected_tags.update(r["tag_name"] for r in bootstraps[:3])
+    protected_tags = sorted(r["tag_name"] for r in releases if BOOTSTRAP.fullmatch(r["tag_name"]))
     download = ""
     try:
         download = public_download()
     except RuntimeError as exc:
         blockers.append(str(exc))
-        print("Protected:", blockers[-1], flush=True)
-    direct = re.fullmatch(r"https://github\.com/popowk/data/releases/download/(phonehub-(?:bootstrap|launcher)-[a-z0-9.]+)/PhoneHub\.exe", download)
-    if direct:
-        protected_tags.add(direct[1])
-    else:
-        # A mirror or other indirection may reference any historical installer.
-        protected_tags.update(r["tag_name"] for r in bootstraps)
+    # Historical signed envelopes were not retained. The independent Pages
+    # inventory is a complete allowlist for its five families only. Never
+    # infer dependencies for tools, updater-engine, unknown assets or installers.
+    for item in components:
+        match = COMPONENT.fullmatch(item["name"])
+        if not match or match[1] not in COVERED:
+            protected[item["name"]] = (item.get("digest"), item["size"])
     cutoff = timestamp(current["updated_at"]) - dt.timedelta(hours=24)
-    candidates = []
-    if blockers:
-        # Retain all possible dependencies when the approved four-version
-        # window or public installer cannot be verified.
-        protected_tags.update(r["tag_name"] for r in bootstraps)
-    else:
-        candidates = [asset_record(COMPONENTS, a) for a in components if eligible(COMPONENTS, a, protected, protected_tags, cutoff)]
-        for r in bootstraps:
-            tag = r["tag_name"]
-            if tag not in protected_tags:
-                candidates.extend(asset_record(tag, a) for a in assets(r) if eligible(tag, a, protected, protected_tags, cutoff))
-    require(latest_asset()["digest"] == current["digest"], "Catalog changed during inventory")
-    return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in CATALOGS],
-            "public_download_digest": sha(download.encode()), "protected_components": sorted(indexed if blockers else protected),
-            "protected_bootstraps": sorted(protected_tags), "verified_versions": verified_versions, "blockers": blockers,
+    candidates = [] if blockers else [
+        asset_record(COMPONENTS, item) for item in components
+        if eligible(COMPONENTS, item, protected, set(protected_tags), cutoff)
+    ]
+    require(latest_asset()["digest"] == current["digest"] and pages_head() == PAGES_HISTORY[0][1],
+            "Catalog or Pages release changed during inventory")
+    return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in PAGES_HISTORY],
+            "pages_head": PAGES_HISTORY[0][1], "public_download_digest": sha(download.encode()),
+            "protected_components": sorted(indexed if blockers else protected),
+            "protected_bootstraps": protected_tags, "verified_versions": verified_versions,
+            "signed_versions": [PAGES_HISTORY[0][0]], "covered_families": sorted(COVERED), "blockers": blockers,
             "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"], a["id"]))}
 
 def no_publisher():
@@ -251,6 +287,7 @@ def check_current(plan):
     item = latest_asset()
     require(item["id"] == plan["catalog_id"] and item["digest"] == plan["catalog_digest"],
             "Current catalog changed; stop cleanup")
+    require(pages_head() == plan["pages_head"], "Pages release changed; stop cleanup")
     require(sha(public_download().encode()) == plan["public_download_digest"],
             "Main program download changed; stop cleanup")
 
@@ -260,6 +297,9 @@ def apply_plan(plan):
     # The operator must pause client publishers before applying. Recheck live
     # catalog identity and publisher state before each irreversible deletion.
     for item in plan["candidates"]:
+        match = COMPONENT.fullmatch(item["name"])
+        require(item["tag"] == COMPONENTS and match and match[1] in COVERED,
+                "Candidate outside verified Pages families")
         no_publisher()
         check_current(plan)
         current = api("releases/assets/" + str(item["id"]))
@@ -287,6 +327,14 @@ def self_test():
         assert "no deletion" in str(exc)
     else:
         raise AssertionError("Blocked inventory allowed deletion")
+    # A missing or duplicate family must not authorize cleanup.
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            inventory_rows({"schema":1,"version":"0.17.69","files":[]}, "0.17.69", None, Path(tmp))
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Incomplete Pages inventory accepted")
     print("PASS: protected names, bootstrap tags, digest, age, unknown-release and incomplete-catalog guards")
 
 def main():
@@ -304,7 +352,10 @@ def main():
     summary = ["## PhoneHub historical asset cleanup", "", "Retained catalog versions: " + ", ".join(plan["versions"]),
                "", "Plan SHA256: " + digest, "", "Candidates: " + str(len(plan["candidates"])),
                "Bytes: " + str(sum(a["size"] for a in plan["candidates"])), ""]
-    summary.append("Verified catalog versions: " + ", ".join(plan["verified_versions"]))
+    summary.append("Signed current catalog: " + ", ".join(plan["signed_versions"]))
+    summary.append("Pinned Pages inventories: " + ", ".join(plan["verified_versions"]))
+    summary.append("Covered component families: " + ", ".join(plan["covered_families"]))
+    summary.append("Other families and all legacy installers remain protected.")
     if plan["blockers"]:
         summary.append("Cleanup blocked; all possible dependencies retained.")
         summary.extend("- " + reason for reason in plan["blockers"])
@@ -322,7 +373,8 @@ def main():
         output = os.environ.get("PHONEHUB_PREVIEW_JSON")
         if output:
             Path(output).write_text(json.dumps({"digest": digest, "versions": plan["versions"],
-                "verified_versions": plan["verified_versions"], "blockers": plan["blockers"],
+                "verified_versions": plan["verified_versions"], "signed_versions": plan["signed_versions"],
+                "covered_families": plan["covered_families"], "blockers": plan["blockers"],
                 "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"]} for a in plan["candidates"]]},
                 separators=(",", ":")), encoding="utf-8")
         print("Dry run only: nothing deleted.")
