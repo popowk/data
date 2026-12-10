@@ -37,6 +37,23 @@ def run(*args):
     require(result.returncode == 0, "Command failed: " + args[0])
     return result.stdout
 
+def curl_download(label, url, target, *, max_bytes, timeout):
+    # Report only the operation label and numeric status; never log signed URLs,
+    # stage paths, credentials or remote response bodies.
+    result = subprocess.run(["curl", "--fail", "--silent", "--show-error",
+        "--location", "--max-redirs", "3", "--proto", "=https", "--proto-redir", "=https",
+        "--connect-timeout", "8", "--max-time", str(timeout),
+        "--retry", "2", "--retry-delay", "2", "--retry-max-time", str(timeout),
+        "--max-filesize", str(max_bytes), "-H", "Cache-Control: no-cache",
+        "--output", str(target), "--write-out", "%{http_code}", url],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    status = result.stdout.decode("ascii", errors="replace")[-3:]
+    status = status if re.fullmatch(r"\d{3}", status) else "000"
+    require(result.returncode == 0 and status == "200",
+            f"{label}: curl exit {result.returncode}, HTTP {status}")
+    require(target.is_file() and 0 < target.stat().st_size <= max_bytes,
+            f"{label}: invalid response size")
+
 def api(path, paginate=False):
     args = ["gh", "api", "repos/" + REPO + "/" + path]
     if paginate:
@@ -100,8 +117,8 @@ def recover_catalog(entry, directory):
     archive = directory / "public.zip"
     # Read the immutable source metadata only; never execute historical workflow text.
     # No URLs or response bodies are printed in logs.
-    run("curl", "--fail", "--silent", "--show-error", "--proto", "=https",
-        "--max-time", "180", "--max-filesize", "314572800", "--output", str(archive), next(iter(urls)))
+    curl_download("Historical catalog " + version, next(iter(urls)), archive,
+                  max_bytes=314572800, timeout=120)
     with archive.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     require(digest == next(iter(checks)), "Historical archive digest mismatch")
@@ -131,10 +148,15 @@ def eligible(tag, item, protected_names, protected_tags, cutoff):
     return bool(BOOTSTRAP.fullmatch(tag) and tag not in protected_tags and item["name"] == "PhoneHub.exe")
 
 def public_download():
-    raw = run("curl", "--fail", "--silent", "--show-error", "--proto", "=https",
-              "--max-time", "30", "--max-filesize", "1048576", "-H", "Cache-Control: no-cache",
-              "https://data.tmd.pet/license/api/phonehub.php?action=main_program_download")
-    data = json.loads(raw)
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "download.json"
+        curl_download("Public installer URL", "https://data.tmd.pet/license/api/phonehub.php?action=main_program_download",
+                      target, max_bytes=1048576, timeout=30)
+        try:
+            data = json.loads(target.read_bytes())
+        except (ValueError, UnicodeError):
+            raise RuntimeError("Public installer URL: invalid JSON response") from None
+    require(isinstance(data, dict), "Public installer URL: invalid response")
     url = data.get("download_url")
     require(data.get("ok") is True and isinstance(url, str) and url.startswith("https://"),
             "Cannot verify configured main-program download")
@@ -148,10 +170,24 @@ def build_plan(directory):
     run("gh", "release", "download", LATEST, "--repo", REPO, "--pattern", "latest.json", "--dir", str(directory))
     protected = {}
     protected_tags = set()
+    verified_versions = []
+    blockers = []
     for entry in CATALOGS:
         version = entry[0]
-        data = (directory / "latest.json").read_bytes() if entry == CATALOGS[0] else recover_catalog(entry, directory)
-        rows, tags = verify_catalog(data, version, entry[3], directory)
+        try:
+            data = (directory / "latest.json").read_bytes() if entry == CATALOGS[0] else recover_catalog(entry, directory)
+            rows, tags = verify_catalog(data, version, entry[3], directory)
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+            if entry == CATALOGS[0]:
+                raise
+            # An unavailable historical manifest can reference any historical
+            # component. Do NOT guess retention from dates or download counts.
+            reason = str(exc) if isinstance(exc, RuntimeError) else "invalid or unavailable archive"
+            prefix = "Historical catalog " + version + ": "
+            blockers.append(reason if reason.startswith(prefix) else prefix + reason)
+            print("Protected:", blockers[-1], flush=True)
+            continue
+        verified_versions.append(version)
         protected_tags.update(tags)
         for name, digest, size in rows:
             require(name not in protected or protected[name] == (digest, size), "Conflicting component metadata")
@@ -172,7 +208,12 @@ def build_plan(directory):
     # Keep the newest three legacy bootstrap installers in addition to all launchers
     # and every installer explicitly mentioned by the signed retention catalogs.
     protected_tags.update(r["tag_name"] for r in bootstraps[:3])
-    download = public_download()
+    download = ""
+    try:
+        download = public_download()
+    except RuntimeError as exc:
+        blockers.append(str(exc))
+        print("Protected:", blockers[-1], flush=True)
     direct = re.fullmatch(r"https://github\.com/popowk/data/releases/download/(phonehub-(?:bootstrap|launcher)-[a-z0-9.]+)/PhoneHub\.exe", download)
     if direct:
         protected_tags.add(direct[1])
@@ -180,15 +221,21 @@ def build_plan(directory):
         # A mirror or other indirection may reference any historical installer.
         protected_tags.update(r["tag_name"] for r in bootstraps)
     cutoff = timestamp(current["updated_at"]) - dt.timedelta(hours=24)
-    candidates = [asset_record(COMPONENTS, a) for a in components if eligible(COMPONENTS, a, protected, protected_tags, cutoff)]
-    for r in bootstraps:
-        tag = r["tag_name"]
-        if tag not in protected_tags:
-            candidates.extend(asset_record(tag, a) for a in assets(r) if eligible(tag, a, protected, protected_tags, cutoff))
+    candidates = []
+    if blockers:
+        # Retain all possible dependencies when the approved four-version
+        # window or public installer cannot be verified.
+        protected_tags.update(r["tag_name"] for r in bootstraps)
+    else:
+        candidates = [asset_record(COMPONENTS, a) for a in components if eligible(COMPONENTS, a, protected, protected_tags, cutoff)]
+        for r in bootstraps:
+            tag = r["tag_name"]
+            if tag not in protected_tags:
+                candidates.extend(asset_record(tag, a) for a in assets(r) if eligible(tag, a, protected, protected_tags, cutoff))
     require(latest_asset()["digest"] == current["digest"], "Catalog changed during inventory")
     return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in CATALOGS],
-            "public_download_digest": sha(download.encode()), "protected_components": sorted(protected),
-            "protected_bootstraps": sorted(protected_tags),
+            "public_download_digest": sha(download.encode()), "protected_components": sorted(indexed if blockers else protected),
+            "protected_bootstraps": sorted(protected_tags), "verified_versions": verified_versions, "blockers": blockers,
             "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"], a["id"]))}
 
 def no_publisher():
@@ -208,6 +255,8 @@ def check_current(plan):
             "Main program download changed; stop cleanup")
 
 def apply_plan(plan):
+    require(not plan.get("blockers") and plan.get("verified_versions") == plan.get("versions"),
+            "Incomplete dependency verification; no deletion permitted")
     # The operator must pause client publishers before applying. Recheck live
     # catalog identity and publisher state before each irreversible deletion.
     for item in plan["candidates"]:
@@ -232,7 +281,13 @@ def self_test():
     assert eligible("phonehub-bootstrap-0.17.2", boot, set(), set(), cutoff)
     assert not eligible("phonehub-bootstrap-0.17.2", boot, set(), {"phonehub-bootstrap-0.17.2"}, cutoff)
     assert not eligible(LAUNCHER, boot, set(), set(), cutoff)
-    print("PASS: protected names, bootstrap tags, digest, age and unknown-release guards")
+    try:
+        apply_plan({"blockers": ["Historical catalog unavailable"], "candidates": [old]})
+    except RuntimeError as exc:
+        assert "no deletion" in str(exc)
+    else:
+        raise AssertionError("Blocked inventory allowed deletion")
+    print("PASS: protected names, bootstrap tags, digest, age, unknown-release and incomplete-catalog guards")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -249,6 +304,10 @@ def main():
     summary = ["## PhoneHub historical asset cleanup", "", "Retained catalog versions: " + ", ".join(plan["versions"]),
                "", "Plan SHA256: " + digest, "", "Candidates: " + str(len(plan["candidates"])),
                "Bytes: " + str(sum(a["size"] for a in plan["candidates"])), ""]
+    summary.append("Verified catalog versions: " + ", ".join(plan["verified_versions"]))
+    if plan["blockers"]:
+        summary.append("Cleanup blocked; all possible dependencies retained.")
+        summary.extend("- " + reason for reason in plan["blockers"])
     summary.extend("- " + a["tag"] + "/" + a["name"] + " (" + str(a["size"]) + " bytes)" for a in plan["candidates"])
     report = "\n".join(summary) + "\n"
     print(report)
@@ -263,6 +322,7 @@ def main():
         output = os.environ.get("PHONEHUB_PREVIEW_JSON")
         if output:
             Path(output).write_text(json.dumps({"digest": digest, "versions": plan["versions"],
+                "verified_versions": plan["verified_versions"], "blockers": plan["blockers"],
                 "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"]} for a in plan["candidates"]]},
                 separators=(",", ":")), encoding="utf-8")
         print("Dry run only: nothing deleted.")
