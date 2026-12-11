@@ -416,7 +416,7 @@
     if (['github-cleanup-preview','github-cleanup-status','github-cleanup-remove','github-cleanup-apply'].includes(action)) {
       const fields={};
       if(action==='github-cleanup-apply'){
-        if(!confirm('确认已暂停客户端发布任务，并永久删除预览中的历史附件及标签？此操作不可撤销。'))return;
+        if(!confirm('确认已暂停客户端发布任务，并永久删除预览中的历史附件、Release 及标签？旧安装包下载链接将失效。此操作不可撤销。'))return;
         fields.plan_sha256=trigger.dataset.digest;fields.confirmed='1';
       }
       if(action==='github-cleanup-remove'&&!confirm('移除网站保存的 GitHub 授权？令牌本身需在 GitHub 撤销。'))return;
