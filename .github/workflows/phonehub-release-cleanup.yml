@@ -74,7 +74,7 @@ jobs:
       contents: write
       actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,4 +83,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          PHONEHUB_APPLY_JSON: ${{ runner.temp }}/result.json
         run: python3 .github/scripts/phonehub-release-cleanup.py --apply "$PLAN_SHA256"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phonehub-cleanup-result
+          path: ${{ runner.temp }}/result.json
+          retention-days: 7
+          if-no-files-found: ignore
