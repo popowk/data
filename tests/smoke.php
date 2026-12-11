@@ -697,13 +697,21 @@ if(gh_maint_report_validate($mirrorReport)['signed_versions']!==['0.17.68'])thro
 $mirrorReport['candidates'][0]['name']='tools-'.str_repeat('b',64).'.zip';
 try{gh_maint_report_validate($mirrorReport);throw new LogicException('uncovered component accepted');}catch(RuntimeException $expected){}
 $receipt=['digest'=>$ghReport['digest'],'deleted'=>$ghReport['candidates'],'complete'=>true];
-if(gh_maint_receipt_validate($receipt,$ghReport)!==['count'=>1,'bytes'=>1024,'complete'=>true])throw new RuntimeException('cleanup receipt totals incorrect');
+if(gh_maint_receipt_validate($receipt,$ghReport)!==['count'=>1,'bytes'=>1024,'complete'=>true,'tag_count'=>0])throw new RuntimeException('cleanup receipt totals incorrect');
 $receipt['deleted']=[];$receipt['complete']=false;
 if(gh_maint_receipt_validate($receipt,$ghReport)['count']!==0)throw new RuntimeException('partial cleanup receipt incorrect');
 $receipt['complete']=true;
 try{gh_maint_receipt_validate($receipt,$ghReport);throw new LogicException('incomplete receipt accepted as complete');}catch(RuntimeException $expected){}
 $receipt['complete']=false;$receipt['deleted']=[array_replace($ghReport['candidates'][0],['size'=>2048])];
 try{gh_maint_receipt_validate($receipt,$ghReport);throw new LogicException('unexpected deleted asset accepted');}catch(RuntimeException $expected){}
+$tagReport=$ghReport;
+$tagReport['candidates'][]=['tag'=>'phonehub-bootstrap-0.16.4','name'=>'Git tag','size'=>0];
+$tagValidated=gh_maint_report_validate($tagReport);
+if($tagValidated['tag_count']!==1||$tagValidated['bytes']!==1024)throw new RuntimeException('tag preview count invalid');
+$tagReceipt=['digest'=>$tagReport['digest'],'deleted'=>$tagReport['candidates'],'complete'=>true];
+if(gh_maint_receipt_validate($tagReceipt,$tagValidated)['tag_count']!==1)throw new RuntimeException('tag receipt count invalid');
+$tagReport['candidates'][1]['tag']='phonehub-bootstrap-0.17.68';
+try{gh_maint_report_validate($tagReport);throw new LogicException('retained tag accepted');}catch(RuntimeException $expected){}
 $blockedReport=$ghReport;$blockedReport['candidates']=[];$blockedReport['verified_versions']=['0.17.68'];
 $blockedReport['blockers']=['Historical catalog 0.17.67: curl exit 22, HTTP 404'];
 if(count(gh_maint_report_validate($blockedReport)['blockers'])!==1)throw new RuntimeException('GitHub blocked preview lost diagnostics');
