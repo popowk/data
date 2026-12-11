@@ -1,7 +1,7 @@
 {
   "name": "PhoneHub 授权管理",
-  "version": "0.5.91",
+  "version": "0.5.92",
   "channel": "stable",
   "released_at": "2026-12-11",
-  "notes": "GitHub 清理纳入无对应 Release 的退役标签，统一预览、执行回执与数量统计，保留仍关联发布资源的标签。"
+  "notes": "GitHub 历史安装包与对应 Release/Tags 分批清理，每次最多十个，保护最新传统安装包和当前下载入口。"
 }
