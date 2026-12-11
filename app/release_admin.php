@@ -744,9 +744,9 @@ function gh_maint_report_validate(array $report): array {
     return ['digest'=>$digest,'versions'=>array_values($versions),'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,
         'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes];
 }
-function gh_maint_read_report(string $token,int $run): array {
+function gh_maint_read_artifact(string $token,int $run,string $name,string $filename): array {
     $list=gh_maint_api('actions/runs/'.$run.'/artifacts?per_page=100',$token);
-    $found=array_values(array_filter($list['artifacts']??[],static fn($r)=>($r['name']??'')==='phonehub-cleanup-preview' && empty($r['expired'])));
+    $found=array_values(array_filter($list['artifacts']??[],static fn($r)=>($r['name']??'')===$name && empty($r['expired'])));
     if(count($found)!==1)throw new RuntimeException('未找到唯一有效的预览附件，请刷新或重新预览');
     $item=$found[0];$id=$item['id']??0;$digest=$item['digest']??'';
     if(!is_int($id)||$id<1||!is_string($digest)||!preg_match('/\Asha256:[a-f0-9]{64}\z/D',$digest)||($item['size_in_bytes']??1048577)>1048576)
@@ -762,17 +762,37 @@ function gh_maint_read_report(string $token,int $run): array {
         $z=new ZipArchive();
         if($z->open($file)!==true)throw new RuntimeException('预览附件无效');
         try{
-            $entry=$z->statName('preview.json');
+            $entry=$z->statName($filename);
             if($z->numFiles!==1||!is_array($entry)||$entry['size']>1048576)throw new RuntimeException('预览文件格式无效');
-            $raw=$z->getFromName('preview.json',1048577);
+            $raw=$z->getFromName($filename,1048577);
             $report=is_string($raw)?json_decode($raw,true,32):null;
             if(!is_array($report))throw new RuntimeException('预览内容无效');
-            return gh_maint_report_validate($report);
+            return $report;
         }finally{$z->close();}
     }finally{@unlink($file);}
 }
+function gh_maint_read_report(string $token,int $run): array {
+    return gh_maint_report_validate(gh_maint_read_artifact($token,$run,'phonehub-cleanup-preview','preview.json'));
+}
+function gh_maint_receipt_validate(array $receipt,array $report): array {
+    $digest=$receipt['digest']??null;$rows=$receipt['deleted']??null;$complete=$receipt['complete']??null;
+    if(!is_string($digest)||!is_string($report['digest']??null)||!hash_equals($report['digest'],$digest)||
+        !is_array($rows)||!array_is_list($rows)||!is_bool($complete)||count($rows)>count($report['candidates']))
+        throw new RuntimeException('清理回执格式无效');
+    $allowed=[];$bytes=0;
+    foreach($report['candidates'] as $row)$allowed[$row['tag'].'/'.$row['name']]=$row['size'];
+    foreach($rows as $row){
+        if(!is_array($row)||!is_string($row['tag']??null)||!is_string($row['name']??null)||!is_int($row['size']??null))
+            throw new RuntimeException('清理回执附件无效');
+        $key=$row['tag'].'/'.$row['name'];
+        if(!isset($allowed[$key])||$allowed[$key]!==$row['size'])throw new RuntimeException('清理回执超出预览范围');
+        $bytes+=$row['size'];unset($allowed[$key]);
+    }
+    if($complete&&$allowed)throw new RuntimeException('清理回执缺少已确认附件');
+    return ['count'=>count($rows),'bytes'=>$bytes,'complete'=>$complete];
+}
 function gh_maint_refresh(string $token,array $job): array {
-    if(empty($job)||in_array($job['state']??'',['ready','blocked','failed','success'],true))return $job;
+    if(empty($job)||in_array($job['state']??'',['ready','blocked','failed','success','unverified'],true))return $job;
     $run=(int)($job['run']??0);
     if(!$run){
         $list=gh_maint_api(GH_MAINT_WORKFLOW.'/runs?branch=main&event=workflow_dispatch&per_page=100',$token);
@@ -784,10 +804,25 @@ function gh_maint_refresh(string $token,array $job): array {
     if(($r['display_title']??'')!=='PhoneHub cleanup '.$job['request']||($r['head_branch']??'')!=='main'||($r['event']??'')!=='workflow_dispatch'||
         !in_array($r['path']??'',['.github/workflows/phonehub-release-cleanup.yml','.github/workflows/phonehub-release-cleanup.yml@refs/heads/main'],true))throw new RuntimeException('任务身份校验失败');
     if(($r['status']??'')!=='completed')return $job;
-    if(($r['conclusion']??'')!=='success'){$job['state']='failed';}
-    elseif($job['mode']==='preview'){
-        $job['report']=gh_maint_read_report($token,$run);$job['state']=empty($job['report']['blockers'])?'ready':'blocked';
-    }else{$job['state']='success';}
+    $success=($r['conclusion']??'')==='success';
+    if($job['mode']==='preview'){
+        if(!$success){$job['state']='failed';}
+        else{
+            try{$job['report']=gh_maint_read_report($token,$run);$job['state']=empty($job['report']['blockers'])?'ready':'blocked';}
+            catch(RuntimeException $e){$job['state']='failed';$job['report_error']='预览报告无法读取或校验，请重新预览';}
+        }
+    }else{
+        $job['state']=$success?'success':'failed';
+        try{
+            $job['receipt']=gh_maint_receipt_validate(gh_maint_read_artifact($token,$run,'phonehub-cleanup-result','result.json'),$job['report']);
+            if(!$job['receipt']['complete']||!$success)$job['state']='failed';
+        }catch(RuntimeException $e){
+            // Old executions and interrupted runners may not have a receipt.
+            // Never manufacture deletion counts from the preview.
+            $job['report_error']='没有可验证的执行回执，请查看工作流并重新预览核对剩余附件';
+            if($success)$job['state']='unverified';
+        }
+    }
     gh_maint_write_job($job);return $job;
 }
 function gh_maint_execute(string $action): array {
@@ -864,8 +899,13 @@ function gh_maint_view(): void {
         </div>
       <?php endif ?>
       <?php if($job): ?>
-        <p class="muted" role="status"><?=h(match($state){'pending'=>'任务处理中或尚未确认，请刷新状态','ready'=>'预览已完成','blocked'=>'依赖验证不完整，已保护历史包，禁止删除','success'=>'清理已通过工作流验证','failed'=>'任务未成功；清理失败可能已部分执行，请查看日志',default=>'状态未知'})?>
+        <p class="muted" role="status"><?=h(match($state){'pending'=>'任务处理中或尚未确认，请刷新状态','ready'=>'预览已完成','blocked'=>'依赖验证不完整，已保护历史包，禁止删除','success'=>'清理已通过工作流验证','unverified'=>'工作流结束，删除结果尚未核实','failed'=>'任务未成功；请核对回执或工作流日志',default=>'状态未知'})?>
           <?php if(!empty($job['run'])): ?> · <a href="https://github.com/popowk/data/actions/runs/<?=(int)$job['run']?>" target="_blank" rel="noopener">查看工作流</a><?php endif ?></p>
+      <?php endif ?>
+      <?php if(!empty($job['report_error'])): ?><p class="muted"><?=h($job['report_error'])?></p><?php endif ?>
+      <?php if(isset($job['receipt'])): ?>
+        <p role="status">已确认删除 <?=(int)$job['receipt']['count']?> 个附件 · <?=h(number_format($job['receipt']['bytes']/1048576,1))?> MiB</p>
+        <?php if($state!=='success'): ?><p class="muted">仅统计已记录的成功删除，实际剩余附件以重新预览为准。</p><?php endif ?>
       <?php endif ?>
       <?php if($report): ?>
         <?php if(!empty($report['blockers'])): ?>
@@ -875,7 +915,7 @@ function gh_maint_view(): void {
         <?php if(!empty($report['covered_families'])): ?>
           <p class="muted">签名目录：<?=h(implode(' / ',$report['signed_versions']))?>；历史依赖自动读取最近四个 Git 发布清单。未覆盖组件及历史安装包全部保留。</p>
         <?php endif ?>
-        <p>保留 <?=h(implode(' / ',$report['versions']))?> · <?=count($report['candidates'])?> 个附件 · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
+        <p>保留 <?=h(implode(' / ',$report['versions']))?> · 原预览 <?=count($report['candidates'])?> 个附件 · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
         <?php if($report['candidates']): ?>
           <details class="help-details" data-refresh-key="github-cleanup-files"><summary>本次预览附件</summary>
             <div class="table-scroll" tabindex="0" role="region" aria-label="待清理附件"><table><thead><tr><th>发布</th><th>文件</th><th>大小</th></tr></thead><tbody>

@@ -337,7 +337,15 @@ def check_current(plan):
     require(sha(public_download().encode()) == plan["public_download_digest"],
             "Main program download changed; stop cleanup")
 
-def apply_plan(plan):
+def write_receipt(path, receipt):
+    if not path:
+        return
+    target = Path(path)
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(json.dumps(receipt, separators=(",", ":")), encoding="utf-8")
+    temporary.replace(target)
+
+def apply_plan(plan, receipt=None, receipt_path=None):
     require(not plan.get("blockers") and plan.get("verified_versions") == plan.get("versions"),
             "Incomplete dependency verification; no deletion permitted")
     # The operator must pause client publishers before applying. Recheck live
@@ -351,8 +359,15 @@ def apply_plan(plan):
         current = api("releases/assets/" + str(item["id"]))
         require(asset_record(item["tag"], current) == item, "Asset changed since preview")
         run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/assets/" + str(item["id"]))
+        if receipt is not None:
+            receipt["deleted"].append({key: item[key] for key in ("tag", "name", "size")})
+            write_receipt(receipt_path, receipt)
         print("Deleted", item["tag"], item["name"], flush=True)
     check_current(plan)
+    # Independently confirm all targeted asset IDs are absent from the release.
+    remaining = {item["id"] for item in assets(release(COMPONENTS))}
+    require(not remaining.intersection(item["id"] for item in plan["candidates"]),
+            "Some targeted assets still exist after cleanup")
 
 def self_test():
     old = {"name": "runtime-" + "a"*64 + ".zip", "digest": "sha256:" + "a"*64,
@@ -403,7 +418,40 @@ def self_test():
         pass
     else:
         raise AssertionError("Truncated history accepted")
-    print("PASS: dynamic first-parent retention, protected names, digest, age and incomplete-catalog guards")
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "result.json"
+        sample = {"digest": "a" * 64, "deleted": [], "complete": False}
+        write_receipt(target, sample)
+        assert json.loads(target.read_text()) == sample
+        sample["deleted"].append({"tag": COMPONENTS, "name": old["name"], "size": 100})
+        write_receipt(target, sample)
+        assert json.loads(target.read_text()) == sample and not target.with_suffix(".tmp").exists()
+    # Exercise the actual apply loop with a fake transport, never a live DELETE.
+    from unittest.mock import patch
+    first = dict(old, id=1, size=100)
+    second = dict(old, id=2, size=200, name="runtime-" + "b"*64 + ".zip", digest="sha256:"+"b"*64)
+    candidates = [asset_record(COMPONENTS, item) for item in (first, second)]
+    plan = {"blockers": [], "verified_versions": ["a"], "versions": ["a"], "candidates": candidates}
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "result.json"
+        for interrupted in (True, False):
+            receipt = {"digest": "a"*64, "deleted": [], "complete": False}
+            def fake_delete(*args):
+                if interrupted and args[-1].endswith("/2"):
+                    raise RuntimeError("simulated interruption")
+            with patch(__name__ + ".no_publisher"), patch(__name__ + ".check_current"), \
+                 patch(__name__ + ".api", side_effect=[first, second]), \
+                 patch(__name__ + ".run", side_effect=fake_delete), \
+                 patch(__name__ + ".release"), patch(__name__ + ".assets", return_value=[]):
+                try:
+                    apply_plan(plan, receipt, target)
+                except RuntimeError as exc:
+                    assert interrupted and str(exc) == "simulated interruption"
+                else:
+                    assert not interrupted
+            assert json.loads(target.read_text()) == receipt
+            assert len(receipt["deleted"]) == (1 if interrupted else 2)
+    print("PASS: dynamic retention, protected assets, incomplete-catalog guards and atomic execution receipts")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -435,8 +483,14 @@ def main():
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
             out.write(report)
     if args.apply is not None:
-        require(HASH.fullmatch(args.apply) and args.apply == digest, "Preview digest changed or absent; no deletion")
-        apply_plan(plan)
+        receipt_path = os.environ.get("PHONEHUB_APPLY_JSON")
+        receipt = {"digest": args.apply, "deleted": [], "complete": False}
+        require(HASH.fullmatch(args.apply), "Invalid preview digest")
+        write_receipt(receipt_path, receipt)
+        require(args.apply == digest, "Preview digest changed or absent; no deletion")
+        apply_plan(plan, receipt, receipt_path)
+        receipt["complete"] = True
+        write_receipt(receipt_path, receipt)
     else:
         # Report contains public filenames and metadata only, never tokens or staging URLs.
         output = os.environ.get("PHONEHUB_PREVIEW_JSON")
