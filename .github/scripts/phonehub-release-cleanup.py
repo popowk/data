@@ -19,19 +19,14 @@ PUBLIC_KEY = "Su3zkY8m4VJjPs2sSwVSCvSU6WOzyHbLnVW4Y3Bk8bk="
 # envelopes. Only the five component families covered by ALL inventories may
 # be considered; retain all other families and every legacy installer.
 PAGES_REPO = "popowk/phonehub-downloads"
-PAGES_HISTORY = [
-    ("0.17.69", "45f140758af36c0278be49f4c80b3d673816c7d8"),
-    ("0.17.68", "e96a3aba29b7350616185b0d0875231f3e8035c8"),
-    ("0.17.67", "66edb3a54557e86612c51e181d6b7137893514fa"),
-    ("0.17.66", "dcb565708c42fba85b5b6b63ca67d8b6f055540f"),
-]
-CURRENT_CATALOG_SHA = "7a1d0e673d2d1e3bfc4d790cd66662d3cedb332d7b8c8a281b83428bba5477ea"
+RETAIN_COUNT = 4
+MAX_HISTORY_COMMITS = 80
+COMMIT = re.compile(r"[a-f0-9]{40}")
+VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 COVERED = frozenset(("runtime", "workbench", "libraries", "assets", "agent"))
 HASH = re.compile(r"[a-f0-9]{64}")
 COMPONENT = re.compile(r"(runtime|workbench|libraries|assets|agent|updater-engine|tools)-([a-f0-9]{64})\.zip")
 BOOTSTRAP = re.compile(r"phonehub-bootstrap-(\d+)\.(\d+)\.(\d+)")
-LAUNCHER = "phonehub-launcher-4cd449a4423c9a20"
-LAUNCHER_SHA = "4cd449a4423c9a20f38cd38e63d92499ed4e9d31c9b88d400215488fb8c19f25"
 
 def require(ok, message):
     if not ok:
@@ -84,7 +79,8 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 def verify_catalog(data, version, expected, directory):
-    require(sha(data) == expected, "Catalog digest differs for " + version)
+    require(isinstance(expected, str) and HASH.fullmatch(expected) and sha(data) == expected,
+            "Current catalog SHA256 differs from GitHub asset metadata")
     envelope = json.loads(data)
     manifest = base64.b64decode(envelope["manifest"], validate=True)
     signature = base64.b64decode(envelope["signature"], validate=True)
@@ -113,7 +109,9 @@ def verify_catalog(data, version, expected, directory):
 
 def pages_head():
     doc = json.loads(run("gh", "api", "repos/" + PAGES_REPO + "/branches/main"))
-    return doc["commit"]["sha"]
+    head = doc["commit"]["sha"]
+    require(isinstance(head, str) and COMMIT.fullmatch(head), "Invalid Pages head")
+    return head
 
 def pages_file(ref, path):
     source = json.loads(run("gh", "api", "repos/" + PAGES_REPO + "/contents/" + path + "?ref=" + ref))
@@ -121,6 +119,48 @@ def pages_file(ref, path):
     raw = base64.b64decode(source["content"])
     require(len(raw) == source["size"] and len(raw) <= 1048576, "Invalid Pages inventory length")
     return raw
+
+def pages_parent(ref):
+    doc = json.loads(run("gh", "api", "repos/" + PAGES_REPO + "/commits/" + ref))
+    require(doc.get("sha") == ref and isinstance(doc.get("parents"), list), "Invalid Pages commit history")
+    parents = doc["parents"]
+    if not parents:
+        return None
+    parent = parents[0]["sha"]
+    require(isinstance(parent, str) and COMMIT.fullmatch(parent), "Invalid Pages first parent")
+    return parent
+
+def version_key(version):
+    require(isinstance(version, str) and VERSION.fullmatch(version) and len(version) <= 32,
+            "Unsupported Pages release version")
+    return tuple(map(int, version.split(".")))
+
+def retention_history(head, read_manifest, first_parent):
+    # Follow the actual first-parent publication lineage, not timestamps,
+    # unordered commit lists, tag sorting or assumed consecutive numbers.
+    # A same-version metadata-only commit is fine; a changed inventory for the
+    # same version, rollback, missing manifest or truncated history blocks deletion.
+    history = []
+    seen = set()
+    ref = head
+    for _ in range(MAX_HISTORY_COMMITS):
+        require(isinstance(ref, str) and COMMIT.fullmatch(ref) and ref not in seen,
+                "Incomplete or cyclic Pages release history")
+        seen.add(ref)
+        doc = read_manifest(ref)
+        require(isinstance(doc, dict) and doc.get("schema") == 1 and isinstance(doc.get("files"), list),
+                "Invalid Pages release history manifest")
+        version = doc.get("version")
+        key = version_key(version)
+        if history and version == history[-1][0]:
+            require(doc == history[-1][2], "Pages inventory changed without a new version")
+        else:
+            require(not history or key < version_key(history[-1][0]), "Pages release history is not strictly descending")
+            history.append((version, ref, doc))
+            if len(history) == RETAIN_COUNT:
+                return history
+        ref = first_parent(ref)
+    raise RuntimeError("Cannot establish four distinct Pages releases")
 
 def inventory_rows(doc, version, load_parts, directory):
     require(doc.get("schema") == 1 and doc.get("version") == version and isinstance(doc.get("files"), list),
@@ -171,8 +211,7 @@ def inventory_rows(doc, version, load_parts, directory):
     require(set(rows) == COVERED and launcher is not None, "Incomplete Pages dependency inventory")
     return rows, launcher
 
-def pages_inventory(version, ref, directory):
-    doc = json.loads(pages_file(ref, "pages-assets.json"))
+def pages_inventory(version, ref, doc, directory):
     return inventory_rows(doc, version, lambda path: pages_file(ref, path), directory)
 
 def timestamp(value):
@@ -210,22 +249,28 @@ def public_download():
 
 def build_plan(directory):
     current = latest_asset()
-    require(current["digest"] == "sha256:" + CURRENT_CATALOG_SHA,
-            "Current catalog changed; update the retention window before cleanup")
-    require(pages_head() == PAGES_HISTORY[0][1], "Pages release changed; update retention window")
+    digest = current.get("digest")
+    require(current.get("state") == "uploaded" and isinstance(digest, str)
+            and re.fullmatch(r"sha256:[a-f0-9]{64}", digest)
+            and type(current.get("size")) is int and 0 < current["size"] <= 1048576,
+            "Invalid current catalog asset metadata")
+    head = pages_head()
+    history = retention_history(head, lambda ref: json.loads(pages_file(ref, "pages-assets.json")), pages_parent)
     run("gh", "release", "download", LATEST, "--repo", REPO, "--pattern", "latest.json", "--dir", str(directory))
-    signed, _ = verify_catalog((directory / "latest.json").read_bytes(), PAGES_HISTORY[0][0], CURRENT_CATALOG_SHA, directory)
+    catalog = (directory / "latest.json").read_bytes()
+    require(len(catalog) == current["size"], "Current catalog size mismatch")
+    signed, _ = verify_catalog(catalog, history[0][0], digest.split(":", 1)[1], directory)
     protected = {name: (digest, size) for name, digest, size in signed}
     signed_covered = {COMPONENT.fullmatch(name)[1]: (name, digest, size)
                       for name, digest, size in signed if COMPONENT.fullmatch(name)[1] in COVERED}
     require(set(signed_covered) == COVERED, "Current signed catalog coverage mismatch")
     verified_versions = []
     blockers = []
-    for version, ref in PAGES_HISTORY:
+    for version, ref, doc in history:
         try:
-            rows, launcher = pages_inventory(version, ref, directory)
-            if version == PAGES_HISTORY[0][0]:
-                require(rows == signed_covered and launcher == (LAUNCHER_SHA, 111104),
+            rows, launcher = pages_inventory(version, ref, doc, directory)
+            if version == history[0][0]:
+                require(rows == signed_covered,
                         "Current signed catalog and Pages inventory disagree")
             launcher_tag = "phonehub-launcher-" + launcher[0][:16]
             require(any(a["name"] == "PhoneHub.exe" and a.get("digest") == "sha256:" + launcher[0]
@@ -265,13 +310,14 @@ def build_plan(directory):
         asset_record(COMPONENTS, item) for item in components
         if eligible(COMPONENTS, item, protected, set(protected_tags), cutoff)
     ]
-    require(latest_asset()["digest"] == current["digest"] and pages_head() == PAGES_HISTORY[0][1],
+    now = latest_asset()
+    require(now["id"] == current["id"] and now["digest"] == current["digest"] and pages_head() == head,
             "Catalog or Pages release changed during inventory")
-    return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in PAGES_HISTORY],
-            "pages_head": PAGES_HISTORY[0][1], "public_download_digest": sha(download.encode()),
+    return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in history],
+            "pages_head": head, "pages_history": [[v, r] for v, r, _ in history], "public_download_digest": sha(download.encode()),
             "protected_components": sorted(indexed if blockers else protected),
             "protected_bootstraps": protected_tags, "verified_versions": verified_versions,
-            "signed_versions": [PAGES_HISTORY[0][0]], "covered_families": sorted(COVERED), "blockers": blockers,
+            "signed_versions": [history[0][0]], "covered_families": sorted(COVERED), "blockers": blockers,
             "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"], a["id"]))}
 
 def no_publisher():
@@ -320,7 +366,7 @@ def self_test():
     boot = dict(old, name="PhoneHub.exe")
     assert eligible("phonehub-bootstrap-0.17.2", boot, set(), set(), cutoff)
     assert not eligible("phonehub-bootstrap-0.17.2", boot, set(), {"phonehub-bootstrap-0.17.2"}, cutoff)
-    assert not eligible(LAUNCHER, boot, set(), set(), cutoff)
+    assert not eligible("phonehub-launcher-example", boot, set(), set(), cutoff)
     try:
         apply_plan({"blockers": ["Historical catalog unavailable"], "candidates": [old]})
     except RuntimeError as exc:
@@ -335,7 +381,29 @@ def self_test():
             pass
         else:
             raise AssertionError("Incomplete Pages inventory accepted")
-    print("PASS: protected names, bootstrap tags, digest, age, unknown-release and incomplete-catalog guards")
+    # Distinct versions, gaps, metadata-only commits, and future versions.
+    refs = [str(i) * 40 for i in range(1, 7)]
+    docs = {r: {"schema": 1, "version": v, "files": []}
+            for r, v in zip(refs, ["0.18.2", "0.18.2", "0.18.0", "0.17.99", "0.17.98", "0.17.97"])}
+    parents = dict(zip(refs, refs[1:] + [None]))
+    selected = retention_history(refs[0], docs.__getitem__, parents.__getitem__)
+    assert [v for v, _, _ in selected] == ["0.18.2", "0.18.0", "0.17.99", "0.17.98"]
+    for changed in ({"schema": 1, "version": "0.18.2", "files": [{"changed": True}]},
+                    {"schema": 1, "version": "0.18.3", "files": []}):
+        bad = dict(docs, **{refs[1]: changed})
+        try:
+            retention_history(refs[0], bad.__getitem__, parents.__getitem__)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Unsafe historical change accepted")
+    try:
+        retention_history(refs[0], docs.__getitem__, lambda _: None)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Truncated history accepted")
+    print("PASS: dynamic first-parent retention, protected names, digest, age and incomplete-catalog guards")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -353,7 +421,8 @@ def main():
                "", "Plan SHA256: " + digest, "", "Candidates: " + str(len(plan["candidates"])),
                "Bytes: " + str(sum(a["size"] for a in plan["candidates"])), ""]
     summary.append("Signed current catalog: " + ", ".join(plan["signed_versions"]))
-    summary.append("Pinned Pages inventories: " + ", ".join(plan["verified_versions"]))
+    summary.append("Verified Pages inventories: " + ", ".join(plan["verified_versions"]))
+    summary.extend("- Retained " + version + " at " + ref for version, ref in plan["pages_history"])
     summary.append("Covered component families: " + ", ".join(plan["covered_families"]))
     summary.append("Other families and all legacy installers remain protected.")
     if plan["blockers"]:
