@@ -714,19 +714,23 @@ function gh_maint_report_validate(array $report): array {
     if(!is_string($digest)||!preg_match('/\A[a-f0-9]{64}\z/D',$digest)||!is_array($rows)||!array_is_list($rows)||count($rows)>1000||
         !is_array($versions)||count($versions)!==4)throw new RuntimeException('清理预览数据无效');
     foreach($versions as $v)if(!is_string($v)||!preg_match('/\A\d+\.\d+\.\d+\z/D',$v))throw new RuntimeException('预览版本无效');
-    $bytes=0;$seen=[];$tagCount=0;
+    $bytes=0;$seen=[];$tagCount=0;$releaseCount=0;
     foreach($rows as $row){
         $tag=$row['tag']??null;$name=$row['name']??null;$size=$row['size']??null;
         if(!is_string($tag)||!is_string($name)||!is_int($size)||$size<0||$size>2147483648||
             !(($tag==='phonehub-components'&&preg_match('/\A(runtime|workbench|libraries|assets|agent|updater-engine|tools)-[a-f0-9]{64}\.zip\z/D',$name))||
               (preg_match('/\Aphonehub-bootstrap-\d+\.\d+\.\d+\z/D',$tag)&&($name==='PhoneHub.exe'||($name==='Git tag'&&$size===0))))||
             isset($seen[$tag.'/'.$name]))throw new RuntimeException('清理预览附件无效');
-        if($name==='Git tag'){
-            if(version_compare(substr($tag,strlen('phonehub-bootstrap-')),$versions[3],'>='))throw new RuntimeException('保留版本标签不可删除');
-            $tagCount++;
+        if($name==='Git tag'||$name==='PhoneHub.exe'){
+            if(version_compare(substr($tag,strlen('phonehub-bootstrap-')),$versions[3],'>='))throw new RuntimeException('保留版本发布资源不可删除');
+            if($name==='Git tag')$tagCount++;
+            else $releaseCount++;
         }
         $seen[$tag.'/'.$name]=true;$bytes+=$size;
     }
+    if($releaseCount>10)throw new RuntimeException('历史安装包单次清理超过限制');
+    foreach($rows as $row)if($row['name']==='PhoneHub.exe'&&!isset($seen[$row['tag'].'/Git tag']))
+        throw new RuntimeException('历史安装包缺少对应标签清理计划');
     $blockers=$report['blockers']??[];$verified=$report['verified_versions']??$versions;
     if(!is_array($blockers)||!array_is_list($blockers)||count($blockers)>8||!is_array($verified)||!array_is_list($verified)||
         count($verified)>4||array_diff($verified,$versions)||count(array_unique($verified))!==count($verified)||
@@ -740,14 +744,14 @@ function gh_maint_report_validate(array $report): array {
         throw new RuntimeException('清理预览来源无效');
     if($families){
         foreach($rows as $row){
-            if($row['name']==='Git tag')continue;
+            if(in_array($row['name'],['Git tag','PhoneHub.exe'],true))continue;
             $family=explode('-',$row['name'],2)[0];
             if($row['tag']!=='phonehub-components'||!in_array($family,$families,true))
                 throw new RuntimeException('清理附件超出已核对范围');
         }
     }
     return ['digest'=>$digest,'versions'=>array_values($versions),'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,
-        'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes,'tag_count'=>$tagCount];
+        'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes,'tag_count'=>$tagCount,'release_count'=>$releaseCount];
 }
 function gh_maint_read_artifact(string $token,int $run,string $name,string $filename): array {
     $list=gh_maint_api('actions/runs/'.$run.'/artifacts?per_page=100',$token);
@@ -784,7 +788,7 @@ function gh_maint_receipt_validate(array $receipt,array $report): array {
     if(!is_string($digest)||!is_string($report['digest']??null)||!hash_equals($report['digest'],$digest)||
         !is_array($rows)||!array_is_list($rows)||!is_bool($complete)||count($rows)>count($report['candidates']))
         throw new RuntimeException('清理回执格式无效');
-    $allowed=[];$bytes=0;$tagCount=0;
+    $allowed=[];$bytes=0;$tagCount=0;$releaseCount=0;
     foreach($report['candidates'] as $row)$allowed[$row['tag'].'/'.$row['name']]=$row['size'];
     foreach($rows as $row){
         if(!is_array($row)||!is_string($row['tag']??null)||!is_string($row['name']??null)||!is_int($row['size']??null))
@@ -792,10 +796,11 @@ function gh_maint_receipt_validate(array $receipt,array $report): array {
         $key=$row['tag'].'/'.$row['name'];
         if(!isset($allowed[$key])||$allowed[$key]!==$row['size'])throw new RuntimeException('清理回执超出预览范围');
         if($row['name']==='Git tag')$tagCount++;
+        elseif($row['name']==='PhoneHub.exe')$releaseCount++;
         $bytes+=$row['size'];unset($allowed[$key]);
     }
     if($complete&&$allowed)throw new RuntimeException('清理回执缺少已确认附件');
-    return ['count'=>count($rows),'bytes'=>$bytes,'complete'=>$complete,'tag_count'=>$tagCount];
+    return ['count'=>count($rows),'bytes'=>$bytes,'complete'=>$complete,'tag_count'=>$tagCount,'release_count'=>$releaseCount];
 }
 function gh_maint_refresh(string $token,array $job): array {
     if(empty($job)||in_array($job['state']??'',['ready','blocked','failed','success','unverified'],true))return $job;
@@ -910,7 +915,7 @@ function gh_maint_view(): void {
       <?php endif ?>
       <?php if(!empty($job['report_error'])): ?><p class="muted"><?=h($job['report_error'])?></p><?php endif ?>
       <?php if(isset($job['receipt'])): ?>
-        <p role="status">已确认删除 <?=(int)$job['receipt']['count']-(int)($job['receipt']['tag_count']??0)?> 个附件 · <?=(int)($job['receipt']['tag_count']??0)?> 个标签 · <?=h(number_format($job['receipt']['bytes']/1048576,1))?> MiB</p>
+        <p role="status">已确认删除 <?=(int)$job['receipt']['count']-(int)($job['receipt']['tag_count']??0)?> 个附件 · <?=(int)($job['receipt']['tag_count']??0)?> 个标签（含 <?=(int)($job['receipt']['release_count']??0)?> 个旧 Release） · <?=h(number_format($job['receipt']['bytes']/1048576,1))?> MiB</p>
         <?php if($state!=='success'): ?><p class="muted">仅统计已记录的成功删除，实际剩余附件以重新预览为准。</p><?php endif ?>
       <?php endif ?>
       <?php if($report): ?>
@@ -919,9 +924,9 @@ function gh_maint_view(): void {
           <div class="alert" role="status"><?php foreach($report['blockers'] as $reason): ?><div><?=h($reason)?></div><?php endforeach ?></div>
         <?php endif ?>
         <?php if(!empty($report['covered_families'])): ?>
-          <p class="muted">签名目录：<?=h(implode(' / ',$report['signed_versions']))?>；历史依赖自动读取最近四个 Git 发布清单。未覆盖组件及历史安装包全部保留。</p>
+          <p class="muted">签名目录：<?=h(implode(' / ',$report['signed_versions']))?>；历史依赖自动读取最近四个 Git 发布清单。未覆盖组件和启动器保留；历史安装包每次最多清理 10 个，至少保留最新 3 个。</p>
         <?php endif ?>
-        <p>保留 <?=h(implode(' / ',$report['versions']))?> · 原预览 <?=count($report['candidates'])-(int)($report['tag_count']??0)?> 个附件 · <?=(int)($report['tag_count']??0)?> 个标签 · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
+        <p>保留 <?=h(implode(' / ',$report['versions']))?> · 原预览 <?=count($report['candidates'])-(int)($report['tag_count']??0)?> 个附件 · <?=(int)($report['tag_count']??0)?> 个标签（含 <?=(int)($report['release_count']??0)?> 个旧 Release） · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
         <?php if($report['candidates']): ?>
           <details class="help-details" data-refresh-key="github-cleanup-files"><summary>本次预览附件与标签</summary>
             <div class="table-scroll" tabindex="0" role="region" aria-label="待清理附件"><table><thead><tr><th>发布</th><th>文件</th><th>大小</th></tr></thead><tbody>
@@ -931,7 +936,7 @@ function gh_maint_view(): void {
           <?php if($state==='ready'&&$configured): ?><div class="editor-actions"><button class="btn danger-action" type="button" data-action="github-cleanup-apply" data-digest="<?=h($report['digest'])?>">确认清理 <?=count($report['candidates'])?> 项</button></div><?php endif ?>
         <?php endif ?>
       <?php endif ?>
-      <details class="help-details" data-refresh-key="github-cleanup-help"><summary>授权与清理规则</summary><p>仅 popowk/data；使用 Fine-grained Token（Actions 读写、Contents 只读）。清理前暂停客户端发布任务；仅删除无 Release、已在主分支历史中且超出保留范围的旧标签。依赖、签名或预览摘要变化时停止。令牌过期可替换，保留在途任务。移除网站授权不会撤销 GitHub Token。<a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">创建令牌</a></p></details>
+      <details class="help-details" data-refresh-key="github-cleanup-help"><summary>授权与清理规则</summary><p>仅 popowk/data；使用 Fine-grained Token（Actions 读写、Contents 只读）。清理前暂停客户端发布任务；仅清理已核对且超出保留范围的旧标签；旧安装包及对应 Release 每次最多清理 10 个，下载地址无法判定时全部保留。旧安装包的原下载链接将失效。依赖、签名或预览摘要变化时停止。令牌过期可替换，保留在途任务。移除网站授权不会撤销 GitHub Token。<a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">创建令牌</a></p></details>
     </details>
     <?php
 }

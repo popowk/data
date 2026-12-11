@@ -290,6 +290,71 @@ def delete_orphan_tag(item, plan):
             "Tag changed, referenced by a release, or not in main history")
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/tags/" + item["tag"])
 
+LEGACY_BATCH_LIMIT = 10
+LEGACY_KEEP = 3
+
+def known_installer_url(url):
+    # An arbitrary mirror may redirect to a historical Release; keep all in
+    # that case. Only known current distribution paths can authorize retirement.
+    return bool(url == "https://down.tmd.pet/phonehub/PhoneHub.exe" or
+                re.fullmatch(r"https://github\.com/popowk/data/releases/download/phonehub-launcher-[a-f0-9]{16}/PhoneHub\.exe", url))
+
+def legacy_release_record(release_row, ref, protected, oldest, download, cutoff, get_assets):
+    tag = release_row.get("tag_name", "")
+    match = BOOTSTRAP.fullmatch(tag)
+    if not known_installer_url(download) or not match or tag in protected or tag in download or \
+            tuple(map(int, match.groups())) >= version_key(oldest) or release_row.get("draft") is not False or \
+            release_row.get("prerelease") is not True or release_row.get("immutable") is True:
+        return None
+    # Reuse the lightweight tag + retained commit checks, but permit this
+    # particular Release only after validating all of its payload.
+    tag_record = orphan_tag_record(ref, set(), protected, oldest, download)
+    if not tag_record or tag_record["tag"] != tag:
+        return None
+    rows = get_assets(release_row)
+    if len(rows) != 1 or not eligible(tag, rows[0], set(), protected, cutoff):
+        return None
+    if type(release_row.get("id")) is not int or type(rows[0].get("id")) is not int:
+        return None
+    return dict(asset_record(tag, rows[0]), release_id=release_row["id"], sha=tag_record["sha"])
+
+def legacy_candidates(releases, signed_tags, oldest, download, cutoff):
+    bootstrap = sorted((r for r in releases if BOOTSTRAP.fullmatch(r["tag_name"])),
+                       key=lambda r: tuple(map(int, BOOTSTRAP.fullmatch(r["tag_name"]).groups())))
+    protected = set(signed_tags) | {r["tag_name"] for r in bootstrap[-LEGACY_KEEP:]}
+    if not known_installer_url(download):
+        return [], protected | {r["tag_name"] for r in bootstrap}
+    refs = {r["ref"]: r for r in bootstrap_refs()}
+    selected = []
+    for r in bootstrap:
+        if len(selected) >= LEGACY_BATCH_LIMIT:
+            break
+        item = legacy_release_record(r, refs.get("refs/tags/" + r["tag_name"], {}),
+                                     protected, oldest, download, cutoff, assets)
+        if item and tag_ancestor(item["sha"]):
+            selected.append(item)
+    # All unselected release-backed tags stay protected.
+    protected.update(r["tag_name"] for r in bootstrap if r["tag_name"] not in {x["tag"] for x in selected})
+    return selected, protected
+
+def delete_legacy_release(item, plan):
+    require(item["name"] == "PhoneHub.exe" and BOOTSTRAP.fullmatch(item["tag"]) and
+            type(item.get("release_id")) is int, "Invalid legacy Release")
+    row = api("releases/" + str(item["release_id"]))
+    ref = api("git/ref/tags/" + item["tag"])
+    download = public_download()
+    require(sha(download.encode()) == plan["public_download_digest"], "Main program download changed")
+    cutoff = timestamp(plan["cutoff"])
+    # Re-evaluate the newest three from the live release list, including
+    # newly created installers; do not retire them.
+    live = api("releases?per_page=100", True)
+    newest = sorted((r["tag_name"] for r in live if BOOTSTRAP.fullmatch(r["tag_name"])),
+                    key=lambda tag: tuple(map(int, BOOTSTRAP.fullmatch(tag).groups())))[-LEGACY_KEEP:]
+    protected = set(plan["protected_bootstraps"]) | set(newest)
+    require(legacy_release_record(row, ref, protected, plan["versions"][-1], download, cutoff, assets) == item
+            and tag_ancestor(item["sha"]), "Legacy Release changed or is protected")
+    run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/" + str(item["release_id"]))
+
 def build_plan(directory):
     current = latest_asset()
     digest = current.get("digest")
@@ -343,7 +408,8 @@ def build_plan(directory):
         blockers.append(str(exc))
     # Historical signed envelopes were not retained. The independent Pages
     # inventory is a complete allowlist for its five families only. Never
-    # infer dependencies for tools, updater-engine, unknown assets or installers.
+    # infer dependencies for tools, updater-engine or unknown assets.
+    # Legacy standalone installers have a separate bounded retirement path.
     for item in components:
         match = COMPONENT.fullmatch(item["name"])
         if not match or match[1] not in COVERED:
@@ -355,15 +421,21 @@ def build_plan(directory):
     ]
     if not blockers:
         candidates.extend(orphan_tags(releases, set(protected_tags), history[-1][0], download))
+        legacy, legacy_protected = legacy_candidates(releases, signed_tags, history[-1][0], download, cutoff)
+        protected_tags = sorted(legacy_protected)
+        for item in legacy:
+            candidates.append(item)
+            candidates.append({"tag": item["tag"], "name": TAG_ITEM, "size": 0, "sha": item["sha"]})
     now = latest_asset()
     require(now["id"] == current["id"] and now["digest"] == current["digest"] and pages_head() == head,
             "Catalog or Pages release changed during inventory")
     return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in history],
             "pages_head": head, "pages_history": [[v, r] for v, r, _ in history], "public_download_digest": sha(download.encode()),
+            "cutoff": cutoff.isoformat(),
             "protected_components": sorted(indexed if blockers else protected),
             "protected_bootstraps": protected_tags, "verified_versions": verified_versions,
             "signed_versions": [history[0][0]], "covered_families": sorted(COVERED), "blockers": blockers,
-            "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"]))}
+            "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"] == TAG_ITEM, a["name"]))}
 
 def no_publisher():
     own = int(os.environ.get("GITHUB_RUN_ID", "0"))
@@ -400,6 +472,8 @@ def apply_plan(plan, receipt=None, receipt_path=None):
         check_current(plan)
         if item["name"] == TAG_ITEM:
             delete_orphan_tag(item, plan)
+        elif item["name"] == "PhoneHub.exe":
+            delete_legacy_release(item, plan)
         else:
             match = COMPONENT.fullmatch(item["name"])
             require(item["tag"] == COMPONENTS and match and match[1] in COVERED,
@@ -414,8 +488,12 @@ def apply_plan(plan, receipt=None, receipt_path=None):
     check_current(plan)
     # Independently confirm all targeted asset IDs are absent from the release.
     remaining = {item["id"] for item in assets(release(COMPONENTS))}
-    require(not remaining.intersection(item["id"] for item in plan["candidates"] if item["name"] != TAG_ITEM),
+    require(not remaining.intersection(item["id"] for item in plan["candidates"] if item["tag"] == COMPONENTS),
             "Some targeted assets still exist after cleanup")
+    retired = {item["release_id"] for item in plan["candidates"] if item["name"] == "PhoneHub.exe"}
+    if retired:
+        require(not retired.intersection(r["id"] for r in api("releases?per_page=100", True)),
+                "Some retired Releases still exist")
     target_tags = {"refs/tags/" + item["tag"] for item in plan["candidates"] if item["name"] == TAG_ITEM}
     if target_tags:
         require(not target_tags.intersection(r["ref"] for r in bootstrap_refs()),
@@ -511,7 +589,18 @@ def self_test():
     assert orphan_tag_record(sample_ref, set(), set(), "0.16.4", "") is None
     assert orphan_tag_record(sample_ref, set(), set(), "0.17.67", "https://example.com/" + tag["tag"]) is None
     assert orphan_tag_record(dict(sample_ref, object={"type": "tag", "sha": "a"*40}), set(), set(), "0.17.67", "") is None
-    print("PASS: dynamic retention, protected assets, receipts and orphan tag guards")
+    # No network calls in legacy candidate tests.
+    old_release = {"tag_name": "phonehub-bootstrap-0.16.4", "id": 7, "draft": False, "prerelease": True}
+    installer = dict(old, name="PhoneHub.exe", id=12, size=500)
+    direct = "https://down.tmd.pet/phonehub/PhoneHub.exe"
+    record = legacy_release_record(old_release, sample_ref, set(), "0.17.67", direct, cutoff, lambda _: [installer])
+    assert record and record["release_id"] == 7
+    assert legacy_release_record(old_release, sample_ref, set(), "0.17.67", "https://mirror.example/installer", cutoff, lambda _: [installer]) is None
+    assert legacy_release_record(old_release, sample_ref, {old_release["tag_name"]}, "0.17.67", direct, cutoff, lambda _: [installer]) is None
+    assert legacy_release_record(dict(old_release, draft=True), sample_ref, set(), "0.17.67", direct, cutoff, lambda _: [installer]) is None
+    assert legacy_release_record(old_release, sample_ref, set(), "0.17.67", direct, cutoff, lambda _: [installer, installer]) is None
+    assert legacy_release_record(old_release, sample_ref, set(), "0.16.4", direct, cutoff, lambda _: [installer]) is None
+    print("PASS: dynamic retention, protected assets, receipts, bounded legacy Releases and orphan tags")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -532,7 +621,8 @@ def main():
     summary.append("Verified Pages inventories: " + ", ".join(plan["verified_versions"]))
     summary.extend("- Retained " + version + " at " + ref for version, ref in plan["pages_history"])
     summary.append("Covered component families: " + ", ".join(plan["covered_families"]))
-    summary.append("Other families and all legacy installers remain protected.")
+    summary.append("Unknown component families, launchers and newest legacy installers remain protected.")
+    summary.append("Legacy Releases to retire: " + str(sum(a["name"] == "PhoneHub.exe" for a in plan["candidates"])))
     summary.append("Orphan tags: " + str(sum(a["name"] == TAG_ITEM for a in plan["candidates"])))
     if plan["blockers"]:
         summary.append("Cleanup blocked; all possible dependencies retained.")
