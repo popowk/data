@@ -873,7 +873,7 @@ function gh_maint_view(): void {
           <div class="alert" role="status"><?php foreach($report['blockers'] as $reason): ?><div><?=h($reason)?></div><?php endforeach ?></div>
         <?php endif ?>
         <?php if(!empty($report['covered_families'])): ?>
-          <p class="muted">签名目录：<?=h(implode(' / ',$report['signed_versions']))?>；历史依赖来自固定 Git 发布清单。未覆盖组件及历史安装包全部保留。</p>
+          <p class="muted">签名目录：<?=h(implode(' / ',$report['signed_versions']))?>；历史依赖自动读取最近四个 Git 发布清单。未覆盖组件及历史安装包全部保留。</p>
         <?php endif ?>
         <p>保留 <?=h(implode(' / ',$report['versions']))?> · <?=count($report['candidates'])?> 个附件 · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
         <?php if($report['candidates']): ?>
