@@ -915,7 +915,7 @@ function gh_maint_view(): void {
       <?php endif ?>
       <?php if(!empty($job['report_error'])): ?><p class="muted"><?=h($job['report_error'])?></p><?php endif ?>
       <?php if(isset($job['receipt'])): ?>
-        <p role="status">已确认删除 <?=(int)$job['receipt']['count']-(int)($job['receipt']['tag_count']??0)?> 个附件 · <?=(int)($job['receipt']['tag_count']??0)?> 个标签（含 <?=(int)($job['receipt']['release_count']??0)?> 个旧 Release） · <?=h(number_format($job['receipt']['bytes']/1048576,1))?> MiB</p>
+        <p role="status">已确认删除 <?=(int)$job['receipt']['count']-(int)($job['receipt']['tag_count']??0)?> 个附件 · <?=(int)($job['receipt']['tag_count']??0)?> 个标签 · <?=(int)($job['receipt']['release_count']??0)?> 个旧 Release · <?=h(number_format($job['receipt']['bytes']/1048576,1))?> MiB</p>
         <?php if($state!=='success'): ?><p class="muted">仅统计已记录的成功删除，实际剩余附件以重新预览为准。</p><?php endif ?>
       <?php endif ?>
       <?php if($report): ?>
@@ -926,7 +926,7 @@ function gh_maint_view(): void {
         <?php if(!empty($report['covered_families'])): ?>
           <p class="muted">签名目录：<?=h(implode(' / ',$report['signed_versions']))?>；历史依赖自动读取最近四个 Git 发布清单。未覆盖组件和启动器保留；历史安装包每次最多清理 10 个，至少保留最新 3 个。</p>
         <?php endif ?>
-        <p>保留 <?=h(implode(' / ',$report['versions']))?> · 原预览 <?=count($report['candidates'])-(int)($report['tag_count']??0)?> 个附件 · <?=(int)($report['tag_count']??0)?> 个标签（含 <?=(int)($report['release_count']??0)?> 个旧 Release） · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
+        <p>保留 <?=h(implode(' / ',$report['versions']))?> · 原预览 <?=count($report['candidates'])-(int)($report['tag_count']??0)?> 个附件 · <?=(int)($report['tag_count']??0)?> 个标签 · <?=(int)($report['release_count']??0)?> 个旧 Release · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
         <?php if($report['candidates']): ?>
           <details class="help-details" data-refresh-key="github-cleanup-files"><summary>本次预览附件与标签</summary>
             <div class="table-scroll" tabindex="0" role="region" aria-label="待清理附件"><table><thead><tr><th>发布</th><th>文件</th><th>大小</th></tr></thead><tbody>
