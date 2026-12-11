@@ -247,6 +247,49 @@ def public_download():
             "Cannot verify configured main-program download")
     return url
 
+TAG_ITEM = "Git tag"
+
+def bootstrap_refs():
+    return api("git/matching-refs/tags/phonehub-bootstrap-", True)
+
+def orphan_tag_record(ref, release_tags, protected_tags, oldest, download):
+    name = ref.get("ref", "").removeprefix("refs/tags/")
+    match = BOOTSTRAP.fullmatch(name)
+    obj = ref.get("object", {})
+    if (not match or ref.get("ref") != "refs/tags/" + name or
+            obj.get("type") != "commit" or not COMMIT.fullmatch(obj.get("sha", "")) or
+            name in release_tags or name in protected_tags or name in download or
+            tuple(map(int, match.groups())) >= version_key(oldest)):
+        return None
+    return {"tag": name, "name": TAG_ITEM, "size": 0, "sha": obj["sha"]}
+
+def tag_ancestor(sha):
+    result = api("compare/" + sha + "...main?per_page=1")
+    return result.get("status") in ("ahead", "identical") and result.get("behind_by") == 0
+
+def orphan_tags(releases, protected, oldest, download):
+    release_tags = {r["tag_name"] for r in releases}
+    result = []
+    for ref in bootstrap_refs():
+        item = orphan_tag_record(ref, release_tags, protected, oldest, download)
+        if item and tag_ancestor(item["sha"]):
+            result.append(item)
+    return result
+
+def delete_orphan_tag(item, plan):
+    require(item["name"] == TAG_ITEM and item["size"] == 0 and BOOTSTRAP.fullmatch(item["tag"]),
+            "Invalid orphan tag target")
+    # Never delete a tag backing any release, including draft releases.
+    releases = api("releases?per_page=100", True)
+    release_tags = {r["tag_name"] for r in releases}
+    ref = api("git/ref/tags/" + item["tag"])
+    download = public_download()
+    require(sha(download.encode()) == plan["public_download_digest"], "Main program download changed")
+    require(orphan_tag_record(ref, release_tags, set(plan["protected_bootstraps"]),
+                              plan["versions"][-1], download) == item and tag_ancestor(item["sha"]),
+            "Tag changed, referenced by a release, or not in main history")
+    run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/tags/" + item["tag"])
+
 def build_plan(directory):
     current = latest_asset()
     digest = current.get("digest")
@@ -259,7 +302,7 @@ def build_plan(directory):
     run("gh", "release", "download", LATEST, "--repo", REPO, "--pattern", "latest.json", "--dir", str(directory))
     catalog = (directory / "latest.json").read_bytes()
     require(len(catalog) == current["size"], "Current catalog size mismatch")
-    signed, _ = verify_catalog(catalog, history[0][0], digest.split(":", 1)[1], directory)
+    signed, signed_tags = verify_catalog(catalog, history[0][0], digest.split(":", 1)[1], directory)
     protected = {name: (digest, size) for name, digest, size in signed}
     signed_covered = {COMPONENT.fullmatch(name)[1]: (name, digest, size)
                       for name, digest, size in signed if COMPONENT.fullmatch(name)[1] in COVERED}
@@ -292,7 +335,7 @@ def build_plan(directory):
         require(item.get("digest") == "sha256:" + digest and item.get("size") == size and item.get("state") == "uploaded",
                 "Protected asset unavailable: " + name)
     releases = api("releases?per_page=100", True)
-    protected_tags = sorted(r["tag_name"] for r in releases if BOOTSTRAP.fullmatch(r["tag_name"]))
+    protected_tags = sorted(signed_tags | {r["tag_name"] for r in releases if BOOTSTRAP.fullmatch(r["tag_name"])})
     download = ""
     try:
         download = public_download()
@@ -310,6 +353,8 @@ def build_plan(directory):
         asset_record(COMPONENTS, item) for item in components
         if eligible(COMPONENTS, item, protected, set(protected_tags), cutoff)
     ]
+    if not blockers:
+        candidates.extend(orphan_tags(releases, set(protected_tags), history[-1][0], download))
     now = latest_asset()
     require(now["id"] == current["id"] and now["digest"] == current["digest"] and pages_head() == head,
             "Catalog or Pages release changed during inventory")
@@ -318,7 +363,7 @@ def build_plan(directory):
             "protected_components": sorted(indexed if blockers else protected),
             "protected_bootstraps": protected_tags, "verified_versions": verified_versions,
             "signed_versions": [history[0][0]], "covered_families": sorted(COVERED), "blockers": blockers,
-            "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"], a["id"]))}
+            "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"]))}
 
 def no_publisher():
     own = int(os.environ.get("GITHUB_RUN_ID", "0"))
@@ -351,14 +396,17 @@ def apply_plan(plan, receipt=None, receipt_path=None):
     # The operator must pause client publishers before applying. Recheck live
     # catalog identity and publisher state before each irreversible deletion.
     for item in plan["candidates"]:
-        match = COMPONENT.fullmatch(item["name"])
-        require(item["tag"] == COMPONENTS and match and match[1] in COVERED,
-                "Candidate outside verified Pages families")
         no_publisher()
         check_current(plan)
-        current = api("releases/assets/" + str(item["id"]))
-        require(asset_record(item["tag"], current) == item, "Asset changed since preview")
-        run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/assets/" + str(item["id"]))
+        if item["name"] == TAG_ITEM:
+            delete_orphan_tag(item, plan)
+        else:
+            match = COMPONENT.fullmatch(item["name"])
+            require(item["tag"] == COMPONENTS and match and match[1] in COVERED,
+                    "Candidate outside verified Pages families")
+            current = api("releases/assets/" + str(item["id"]))
+            require(asset_record(item["tag"], current) == item, "Asset changed since preview")
+            run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/assets/" + str(item["id"]))
         if receipt is not None:
             receipt["deleted"].append({key: item[key] for key in ("tag", "name", "size")})
             write_receipt(receipt_path, receipt)
@@ -366,8 +414,12 @@ def apply_plan(plan, receipt=None, receipt_path=None):
     check_current(plan)
     # Independently confirm all targeted asset IDs are absent from the release.
     remaining = {item["id"] for item in assets(release(COMPONENTS))}
-    require(not remaining.intersection(item["id"] for item in plan["candidates"]),
+    require(not remaining.intersection(item["id"] for item in plan["candidates"] if item["name"] != TAG_ITEM),
             "Some targeted assets still exist after cleanup")
+    target_tags = {"refs/tags/" + item["tag"] for item in plan["candidates"] if item["name"] == TAG_ITEM}
+    if target_tags:
+        require(not target_tags.intersection(r["ref"] for r in bootstrap_refs()),
+                "Some targeted tags still exist after cleanup")
 
 def self_test():
     old = {"name": "runtime-" + "a"*64 + ".zip", "digest": "sha256:" + "a"*64,
@@ -451,7 +503,15 @@ def self_test():
                     assert not interrupted
             assert json.loads(target.read_text()) == receipt
             assert len(receipt["deleted"]) == (1 if interrupted else 2)
-    print("PASS: dynamic retention, protected assets, incomplete-catalog guards and atomic execution receipts")
+    sample_ref = {"ref": "refs/tags/phonehub-bootstrap-0.16.4", "object": {"type": "commit", "sha": "a"*40}}
+    tag = orphan_tag_record(sample_ref, set(), set(), "0.17.67", "")
+    assert tag and tag["size"] == 0
+    assert orphan_tag_record(sample_ref, {tag["tag"]}, set(), "0.17.67", "") is None
+    assert orphan_tag_record(sample_ref, set(), {tag["tag"]}, "0.17.67", "") is None
+    assert orphan_tag_record(sample_ref, set(), set(), "0.16.4", "") is None
+    assert orphan_tag_record(sample_ref, set(), set(), "0.17.67", "https://example.com/" + tag["tag"]) is None
+    assert orphan_tag_record(dict(sample_ref, object={"type": "tag", "sha": "a"*40}), set(), set(), "0.17.67", "") is None
+    print("PASS: dynamic retention, protected assets, receipts and orphan tag guards")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -473,6 +533,7 @@ def main():
     summary.extend("- Retained " + version + " at " + ref for version, ref in plan["pages_history"])
     summary.append("Covered component families: " + ", ".join(plan["covered_families"]))
     summary.append("Other families and all legacy installers remain protected.")
+    summary.append("Orphan tags: " + str(sum(a["name"] == TAG_ITEM for a in plan["candidates"])))
     if plan["blockers"]:
         summary.append("Cleanup blocked; all possible dependencies retained.")
         summary.extend("- " + reason for reason in plan["blockers"])
