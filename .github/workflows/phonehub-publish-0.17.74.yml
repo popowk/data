@@ -1,0 +1,135 @@
+name: PhoneHub V0.17.74 release staging
+on:
+  push:
+    branches: [phonehub-publish-0.17.74]
+permissions:
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Validate and stage release
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/public.zip"
+          curl -fLsS --retry 3 --max-time 180 'https://data.tmd.pet/phonehub-release-stage-ccdd4a0d69884cc690c5d8299fcabefd/public.zip' -o "$package"
+          echo '573141f0f70f1950d2aa1f0d27f4a37f83cb23f46816934786a4084ef559ba6a  '"$package" | sha256sum -c -
+          out="$RUNNER_TEMP/phonehub-public"
+          mkdir -p "$out"
+          unzip -q "$package" -d "$out"
+          if [[ -f "$out/runtime-d8b82c6def56f1ce538057258176432f7db1312d82b42e3a917b67f47e987492.zip" ]]; then
+            echo "d8b82c6def56f1ce538057258176432f7db1312d82b42e3a917b67f47e987492  $out/runtime-d8b82c6def56f1ce538057258176432f7db1312d82b42e3a917b67f47e987492.zip" | sha256sum -c -
+          fi
+          if [[ -f "$out/PhoneHub.exe" ]]; then echo "4cd449a4423c9a20f38cd38e63d92499ed4e9d31c9b88d400215488fb8c19f25  $out/PhoneHub.exe" | sha256sum -c -; fi
+          components=phonehub-components
+          launcher=phonehub-launcher-4cd449a4423c9a20
+          asset_list() {
+            local id
+            id=$(gh api "repos/$GH_REPO/releases/tags/$1" --jq .id)
+            gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" --paginate --slurp | jq 'add // []'
+          }
+          has_exact() {
+            jq -e --arg filename "$2" --arg digest "sha256:$3" --argjson size "$4" \
+               'any(.[]; .name == $filename and .digest == $digest and .size == $size)' <<< "$1" >/dev/null
+          }
+          upload_immutable() {
+            local tag="$1" path="$2" name digest size assets
+            name=$(basename "$path")
+            digest=$(sha256sum "$path" | cut -d' ' -f1)
+            size=$(stat -c '%s' "$path")
+            assets=$(asset_list "$tag")
+            if ! has_exact "$assets" "$name" "$digest" "$size"; then
+              jq -e --arg filename "$name" 'all(.[]; .name != $filename)' <<< "$assets" >/dev/null
+              gh release upload "$tag" "$path"
+              assets=$(asset_list "$tag")
+              has_exact "$assets" "$name" "$digest" "$size"
+            fi
+          }
+          shopt -s nullglob
+          for item in "$out"/{runtime,workbench,libraries,assets,agent,updater-engine}-*.zip; do
+            upload_immutable "$components" "$item"
+          done
+          if [[ -f "$out/PhoneHub.exe" ]]; then
+            if ! gh release view "$launcher" >/dev/null 2>&1; then
+              gh release create "$launcher" --target main --prerelease --title "PhoneHub 启动器" --notes "启动器按文件摘要复用，业务版本由签名更新清单决定。"
+            fi
+            upload_immutable "$launcher" "$out/PhoneHub.exe"
+          fi
+          all=$(asset_list "$components")
+          jq -er .manifest "$out/latest.json" | base64 -d > "$out/manifest.json"
+          jq -e '.main_version == "0.17.74" and (.required | length == 6) and (.components | length == 7)' "$out/manifest.json" >/dev/null
+          while read -r id digest size; do
+            has_exact "$all" "$id-$digest.zip" "$digest" "$size"
+          done < <(jq -r '.components[] | "\(.id) \(.sha256) \(.size)"' "$out/manifest.json")
+          echo "Public components and the launcher passed digest verification."
+      - name: Verify activation inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phonehub-catalog"
+          old="$RUNNER_TEMP/phonehub-catalog-backup"
+          mkdir -p "$old" "$out"
+          install -m 0644 "$RUNNER_TEMP/phonehub-public/latest.json" "$out/latest.json"
+          expected=c2dd5ef8e09b7675d5f86f2252ad367b19b461cc26909716806a64384ebed8fa
+          previous=f73f8a0c4de4fd2b73ebacf0088fc021f77145134eec4d7c3928127e6b8ded42
+          echo "$expected  $out/latest.json" | sha256sum -c -
+          tag=phonehub-latest
+          current_digest() {
+            gh api "repos/$GH_REPO/releases/tags/$tag" --jq '.assets[] | select(.name == "latest.json") | .digest'
+          }
+          current=$(current_digest)
+          if [[ "$current" == "sha256:$expected" ]]; then exit 0; fi
+          test "$current" = "sha256:$previous"
+          gh release download "$tag" --pattern latest.json --dir "$old"
+          echo "$previous  $old/latest.json" | sha256sum -c -
+          jq -er .manifest "$out/latest.json" | base64 -d > "$out/manifest.json"
+          jq -er .signature "$out/latest.json" | base64 -d > "$out/catalog.sig"
+          {
+            printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'
+            printf '%s' 'Su3zkY8m4VJjPs2sSwVSCvSU6WOzyHbLnVW4Y3Bk8bk=' | base64 -d
+          } > "$out/phonehub-production.der"
+          openssl pkeyutl -verify -pubin -keyform DER -inkey "$out/phonehub-production.der" -rawin -in "$out/manifest.json" -sigfile "$out/catalog.sig"
+          jq -e '.main_version == "0.17.74" and (.required | length == 6) and (.components | length == 7)' "$out/manifest.json"
+          launcher=$(gh api "repos/$GH_REPO/releases/tags/phonehub-launcher-4cd449a4423c9a20")
+          jq -e 'any(.assets[]; .name == "PhoneHub.exe" and .size == 111104 and .digest == "sha256:4cd449a4423c9a20f38cd38e63d92499ed4e9d31c9b88d400215488fb8c19f25")' <<< "$launcher" >/dev/null
+          component_release=$(gh api "repos/$GH_REPO/releases/tags/phonehub-components" --jq .id)
+          components=$(gh api "repos/$GH_REPO/releases/$component_release/assets?per_page=100" --paginate --slurp | jq 'add // []')
+          while read -r id digest size; do
+            jq -e --arg name "$id-$digest.zip" --arg sha "sha256:$digest" --argjson size "$size" \
+              'any(.[]; .name == $name and .digest == $sha and .size == $size)' <<< "$components" >/dev/null
+          done < <(jq -r '.components[] | "\(.id) \(.sha256) \(.size)"' "$out/manifest.json")
+          echo "Catalog and component assets verified. Waiting for the authorized core release."
+      - name: Activate catalog after the authorized core release
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phonehub-catalog"
+          old="$RUNNER_TEMP/phonehub-catalog-backup"
+          expected=c2dd5ef8e09b7675d5f86f2252ad367b19b461cc26909716806a64384ebed8fa
+          previous=f73f8a0c4de4fd2b73ebacf0088fc021f77145134eec4d7c3928127e6b8ded42
+          tag=phonehub-latest
+          current_digest() {
+            gh api "repos/$GH_REPO/releases/tags/$tag" --jq '.assets[] | select(.name == "latest.json") | .digest'
+          }
+          if [[ "$(current_digest)" == "sha256:$expected" ]]; then exit 0; fi
+          ready=''
+          for attempt in $(seq 1 290); do
+            ready=$(curl -fLs --max-time 5 --connect-timeout 4 -H 'Cache-Control: no-cache' 'https://data.tmd.pet/phonehub-release-stage-ccdd4a0d69884cc690c5d8299fcabefd/ready-0.17.74.txt?attempt='"$attempt" || true)
+            if [[ "$ready" == 'core-beta-0.17.74-published' ]]; then break; fi
+            sleep 3
+          done
+          test "$ready" = 'core-beta-0.17.74-published'
+          test "$(current_digest)" = "sha256:$previous"
+          if ! gh release upload "$tag" "$out/latest.json" --clobber; then
+            state=$(current_digest)
+            if [[ -z "$state" ]]; then gh release upload "$tag" "$old/latest.json"; fi
+            test "$state" = "sha256:$expected"
+          fi
+          test "$(current_digest)" = "sha256:$expected"
+          echo "Public catalog V0.17.74 is active."
+
