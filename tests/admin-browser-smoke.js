@@ -283,6 +283,28 @@ async function main(){
     assert.equal(controlSizes.padding,18);
     await theme.selectOption('light');assert.equal(await scheme(),'light');
     await noOverflow('desktop light');
+    // Render production maintenance markup with inert fixtures: no GitHub
+    // credential, dispatch, network request or actual deletion is involved.
+    const fixture=await browser.newPage({viewport:{width:390,height:844}});
+    try{
+      const phpFixture='require "app/core.php";require "app/release_admin.php";$report=["versions"=>["0.17.70","0.17.69","0.17.68","0.17.67"],"digest"=>str_repeat("a",64),"bytes"=>1048576,"tag_count"=>0,"release_count"=>0,"candidates"=>[["tag"=>"phonehub-components","name"=>"runtime-".str_repeat("b",64).".zip","size"=>1048576]]];gh_maint_render(true,["state"=>"ready","mode"=>"preview","report"=>$report]);';
+      const markup=execFileSync('php',['-r',phpFixture],{cwd:root,encoding:'utf8'});
+      const css=fs.readFileSync(path.join(root,'assets/app.css'),'utf8');
+      await fixture.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style></head><body><main class="content">'+markup+'</main></body></html>');
+      const panel=fixture.locator('[data-refresh-key="github-maintenance"]');
+      assert.equal(await panel.locator('.maintenance-metrics dd').count(),4);
+      assert.equal(await panel.locator('[data-action="github-cleanup-apply"]').count(),1);
+      assert.equal(await panel.locator('#github-token').isVisible(),false);
+      const detail=panel.locator('[data-refresh-key="github-cleanup-files"]');
+      await detail.locator(':scope > summary').focus();await fixture.keyboard.press('Enter');
+      assert.equal(await detail.evaluate(el=>el.open),true);
+      for(const colorScheme of ['light','dark']){
+        await fixture.emulateMedia({colorScheme});
+        const widths=await fixture.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
+        assert.ok(widths[0]<=widths[1]+2,'maintenance fixture '+colorScheme+' overflow');
+      }
+      console.log('PASS browser: compact GitHub maintenance, authorization disclosure and theme layout');
+    }finally{await fixture.close();}
     console.log('PASS browser: account creation, secret keyboard focus, cancellation, batch enable/disable, announcements, feedback, release/maintenance navigation');
   }finally{if(browser)await browser.close();server.kill();fs.unlinkSync(config);}
 }

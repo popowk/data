@@ -211,6 +211,7 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 .maintenance-note{color:var(--muted)}
 .maintenance-warning{color:var(--danger-text);background:var(--danger-bg);padding:10px 12px;border-radius:var(--control-radius)}
 .maintenance-warning p{margin:4px 0}
+.maintenance-state .pill.danger{background:var(--danger-bg);color:var(--danger-text)}
 .maintenance-danger{color:var(--danger-text);border-color:var(--danger-text)}
 .maintenance-table{margin:10px 0 0;max-width:100%;border:1px solid var(--border);border-radius:var(--control-radius)}
 .maintenance-table table{min-width:0;width:100%;table-layout:fixed}
