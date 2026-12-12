@@ -175,7 +175,7 @@ function device_admin_view(): void {
         <tr><td><?=h($warn['username'])?></td><td><?=(int)$warn['event_count']?></td><td><?=(int)$warn['displaced_total']?></td><td><?=h(utc_to_cn($warn['latest_at']))?></td></tr>
         <?php endforeach ?>
       </tbody></table></div>
-      <p class="footnote">仅提醒，不会自动封禁客户；记录换机数量，不保存被替换电脑 ID、Token 或网络地址。</p></div>
+      <p class="footnote">仅提醒，不自动封禁；不保存被替换设备 ID、Token 或网络地址。</p></div>
     <?php endif ?>
     <?php endif ?>
     <?php if($tab==='mobiles'): ?>

@@ -771,7 +771,7 @@ function phonehub_performance_view(): void {
     </div>
     <div class="card"><div class="card-head"><h2>登录与授权接口性能</h2><span class="count">最近 7 天，最多 3000 条</span></div>
       <details class="help-details" data-refresh-key="perf-help"><summary>采样说明</summary><p class="muted">PHP-FPM 环境变量 <code>PHONEHUB_PERF_SAMPLE_PERCENT=10</code> 启用采样；默认关闭。后台不修改配置。SQL 次数和数据库耗时仅统计受计时的查询，不含所有数据库调用。</p></details>
-      <?php if(!$sampleCount): ?><p class="footnote">尚无采样数据。启用采样后登录或请求授权接口，即可显示 P50/P95 与数据库耗时。</p><?php endif ?>
+      <?php if(!$sampleCount): ?><p class="footnote">暂无采样数据</p><?php endif ?>
       <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>接口</th><th>采样数</th><th>4xx/5xx</th><th>PHP P50</th><th>PHP P95</th><th>数据库 P95</th><th>平均 SQL 次数</th></tr></thead><tbody>
         <?php foreach($stats as $action=>$entry): ?>
         <tr><td><?=h($action)?></td><td><?=(int)$entry['count']?></td><td><?=(int)$entry['failed']?></td>
@@ -874,7 +874,7 @@ function feature_view(string $view): void {
         ?>
         <section class="card" id="bulk-job-history">
           <div class="card-head"><h2>分批任务</h2><span class="count">最近 12 条</span></div>
-          <p class="footnote">超过 100 人时分批处理（每批最多 40 人）。关闭页面后可手动继续，取消不会撤销已完成的修改。</p>
+          <p class="footnote">超过 100 人分批处理，可暂停继续；取消不撤销已完成修改。</p>
           <details class="help-details" data-refresh-key="bulk-recovery-help"><summary>恢复与冲突规则</summary><p>同一分组只能运行一个任务；冲突客户会跳过，需重新预览。已完成批次不会重复执行，也不会因取消而自动回滚。</p></details>
           <p id="bulk-job-live" class="muted" role="status" aria-live="polite"></p>
           <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>任务 / 分组</th><th>创建人</th><th>处理进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
@@ -900,7 +900,7 @@ function feature_view(string $view): void {
     } elseif ($view==='devices') {
         if (!function_exists('device_admin_view')) {
             ?><div class="card"><h2>设备管理模块尚未补齐</h2>
-            <p class="muted">缺少 app/devices.php 或 app/device_admin.php。旧版升级器未包含新模块时会出现这种情况。请进入「系统更新」检查并补齐缺失模块，不要清空客户数据。</p>
+            <p class="muted">设备模块缺失，请在「系统维护」补齐文件，不要清空客户数据。</p>
             <a class="btn primary" href="?view=update">前往系统更新</a></div><?php
         } else {
             device_admin_view();
