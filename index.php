@@ -293,8 +293,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($action==='update_apply') require_owner();
             else require_global_admin();
             require __DIR__.'/app/updater.php';
-            if ($action==='update_check') json_response(['ok'=>true]+check_update());
-            if ($action==='update_diagnostics') json_response(['ok'=>true]+update_diagnostics());
+            if ($action==='update_check' || $action==='update_diagnostics') {
+                // Authentication and CSRF have already been verified. These
+                // read-only operations never mutate the session; release the
+                // session lock before contacting the mirror or running checks.
+                if (session_status()===PHP_SESSION_ACTIVE && !session_write_close())
+                    throw new RuntimeException('无法释放登录会话，请重试');
+                json_response(['ok'=>true]+($action==='update_check'?check_update():update_diagnostics()));
+            }
             $result=apply_update();
             audit('system_update',(string)($result['version'] ?? ''));
             json_response(['ok'=>true]+$result);
@@ -603,12 +609,12 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <?php if(phonehub_role_can_action($adminRole,'account_delete')): ?><button class="small-link danger-action" data-action="delete-account" data-id="<?=(int)$a['id']?>" data-label="<?=h($a['username'])?>">删除</button><?php endif ?>
 <?php if(in_array($adminRole,['owner','global'],true)): ?><a class="small-link" href="<?=h('index.php?'.http_build_query(['view'=>'account_history','user_id'=>(int)$a['id']]))?>">变更明细</a><?php endif ?>
 </div></details></td><?php endif ?></tr><?php endforeach ?>
-<?php if (!$accounts): ?><tr><td colspan="<?=(phonehub_role_can_action($adminRole,'account_save')?10:9)+($canBulk?1:0)?>" class="empty-result">没有符合条件的客户，请调整筛选条件。</td></tr><?php endif ?>
+<?php if (!$accounts): ?><tr><td colspan="<?=(phonehub_role_can_action($adminRole,'account_save')?10:9)+($canBulk?1:0)?>" class="empty-result">没有符合条件的客户</td></tr><?php endif ?>
 </tbody></table></div>
 <?php phonehub_admin_pagination($accountPage,$accountPages,$accountPageLink,'客户列表分页',caption:"第 $accountPage 页 / 共 $accountPages 页 · 每页 30 位"); ?></div>
 <?php elseif($view==='groups'): ?>
 <div class="page-title"><div><h1>客户分组</h1></div><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="btn primary" href="#group-bulk">批量配置授权</a><?php endif ?></div><?php if(phonehub_role_can_action($adminRole,'group_create')): ?><div class="card"><form class="inline-form" data-ajax="group_create"><input type="hidden" name="action" value="group_create"><input name="name" aria-label="新建分组名称" placeholder="新建分组名称" maxlength="100" required><button class="btn primary">创建分组</button></form></div><?php endif ?>
-<div class="card" id="group-list"><div class="card-head"><h2>已创建分组</h2></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
+<div class="card" id="group-list"><div class="card-head"><h2>分组列表</h2></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
 <?php if(phonehub_role_can_view($adminRole,'group_bulk')): require_once __DIR__.'/app/features.php'; feature_view('group_bulk'); endif; ?>
 <?php elseif($view==='plans'): require_once __DIR__.'/app/features.php'; plan_admin_view(); ?>
 <?php elseif($view==='packages'): require_once __DIR__.'/app/release_admin.php'; ?>
@@ -617,8 +623,9 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <?php elseif($view==='update'): ?>
 <div class="page-title"><div><h1>系统维护</h1></div></div>
 <nav class="update-actions maintenance-nav" aria-label="系统维护导航"><a class="btn" href="?view=performance">接口性能</a><a class="btn" href="?view=audit">操作记录</a><?php if($adminRole==='owner'): ?><a class="btn" href="#maintenance-backup">备份密钥</a><?php endif ?></nav>
-<div class="card update-card" id="maintenance-update"><h2>当前版本 v<?=h(app_version())?></h2>
-<div class="update-actions"><button class="btn" data-action="check-update">检查更新</button><button class="btn" data-action="diagnose-update">运行环境自检</button><?php if($adminRole==='owner'): ?><button class="btn primary" id="apply-update" data-action="apply-update" disabled>下载并安装更新</button><?php endif ?></div><p id="update-status" class="update-status" role="status" aria-live="polite">正在等待检查…</p><div id="update-diagnostics" class="update-status" role="status" aria-live="polite"></div></div>
+<div class="card update-card" id="maintenance-update">
+<div class="card-head"><h2>当前版本 v<?=h(app_version())?></h2><div class="maintenance-actions"><button class="btn primary" data-action="check-update">检查更新</button><button class="btn" data-action="diagnose-update">运行环境自检</button><?php if($adminRole==='owner'): ?><button class="btn" id="apply-update" data-action="apply-update" disabled hidden>安装更新</button><?php endif ?></div></div>
+<p id="update-status" class="update-status" role="status" aria-live="polite">尚未检查</p><div id="update-diagnostics" class="update-status" role="status" aria-live="polite"></div></div>
 <?php
 $signingModuleReady=is_file(__DIR__.'/app/signing_admin.php');
 if ($signingModuleReady) {
@@ -630,28 +637,29 @@ if ($signingModuleReady) {
 ?>
 <?php if (!$signingModuleReady): ?>
 <div class="card"><h2>更新模块尚未补齐</h2>
-<p class="muted">当前程序缺少 app/signing_admin.php。此前版本的更新清单可能未包含新增模块。请先在上方点击「检查更新」，再执行「补齐缺失模块」。该操作不会清空客户数据或 storage。</p>
+<p class="muted">缺少签名模块。检查更新后补齐缺失文件，保留数据与配置。</p>
 </div>
 <?php else: ?>
 <div class="card">
- <div class="card-head"><h2>Ed25519 签名密钥管理</h2><span class="pill <?=$signing['state']==='active'?'ok':'off'?>"><?=$signing['state']==='active'?'强制验签已启用':($signing['state']==='pending'?'等待发布签名':'尚未初始化')?></span></div>
- <details class="help-details" data-refresh-key="signing-help"><summary>签名密钥说明</summary><p>首次初始化需使用 GitHub 一次性 Token。系统生成 Ed25519 签名密钥并配置 GitHub Actions；服务器只保留固定公钥。不要向他人提供 Token 或私钥。</p></details>
- <?php if(isset($signing['fingerprint'])): ?><p class="muted">公钥 SHA-256 指纹：<code><?=h($signing['fingerprint'])?></code></p><?php endif ?>
+ <div class="card-head"><h2>更新签名</h2><span class="pill <?=$signing['state']==='active'?'ok':'off'?>"><?=$signing['state']==='active'?'强制验签已启用':($signing['state']==='pending'?'等待发布签名':'尚未初始化')?></span></div>
+ <details class="help-details" data-refresh-key="signing-help"><summary>签名信息</summary>
+ <?php if(isset($signing['fingerprint'])): ?><p>SHA-256：<code><?=h($signing['fingerprint'])?></code></p><?php endif ?>
+ <p>首次配置需一次性 GitHub Token；服务器仅保留固定公钥。不要共享 Token 或私钥。</p></details>
  <?php if($adminRole!=='owner'): ?>
- <p class="muted">安装更新和管理签名密钥仅限主账号。</p>
+ <span class="muted">仅主账号可修改</span>
  <?php elseif($signing['state']==='unconfigured'): ?>
  <form data-ajax="signing_generate"><input type="hidden" name="action" value="signing_generate">
   <div class="field"><label>GitHub 临时访问 Token（须有 popowk/data 仓库 Actions Secrets 写入权限）</label><input type="password" name="github_token" autocomplete="off" required placeholder="只用于本次安全配置，不保存"></div>
-  <p class="footnote">初始化后由 GitHub Actions 自动签名。镜像签名尚未发布时不会启用固定公钥，避免锁死现有更新通道。</p>
+  <p class="footnote">镜像验签成功后才启用固定公钥。</p>
   <button class="btn primary" type="submit">生成密钥并自动配置签名</button>
  </form>
  <?php elseif($signing['state']==='pending'): ?>
  <div class="update-actions"><button class="btn primary" data-action="signing-activate">验证镜像并启用签名</button></div>
- <p class="muted">签名发布或镜像同步尚未完成时，验证会安全失败，可稍后重新点击；不会覆盖已有公钥。</p>
+ <p class="muted">镜像未同步时请稍后重试，不会覆盖已有公钥。</p>
  <?php endif ?>
  </div>
 <?php endif ?>
-<details class="help-details help-card" data-refresh-key="update-help"><summary>更新与回滚说明</summary><p>更新源：<code>https://git.wksite.cn/popowk/data</code></p><p>仅更新程序，保留数据与配置。安装前自动备份程序文件；校验或写入失败会报错，写入失败时尝试回滚。更新不删除客户、会话或数据库。</p></details>
+<details class="help-details help-card" data-refresh-key="update-help"><summary>更新与回滚说明</summary><p>仅更新程序，保留数据与配置；安装前备份，写入失败尝试回滚。</p><p>镜像：<code>https://git.wksite.cn/popowk/data</code></p></details>
 <?php
 require_once __DIR__.'/app/features.php';
 history_cleanup_admin_view();

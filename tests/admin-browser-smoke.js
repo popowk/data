@@ -253,12 +253,27 @@ async function main(){
     }
     assert.equal(await downloads.locator('details[data-refresh-key="download-api-help"] a').count(),2);
     // Update page itself is real; do not issue an install or probe production in browser test.
-    await page.route('**/index.php',route=>{
-      if(route.request().method()==='POST'&&(route.request().postData()||'').includes('update_check'))
-        return route.abort();
+    let updateRequests=0, heldCheck=null;
+    await page.route('**/index.php',async route=>{
+      if(route.request().method()==='POST'&&(route.request().postData()||'').includes('update_check')){
+        updateRequests++;heldCheck=route;return;
+      }
       return route.continue();
     });
     await goto('update');await noOverflow('maintenance');
+    assert.equal(updateRequests,0,'Entering maintenance must not contact update mirror');
+    assert.equal(await page.locator('#update-status').innerText(),'尚未检查');
+    await page.locator('[data-action="check-update"]').click();
+    await page.waitForFunction(()=>document.querySelector('[data-action="check-update"]').disabled);
+    for(let i=0;i<30&&!heldCheck;i++)await wait(50);
+    assert.equal(updateRequests,1);
+    assert.equal(await page.locator('#update-status').innerText(),'正在从国内镜像获取版本信息…');
+    await mainNav.locator('a[href="?view=accounts"]').click();
+    await page.waitForURL('**/index.php?view=accounts');
+    await page.locator('#content').waitFor();
+    if(heldCheck)await heldCheck.abort().catch(()=>{});
+    await goto('update');
+    assert.equal(updateRequests,1,'Returning to maintenance must not restart a check');
     const region=page.locator('.table-scroll[tabindex="0"]').first();
     if(await region.count()){await region.focus();assert.equal(await region.evaluate(el=>document.activeElement===el),true);}
     await theme.selectOption('dark');
@@ -280,7 +295,7 @@ async function main(){
     });
     assert.equal(controlSizes.height,40);
     for(const key of ['select','input','button'])assert.ok(Math.abs(controlSizes[key]-controlSizes.height)<=1,key+' height '+controlSizes[key]);
-    assert.equal(controlSizes.padding,18);
+    assert.equal(controlSizes.padding,16);
     await theme.selectOption('light');assert.equal(await scheme(),'light');
     await noOverflow('desktop light');
     // Render production maintenance markup with inert fixtures: no GitHub

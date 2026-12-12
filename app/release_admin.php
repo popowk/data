@@ -951,7 +951,6 @@ function gh_maint_render(bool $configured,array $job): void {
           </dl>
         </section>
       <?php endif ?>
-      <?php if($state==='pending'): ?><p class="maintenance-note">任务尚未结束，刷新状态查看结果。</p><?php endif ?>
       <?php if(!empty($job['report_error'])): ?><p class="maintenance-warning" role="status"><?=h($job['report_error'])?></p><?php endif ?>
       <?php if($state==='failed'&&is_array($receipt)): ?><p class="maintenance-warning" role="status">仅统计已确认的删除，重新预览核对剩余资源。</p><?php endif ?>
       <?php if(!empty($report['blockers'])): ?>

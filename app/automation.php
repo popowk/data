@@ -464,7 +464,7 @@ function automation_admin_view(): void {
     ?>
     <section class="card" id="automation-tokens"><div class="card-head"><h2>AI / CI 专用发布令牌</h2><span class="count"><?=$tokenActive?> 个有效</span></div>
       <?php if($canOperate): ?><details class="help-details" data-refresh-key="token-create-<?=$tokenActive===0?'empty':'active'?>" <?=$tokenActive===0?'open':''?>><summary>生成发布令牌</summary>
-      <p class="muted">令牌仅显示一次，正式版发布需主账号审批。</p>
+      <p class="muted">令牌仅显示一次；正式版需主账号审批。</p>
       <form data-ajax="automation_token_create">
         <div class="form-grid">
           <div class="field"><label>令牌名称</label><input name="label" required maxlength="64" placeholder="CI beta 发布机器人"></div>
