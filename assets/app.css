@@ -307,7 +307,7 @@ td.actions{vertical-align:middle}
 .account-filter-extra:not([open]){border-top:0;padding-top:0}
 #customer-list tbody tr:has(input[form="customer-bulk-form"]:checked){background:var(--selected)}
 #customer-list .row-actions{min-width:max-content}
-#customer-list td:nth-child(2) b{display:inline-block;max-width:230px;overflow-wrap:anywhere;white-space:normal}
+#customer-list .customer-name b{display:inline-block;max-width:230px;overflow-wrap:anywhere;white-space:normal}
 #customer-list td.actions{white-space:nowrap}
 #customer-list .account-more-actions{min-width:76px}
 .history-help{border-top:0;margin:0 0 8px;padding:0}
