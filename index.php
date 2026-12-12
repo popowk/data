@@ -553,7 +553,7 @@ $activeNav=match($view) {
 </div><div class="editor-actions"><button class="btn primary">保存授权</button></div></form></div>
 <?php endif ?>
 <div class="card account-filter-card">
-<form method="get" action="index.php" class="account-filter-form" aria-label="筛选客户">
+<form method="get" action="index.php" class="account-filter-form" aria-label="筛选客户" data-preserve-customer-filters>
 <input type="hidden" name="view" value="accounts">
 <div class="field"><label for="account-filter-q">客户账号</label><input id="account-filter-q" name="q" maxlength="64" value="<?=h($accountFilters['q'])?>" placeholder="按账号搜索"></div>
 <div class="field"><label for="account-filter-group">分组</label><select id="account-filter-group" name="group">
@@ -582,6 +582,7 @@ $activeNav=match($view) {
 <?php foreach($accountPlanTemplates as $code=>$p): ?><option value="<?=h($code)?>" <?=$accountFilters['plan']===$code?'selected':''?>><?=h($p['label'])?><?=$p['enabled']?'':'（已停用）'?></option><?php endforeach ?>
 </select></div>
 </div></details>
+<small class="filter-draft" data-filter-draft role="status" hidden>筛选条件已修改，点击查询生效</small>
 </form></div>
 <?php
 $accountPageLink=static function(int $page) use($accountFilters): string {
