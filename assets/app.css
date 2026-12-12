@@ -333,3 +333,15 @@ td.actions{vertical-align:middle}
   .device-summary-card{padding:8px;min-width:0;overflow-wrap:anywhere}
   .device-summary-card strong{font-size:20px}
 }
+
+/* Lightweight section shortcuts leave primary controls in their own cards. */
+.section-links{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:13px}
+.section-links a{color:var(--blue);display:inline-flex;align-items:center;min-height:28px}
+.section-links a:hover{text-decoration:underline;text-underline-offset:3px}
+#release-history,#legacy-operation-packages,#automation-release-tasks,#maintenance-backup{scroll-margin-top:12px}
+#release-cleanup:not([open]),#download-settings:not([open]){padding-block:8px}
+#release-cleanup>summary,#download-settings>summary{padding-block:2px}
+#download-settings .settings-row .field{flex-basis:220px}
+.toast{padding:10px 14px;border-radius:var(--card-radius);font-size:13px;line-height:1.6;max-width:min(440px,calc(100vw - 24px))}
+.toast.error{border:1px solid var(--danger-text)}
+@media(max-width:640px){.section-links{width:100%;gap:4px 12px}.section-links a{min-height:32px}.toast{max-width:none}}
