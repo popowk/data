@@ -165,7 +165,7 @@ input[readonly]{background:var(--disabled-bg);color:var(--disabled-text)}
 .field textarea{resize:vertical;line-height:1.6;min-width:0}
 @media(max-width:640px){.page-title h1:last-child{margin-bottom:0}}
 
-.customer-bulk-form{margin:0 0 10px;max-width:none;flex-wrap:wrap;align-items:center}.account-more summary{cursor:pointer;color:var(--blue);font-size:12px}.account-more-actions{display:grid;gap:6px;margin-top:8px;justify-items:start}.account-more{min-width:45px}
+.customer-bulk-form{margin:0 0 10px;max-width:none;flex-wrap:wrap;align-items:center}.account-more summary{cursor:pointer;color:var(--blue);font-size:12px}.account-more-actions{display:grid;gap:2px;margin-top:4px;justify-items:start}.account-more{min-width:45px}
 
 /* Shared narrow-screen and keyboard controls. Keep tables scrollable rather than clipping controls. */
 :where(button,a,input,select,textarea,summary):focus-visible{outline:2px solid var(--blue);outline-offset:3px}.inline-form{align-items:center;flex-wrap:wrap}.inline-form input:not([type=hidden]){min-width:0}.card-head,.page-title{flex-wrap:wrap;gap:8px}.field,.form-grid>*{min-width:0}.account-more summary{min-height:32px;display:list-item;line-height:32px}.account-more-actions .small-link{min-height:30px;display:inline-flex;align-items:center}.secret-dialog{max-height:calc(100dvh - 40px);overflow:auto}.toast{overflow-wrap:anywhere}.table-scroll:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}@media(max-width:640px){.inline-form{max-width:100%}.inline-form input:not([type=hidden]),.inline-form select{flex:1 1 100%;min-width:0!important;max-width:100%}.inline-form .btn{flex:1 1 auto}.page-title,.card-head{align-items:flex-start}.update-actions{margin:10px 0}.toast{right:12px;left:12px;bottom:12px;max-width:none}.topbar{height:auto;min-height:60px;gap:8px;flex-wrap:wrap;padding-block:8px}.top-right{flex-wrap:wrap}.auth-body{padding:15px}}
@@ -207,8 +207,7 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 .maintenance-metrics div{min-width:0}
 .maintenance-metrics dt{color:var(--muted);font-size:12px;line-height:1.5}
 .maintenance-metrics dd{margin:4px 0 0;color:var(--strong);font-size:22px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.maintenance-warning{font-size:13px;line-height:1.6;margin:10px 0 0;overflow-wrap:anywhere}
-.maintenance-warning{color:var(--danger-text);background:var(--danger-bg);padding:10px 12px;border-radius:var(--control-radius)}
+.maintenance-warning{font-size:13px;line-height:1.6;margin:10px 0 0;overflow-wrap:anywhere;color:var(--danger-text);background:var(--danger-bg);padding:8px 10px;border-radius:var(--control-radius)}
 .maintenance-warning p{margin:4px 0}
 .maintenance-state .pill.danger{background:var(--danger-bg);color:var(--danger-text)}
 .maintenance-danger{color:var(--danger-text);border-color:var(--danger-text)}
@@ -223,7 +222,6 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 
 /* Keep hidden action controls out of flex layouts, even when .btn defines display. */
 .btn[hidden]{display:none}
-.maintenance-nav{margin:0 0 var(--section-gap)}
 #update-diagnostics{white-space:pre-wrap}
 #maintenance-update .card-head{margin-bottom:0}
 
@@ -260,7 +258,6 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 .account-pagination{padding:12px 0 0}
 .device-pager{margin:10px 0 4px}
 .account-more summary{min-height:28px;line-height:28px}
-.account-more-actions{gap:2px;margin-top:4px}
 .account-more-actions .small-link{min-height:26px}
 td.actions{vertical-align:middle}
 .table-scroll tbody tr:hover{background:var(--hover)}
@@ -275,7 +272,6 @@ td.actions{vertical-align:middle}
 .maintenance-result{padding:10px}
 .maintenance-metrics{margin-top:8px;gap:8px}
 .maintenance-metrics dd{font-size:20px}
-.maintenance-warning{padding:8px 10px}
 .download-settings-secondary{margin-top:10px;padding-top:10px}
 #legacy-operation-packages .package-subsection-head{margin:16px 0 10px}
 #legacy-operation-packages .package-history-head{padding-top:12px}
@@ -345,3 +341,10 @@ td.actions{vertical-align:middle}
 .toast{padding:10px 14px;border-radius:var(--card-radius);font-size:13px;line-height:1.6;max-width:min(440px,calc(100vw - 24px))}
 .toast.error{border:1px solid var(--danger-text)}
 @media(max-width:640px){.section-links{width:100%;gap:4px 12px}.section-links a{min-height:32px}.toast{max-width:none}}
+
+/* A pending action remains visibly distinct from an unavailable/disabled one.
+   Keep the button label and width unchanged, including compact table actions. */
+button[aria-busy="true"]{cursor:progress;opacity:.85;position:relative}
+button[aria-busy="true"]::after{content:"";position:absolute;left:15%;right:15%;bottom:1px;height:2px;border-radius:2px;background:currentColor;animation:action-busy 1s ease-in-out infinite;pointer-events:none}
+@keyframes action-busy{0%,100%{opacity:.25;transform:scaleX(.45)}50%{opacity:.85;transform:scaleX(1)}}
+@media(prefers-reduced-motion:reduce){button[aria-busy="true"]::after{animation:none;opacity:.7}}

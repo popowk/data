@@ -289,12 +289,14 @@ async function main(){
     for(let i=0;i<30&&!heldCheck;i++)await wait(50);
     assert.equal(updateRequests,1);
     assert.equal(await page.locator('#update-status').innerText(),'正在从国内镜像获取版本信息…');
+    assert.equal(await page.locator('[data-action="check-update"]').getAttribute('aria-busy'),'true');
     await mainNav.locator('a[href="?view=accounts"]').click();
     await page.waitForURL('**/index.php?view=accounts');
     await page.locator('#content').waitFor();
     if(heldCheck)await heldCheck.abort().catch(()=>{});
     await goto('update');
     assert.equal(updateRequests,1,'Returning to maintenance must not restart a check');
+    assert.equal(await page.locator('[data-action="check-update"]').getAttribute('aria-busy'),null);
     const region=page.locator('.table-scroll[tabindex="0"]').first();
     if(await region.count()){await region.focus();assert.equal(await region.evaluate(el=>document.activeElement===el),true);}
     await theme.selectOption('dark');
