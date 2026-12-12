@@ -28,6 +28,12 @@
   let updateAvailable = false;
   let updateCheckRunning=false;
   const submittingForms=new WeakSet();
+  function setActionBusy(button,busy){
+    if(!button)return;
+    button.disabled=busy;
+    if(busy)button.setAttribute?.('aria-busy','true');
+    else button.removeAttribute?.('aria-busy');
+  }
   function showSecret({titleText,description,value,copyLabel,closeLabel,copiedMessage,copyError}) {
     const previousFocus=document.activeElement;
     const overlay=document.createElement('div');overlay.className='secret-overlay';
@@ -77,7 +83,7 @@
     const el = $('#toast');
     if (!el) { const hint=$('#message'); if (hint) {hint.textContent=message;hint.classList.toggle('alert',error);} return; }
     el.textContent = message; el.classList.toggle('error', error); el.classList.add('show');
-    clearTimeout(el._hide); el._hide=setTimeout(()=>el.classList.remove('show'),3800);
+    clearTimeout(el._hide); el._hide=setTimeout(()=>el.classList.remove('show'),error?8000:3800);
   }
   async function request(action, fields={}) {
     const body = fields instanceof FormData ? fields : new FormData();
@@ -101,6 +107,22 @@
       if(states.has(el.dataset.refreshKey))el.open=states.get(el.dataset.refreshKey);
     });
   }
+  // Restore keyboard focus only to stable action controls, never to credential
+  // fields or a newly rendered input with a different customer identity.
+  function refreshFocusTarget(current,updated,active){
+    if(!active || !current.contains?.(active))return null;
+    if(active.matches?.('summary')){
+      const key=active.parentElement?.dataset.refreshKey;
+      if(!key)return null;
+      const matches=[...updated.querySelectorAll('details[data-refresh-key]')].filter(el=>el.dataset.refreshKey===key);
+      return matches.length===1?matches[0].querySelector(':scope > summary'):null;
+    }
+    if(!active.matches?.('button[data-action]'))return null;
+    const action=active.dataset.action,id=active.dataset.id||'',job=active.dataset.jobId||'';
+    const matches=[...updated.querySelectorAll('button[data-action]')].filter(el=>
+      el.dataset.action===action&&(el.dataset.id||'')===id&&(el.dataset.jobId||'')===job);
+    return matches.length===1?matches[0]:null;
+  }
   let refreshQueue=Promise.resolve();
   function refreshContent() {
     // Serialize refreshes so overlapping saves cannot replace a detached root
@@ -114,6 +136,7 @@
       const updated=$('#content',doc);
       if(!updated || !root.isConnected)throw new Error('页面会话可能已失效');
       preserveDetails(root,updated);
+      const focusTarget=refreshFocusTarget(root,updated,document.activeElement);
       root.replaceWith(updated);
       // Refreshing maintenance replaces the verification controls. Never carry
       // the old page's approval into a new set of controls.
@@ -123,9 +146,10 @@
         updateStatus.textContent='请重新检查更新';
         const apply=$('#apply-update'),check=$('[data-action="check-update"]');
         if(apply){apply.disabled=true;apply.hidden=true;}
-        if(check)check.disabled=updateCheckRunning;
+        setActionBusy(check,updateCheckRunning);
       }
       syncAccountSelection();
+      if(focusTarget && !focusTarget.disabled)focusTarget.focus({preventScroll:true});
       scheduleGithubPoll();
     });
     refreshQueue=refresh;
@@ -153,7 +177,7 @@
     stopGithubTimer();githubBusy=true;
     const trigger=$('[data-action="github-cleanup-status"]',task);
     const feedback=$('[data-github-poll-feedback]',task);
-    if(trigger)trigger.disabled=true;
+    if(trigger)setActionBusy(trigger,true);
     try{
       const result=await request('github_cleanup_status',{
         known_state:task.dataset.githubTaskState,known_run:task.dataset.githubTaskRun||'0'
@@ -178,7 +202,7 @@
       githubDelay=Math.min(30000,Math.max(15000,githubDelay*2));
     }finally{
       githubBusy=false;
-      if(trigger&&trigger.isConnected)trigger.disabled=false;
+      if(trigger&&trigger.isConnected)setActionBusy(trigger,false);
       scheduleGithubPoll();
     }
   }
@@ -249,7 +273,8 @@
     if(githubSave){githubBusy=true;stopGithubTimer();}
     submittingForms.add(form);
     const submit=event.submitter || $('button[type="submit"],button:not([type])',form);
-    if(submit)submit.disabled=true;
+    form.setAttribute('aria-busy','true');
+    setActionBusy(submit,true);
     try {
       const fields=new FormData(form);
       if(action==='account_bulk'){
@@ -339,9 +364,10 @@
     } catch(err){toast(err.message,true);}
     finally {
       submittingForms.delete(form);
+      form.removeAttribute('aria-busy');
+      setActionBusy(submit,false);
       if(githubSave){githubBusy=false;githubDelay=5000;scheduleGithubPoll();}
       if(action==='account_bulk')syncAccountSelection();
-      else if(submit)submit.disabled=false;
     }
   });
   function openPlanEditor(data) {
@@ -444,7 +470,7 @@
     const el=$('#update-status'),button=$('#apply-update'),check=$('[data-action="check-update"]');
     if(!el || updateCheckRunning)return;
     updateCheckRunning=true;
-    if(check)check.disabled=true;
+    setActionBusy(check,true);
     el.textContent='正在从国内镜像获取版本信息…';
     if(button){button.disabled=true;button.hidden=true;} updateAvailable=false;
     try {
@@ -468,7 +494,7 @@
     finally{
       updateCheckRunning=false;
       const currentCheck=$('[data-action="check-update"]');
-      if(currentCheck)currentCheck.disabled=false;
+      setActionBusy(currentCheck,false);
     }
   }
   document.addEventListener('click',async event=>{
@@ -491,31 +517,31 @@
         fields.plan_sha256=trigger.dataset.digest;fields.confirmed='1';
       }
       if(action==='github-cleanup-remove'&&!confirm('移除网站保存的 GitHub 授权？令牌本身需在 GitHub 撤销。'))return;
-      githubBusy=true;stopGithubTimer();trigger.disabled=true;
+      githubBusy=true;stopGithubTimer();setActionBusy(trigger,true);
       try{const result=await request(action.replaceAll('-','_'),fields);toast(result.message);}
       catch(err){toast(err.message,true);}
-      finally{await refreshAfterSuccess();githubBusy=false;githubDelay=5000;trigger.disabled=false;scheduleGithubPoll();}
+      finally{await refreshAfterSuccess();githubBusy=false;githubDelay=5000;setActionBusy(trigger,false);scheduleGithubPoll();}
       return;
     }
     if (action==='bulk-job-resume') {
       const jobId=Number(trigger.dataset.jobId);
       if(!Number.isSafeInteger(jobId)||jobId<1)return;
-      trigger.disabled=true;
+      setActionBusy(trigger,true);
       try{await continueBulkJob(jobId);}
       catch(error){toast('分批任务暂停，可稍后继续：'+error.message,true);await refreshAfterSuccess();}
-      finally{trigger.disabled=false;}
+      finally{setActionBusy(trigger,false);}
       return;
     }
     if (action==='bulk-job-cancel') {
       const jobId=Number(trigger.dataset.jobId);
       if(!Number.isSafeInteger(jobId)||jobId<1)return;
       if(!confirm('确认取消任务 #'+jobId+'？已完成的客户授权不会自动回滚，未处理客户保持原状态。'))return;
-      trigger.disabled=true;
+      setActionBusy(trigger,true);
       try{const result=await request('group_bulk_job_cancel',{job_id:String(jobId)});
         toast('任务已取消：已处理 '+result.processed+' 位客户，剩余 '+result.remaining+' 位未执行');
         await refreshAfterSuccess();
       }catch(err){toast(err.message,true);}
-      finally{trigger.disabled=false;}
+      finally{setActionBusy(trigger,false);}
       return;
     }
     if (action==='new-account'){openEditor(null);return;}
@@ -525,7 +551,7 @@
     if (action==='check-update'){await checkUpdate();return;}
     if (action==='diagnose-update'){
       const target=$('#update-diagnostics');
-      trigger.disabled=true;
+      setActionBusy(trigger,true);
       if(target) target.textContent='正在检查 PHP、数据库及程序目录…';
       try{
         const result=await request('update_diagnostics');
@@ -536,12 +562,12 @@
         if(target) target.textContent=lines.join('\n');
       }catch(err){
         if(target) target.textContent='运行环境自检失败：'+err.message;
-      }finally{trigger.disabled=false;}
+      }finally{setActionBusy(trigger,false);}
       return;
     }
     if (action==='apply-update'){
       if(!updateAvailable || !confirm(trigger.textContent==='恢复中断升级'?'确认恢复升级前的程序文件？':'更新将备份并替换管理后台代码，确认继续？'))return;
-      trigger.disabled=true;$('#update-status').textContent='正在下载、备份并安装更新…';
+      setActionBusy(trigger,true);$('#update-status').textContent='正在下载、备份并安装更新…';
       try{
         const result=await request('update_apply');
         if(result.cache_reset===false){
@@ -556,7 +582,7 @@
         toast(err.message,true);
         $('#update-status').textContent='更新失败：'+err.message;
       }
-      finally{trigger.disabled=false;}
+      finally{setActionBusy(trigger,false);}
       return;
     }
     if (action==='device-block') {
@@ -565,23 +591,23 @@
       if (reason===null) return;
       if (!reason.trim()) {toast('拉黑原因不能为空',true);return;}
       if (!confirm('确认拉黑该设备标识？匹配设备会立即失效。')) return;
-      trigger.disabled=true;
+      setActionBusy(trigger,true);
       try {
         const result=await request('device_blacklist_add',{id,kind,reason:reason.trim()});
         toast(result.message||'已拉黑');await refreshAfterSuccess();
       } catch(err) {toast(err.message,true);}
-      finally {trigger.disabled=false;}
+      finally {setActionBusy(trigger,false);}
       return;
     }
     if (action==='delete-announcement' || action==='delete-feedback') {
       const label=action==='delete-announcement'?'已停用公告':'反馈';
       if(!confirm('确认永久删除'+label+' #'+id+'？此操作不可撤销。'))return;
-      trigger.disabled=true;
+      setActionBusy(trigger,true);
       try{
         const result=await request(action==='delete-announcement'?'announcement_delete':'feedback_delete',{id,confirmed:'1'});
         toast(result.message||'记录已删除');await refreshAfterSuccess();
       }catch(err){toast(err.message,true);}
-      finally{trigger.disabled=false;}
+      finally{setActionBusy(trigger,false);}
       return;
     }
     if (action==='rename-group') {
@@ -590,12 +616,12 @@
       const trimmed=name.trim();
       if(!trimmed || Array.from(trimmed).length>100){toast('请输入 1–100 字的分组名称',true);return;}
       if(trimmed===trigger.dataset.label)return;
-      trigger.disabled=true;
+      setActionBusy(trigger,true);
       try {
         const result=await request('group_rename',{id,name:trimmed});
         toast(result.message||'分组名称已保存');await refreshAfterSuccess();
       }catch(err){toast(err.message,true);}
-      finally{trigger.disabled=false;}
+      finally{setActionBusy(trigger,false);}
       return;
     }
     if (action==='delete-account') {
@@ -604,24 +630,24 @@
       const typed=prompt('请输入完整客户账号确认删除：'+label,'');
       if(typed===null)return;
       if(typed!==label){toast('账号不一致，已取消删除',true);return;}
-      trigger.disabled=true;
+      setActionBusy(trigger,true);
       try {
         const result=await request('account_delete',{id,confirm_username:typed});
         toast(result.message||'客户已删除');await refreshAfterSuccess();
       }catch(err){toast(err.message,true);}
-      finally{trigger.disabled=false;}
+      finally{setActionBusy(trigger,false);}
       return;
     }
     if (action==='release-delete') {
       const label=trigger.dataset.label||'该旧版 core';
       if(!confirm('确认永久删除【'+label+'】？\n将删除版本记录及服务器中的旧 ZIP 文件，无法从后台恢复。仅可删除已停用且有更新版本仍启用的 core。'))return;
-      trigger.disabled=true;
+      setActionBusy(trigger,true);
       try {
         const result=await request('release_delete',{id});
         toast(result.message||'旧版已删除',!!result.file_cleanup_pending);
         await refreshAfterSuccess();
       }catch(err){toast(err.message,true);}
-      finally{trigger.disabled=false;}
+      finally{setActionBusy(trigger,false);}
       return;
     }
     const map={
@@ -656,7 +682,7 @@
       'automation-token-revoke':'确认撤销此发布令牌？使用它的自动化任务将无法继续认证。'
     };
     if(confirmNeeded && !confirm(confirmation[action]||'确定执行此操作吗？'))return;
-    trigger.disabled=true;
+    setActionBusy(trigger,true);
     try{
       const result=await request(operation,fields);
       if(operation==='logout'){location.href='index.php';return;}
@@ -666,7 +692,7 @@
       if(result.token)showAutomationToken(result.token,result.expires_at);
       await refreshAfterSuccess();
     }catch(err){toast(err.message,true);}
-    finally{trigger.disabled=false;}
+    finally{setActionBusy(trigger,false);}
   });
   document.addEventListener('click',event=>{
     const copy=event.target.closest('[data-device-copy]');
