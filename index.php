@@ -534,11 +534,11 @@ $activeNav=match($view) {
 <div class="card editor" id="account-editor" hidden><div class="card-head"><h2 id="editor-title">创建客户</h2><button class="text-button" data-action="close-editor">关闭</button></div>
 <form data-ajax="account_save"><input name="action" type="hidden" value="account_save"><input name="id" type="hidden" value="0">
 <div class="form-grid">
-<div class="field span2" id="opening-plan-field"><label for="opening-plan">客户套餐（创建后可修改）</label><select id="opening-plan" name="opening_plan" required><option value="">请选择客户套餐</option><?php foreach($accountPlanTemplates as $code=>$plan): ?><option value="<?=h($code)?>" data-pc="<?=(int)$plan['device_limit']?>" data-mobile="<?=(int)$plan['mobile_limit']?>" data-enabled="<?=(int)$plan['enabled']?>" <?=$plan['enabled']?'':'disabled'?>><?=h($plan['label'])?><?=$plan['enabled']?'':'（已停用）'?> · <?=(int)$plan['device_limit']?> 台电脑 / <?=(int)$plan['mobile_limit']?> 台手机</option><?php endforeach ?><option value="custom">自定义授权额度</option></select><span class="footnote">切换套餐将更新电脑与手机额度，其他权限不变。</span></div>
+<div class="field span2" id="opening-plan-field"><label for="opening-plan">客户套餐</label><select id="opening-plan" name="opening_plan" required><option value="">请选择客户套餐</option><?php foreach($accountPlanTemplates as $code=>$plan): ?><option value="<?=h($code)?>" data-pc="<?=(int)$plan['device_limit']?>" data-mobile="<?=(int)$plan['mobile_limit']?>" data-enabled="<?=(int)$plan['enabled']?>" <?=$plan['enabled']?'':'disabled'?>><?=h($plan['label'])?><?=$plan['enabled']?'':'（已停用）'?> · <?=(int)$plan['device_limit']?> 台电脑 / <?=(int)$plan['mobile_limit']?> 台手机</option><?php endforeach ?><option value="custom">自定义授权额度</option></select><span class="footnote">切换套餐将更新电脑与手机额度，其他权限不变。</span></div>
 <div class="field"><label for="account-username">客户账号</label><input id="account-username" name="username" required minlength="3" maxlength="64"></div>
-<div class="field" id="customer-create-password-field"><label for="customer-create-password">初始密码</label>
+<div class="field" id="customer-create-password-field"><label for="customer-create-password">初始密码（可选）</label>
 <input id="customer-create-password" name="password" type="password" autocomplete="new-password"
-  minlength="9" maxlength="128" placeholder="留空自动生成，或输入至少 9 位且不含中文的密码">
+  minlength="9" maxlength="128" placeholder="留空自动生成；自设至少 9 位">
 </div>
 <div class="field"><label for="account-group">客户分组</label><select id="account-group" name="group_id"><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select></div>
 <div class="field"><label for="account-license_until">到期时间（留空永久，北京时间）</label><input id="account-license_until" name="license_until" type="datetime-local" step="1"></div>
@@ -552,7 +552,7 @@ $activeNav=match($view) {
 <div class="field span2"><label for="account-notes">内部备注</label><input id="account-notes" name="notes" maxlength="500" placeholder="可填写客户联系方式、购买产品等"></div>
 </div><div class="editor-actions"><button class="btn primary">保存授权</button></div></form></div>
 <?php endif ?>
-<div class="card">
+<div class="card account-filter-card">
 <form method="get" action="index.php" class="account-filter-form" aria-label="筛选客户">
 <input type="hidden" name="view" value="accounts">
 <div class="field"><label for="account-filter-q">客户账号</label><input id="account-filter-q" name="q" maxlength="64" value="<?=h($accountFilters['q'])?>" placeholder="按账号搜索"></div>
@@ -563,6 +563,7 @@ $activeNav=match($view) {
 <div class="field"><label for="account-filter-status">状态</label><select id="account-filter-status" name="status">
 <?php foreach(['all'=>'全部状态','enabled'=>'已启用','disabled'=>'已停用'] as $value=>$label): ?><option value="<?=h($value)?>" <?=$accountFilters['status']===$value?'selected':''?>><?=h($label)?></option><?php endforeach ?>
 </select></div>
+<div class="account-filter-actions"><button class="btn primary" type="submit">查询</button><a class="btn" href="?view=accounts">重置</a></div>
 <?php $extraFilterCount=count(array_filter([$accountFilters['expiry'],$accountFilters['usage'],$accountFilters['activity'],$accountFilters['plan']],static fn($value)=>$value!=='all')); ?>
 <details class="account-filter-extra" data-refresh-key="account-filter-extra" <?=$extraFilterCount?'open':''?>>
 <summary>更多筛选<?php if($extraFilterCount): ?>（<?=$extraFilterCount?>）<?php endif ?></summary>
@@ -581,7 +582,6 @@ $activeNav=match($view) {
 <?php foreach($accountPlanTemplates as $code=>$p): ?><option value="<?=h($code)?>" <?=$accountFilters['plan']===$code?'selected':''?>><?=h($p['label'])?><?=$p['enabled']?'':'（已停用）'?></option><?php endforeach ?>
 </select></div>
 </div></details>
-<div class="account-filter-actions"><button class="btn primary" type="submit">查询</button><a class="btn" href="?view=accounts">重置</a></div>
 </form></div>
 <?php
 $accountPageLink=static function(int $page) use($accountFilters): string {
@@ -592,7 +592,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
       '', '&', PHP_QUERY_RFC3986);
 };
 ?>
-<div class="card"><div class="card-head"><h2>客户列表</h2><?php if(phonehub_role_can_view($adminRole,'account_history')): ?><a class="small-link" href="?view=account_history">已删除客户</a><?php endif ?><span class="count">共 <?=$accountTotal?> 位</span></div>
+<div class="card" id="customer-list"><div class="card-head"><h2>客户列表</h2><?php if(phonehub_role_can_view($adminRole,'account_history')): ?><a class="small-link" href="?view=account_history">已删除客户</a><?php endif ?><span class="count">共 <?=$accountTotal?> 位</span></div>
 <?php $canBulk=phonehub_role_can_action($adminRole,'account_bulk'); if($canBulk): ?>
 <form id="customer-bulk-form" class="inline-form customer-bulk-form" data-ajax="account_bulk">
 <input type="hidden" name="action" value="account_bulk">
@@ -602,13 +602,13 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-account-select-all aria-label="选择本页全部客户"></th><?php endif ?><th>客户账号</th><th>客户套餐</th><th>分组</th><th>电脑名额</th><th>手机额度</th><th>最后活跃（北京时间）</th><th>授权截止（北京时间）</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
 <?php foreach($accounts as $a): $payload=['id'=>(int)$a['id'],'username'=>$a['username'],'group_id'=>(int)$a['group_id'],'device_limit'=>(int)$a['device_limit'],'mobile_limit'=>(int)$a['mobile_limit'],'opening_plan_code'=>$a['opening_plan_code']??null,'license_until'=>utc_to_input($a['license_until']),'entitlements'=>json_decode((string)$a['entitlements'],true)?:[],'notes'=>$a['notes'],'enabled'=>(bool)$a['enabled'],'ai_enabled'=>(bool)$a['ai_enabled'],'allow_client_ai_key'=>(bool)$a['allow_client_ai_key'],'ai_daily_limit'=>(int)$a['ai_daily_limit']]; ?>
 <tr><?php if($canBulk): ?><td><input type="checkbox" form="customer-bulk-form" name="ids[]" value="<?=(int)$a['id']?>" data-customer-name="<?=h($a['username'])?>" aria-label="选择 <?=h($a['username'])?>"></td><?php endif ?><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><?=h(implode('、',array_map(static fn($x)=>phonehub_admin_entitlement_labels()[$x]??$x,$payload['entitlements'])))?></td>
-<td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><td class="actions">
+<td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><td class="actions"><div class="row-actions">
 <button class="small-link" data-edit="<?=h(json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP|JSON_HEX_TAG))?>">编辑</button>
 <details class="account-more" data-refresh-key="account-more-<?=(int)$a['id']?>"><summary>更多</summary><div class="account-more-actions"><button class="small-link" data-action="reset-account-password" data-id="<?=(int)$a['id']?>">重置密码</button>
 <button class="small-link" data-action="revoke-account" data-id="<?=(int)$a['id']?>">踢下线</button>
 <?php if(phonehub_role_can_action($adminRole,'account_delete')): ?><button class="small-link danger-action" data-action="delete-account" data-id="<?=(int)$a['id']?>" data-label="<?=h($a['username'])?>">删除</button><?php endif ?>
 <?php if(in_array($adminRole,['owner','global'],true)): ?><a class="small-link" href="<?=h('index.php?'.http_build_query(['view'=>'account_history','user_id'=>(int)$a['id']]))?>">变更明细</a><?php endif ?>
-</div></details></td><?php endif ?></tr><?php endforeach ?>
+</div></details></div></td><?php endif ?></tr><?php endforeach ?>
 <?php if (!$accounts): ?><tr><td colspan="<?=(phonehub_role_can_action($adminRole,'account_save')?10:9)+($canBulk?1:0)?>" class="empty-result">没有符合条件的客户</td></tr><?php endif ?>
 </tbody></table></div>
 <?php phonehub_admin_pagination($accountPage,$accountPages,$accountPageLink,'客户列表分页',caption:"第 $accountPage 页 / 共 $accountPages 页 · 每页 30 位"); ?></div>
@@ -707,7 +707,7 @@ $historyLabels=phonehub_account_history_fields();
   <h1>客户授权变更明细</h1>
   <p><?=h($historyUser['username'])?><?=$historyUser['deleted']?'（已删除）':''?> · 客户 ID #<?=(int)$historyUserId?> · 每页最多 25 条事件</p>
 </div><div class="editor-actions"><a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>'account_history','user_id'=>$historyUserId,'export'=>'csv']))?>">导出 CSV</a><a class="btn" href="index.php?view=accounts">返回客户列表</a></div></div>
-<div class="card"><p class="muted">记录 v0.5.32 及之后的授权变更；密码、密钥和备注内容不会保存。</p>
+<div class="card"><details class="help-details history-help" data-refresh-key="account-history-help"><summary>记录范围</summary><p>记录 v0.5.32 及之后的授权变更；密码、密钥和备注内容不会保存。</p></details>
   <?php if(!$historyEvents): ?><p class="footnote">暂无可查询的授权变更记录。</p><?php endif ?>
   <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table class="account-history-table"><thead>
   <tr><th>时间（北京时间）/ 操作者</th><th>变更字段</th><th>修改前</th><th>修改后</th></tr>
