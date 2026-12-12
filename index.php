@@ -430,18 +430,27 @@ $accountFields="SELECT u.id,u.username,u.enabled,u.device_limit,u.license_until,
     (SELECT COUNT(*) FROM phonehub_mobile_devices d
       WHERE d.user_id=u.id AND d.enabled=1) AS active_mobiles";
 if ($view==='dashboard') {
-    // All customer-only counters share one aggregate scan and UTC snapshot.
+    // Customer, expiry, activity and quota counters share one user scan and UTC snapshot.
     $dashboardSummary=sql("SELECT COUNT(*) AS total,
-       COALESCE(SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END),0) AS enabled,
-       COALESCE(SUM(CASE WHEN enabled=1 AND license_until>=UTC_TIMESTAMP()
-         AND license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS due7,
-       COALESCE(SUM(CASE WHEN enabled=1 AND license_until>=UTC_TIMESTAMP()
-         AND license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS due30,
-       COALESCE(SUM(CASE WHEN enabled=1 AND license_until<UTC_TIMESTAMP() THEN 1 ELSE 0 END),0) AS expired,
-       COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS active7,
-       COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at IS NOT NULL AND last_active_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS inactive30,
-       COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at IS NULL THEN 1 ELSE 0 END),0) AS never_active
-       FROM phonehub_users")->fetch();
+       COALESCE(SUM(CASE WHEN u.enabled=1 THEN 1 ELSE 0 END),0) AS enabled,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.license_until>=UTC_TIMESTAMP()
+         AND u.license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS due7,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.license_until>=UTC_TIMESTAMP()
+         AND u.license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS due30,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.license_until<UTC_TIMESTAMP() THEN 1 ELSE 0 END),0) AS expired,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.last_active_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS active7,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.last_active_at IS NOT NULL AND u.last_active_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS inactive30,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.last_active_at IS NULL THEN 1 ELSE 0 END),0) AS never_active,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
+         AND u.device_limit>0 AND COALESCE(s.used_pc,0)*5>=u.device_limit*4 THEN 1 ELSE 0 END),0) AS pc80,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
+         AND m.mobile_limit>0 AND COALESCE(d.used_mobile,0)*5>=m.mobile_limit*4 THEN 1 ELSE 0 END),0) AS mobile80
+       FROM phonehub_users u
+       LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
+       LEFT JOIN (SELECT user_id,COUNT(DISTINCT device_id) AS used_pc FROM phonehub_sessions
+         WHERE expires_at>UTC_TIMESTAMP() GROUP BY user_id) s ON s.user_id=u.id
+       LEFT JOIN (SELECT user_id,COUNT(*) AS used_mobile FROM phonehub_mobile_devices
+         WHERE enabled=1 GROUP BY user_id) d ON d.user_id=u.id")->fetch();
     $total=(int)$dashboardSummary['total'];
     $enabled=(int)$dashboardSummary['enabled'];
     $expiryAlerts=$activitySummary=$dashboardSummary;
@@ -453,17 +462,7 @@ if ($view==='dashboard') {
           WHERE s.user_id=u.id AND s.expires_at>UTC_TIMESTAMP()) AS active_devices";
     $accounts=$total>0?sql($dashboardFields.' FROM '.phonehub_admin_page_ids('u.id',' FROM phonehub_users u',8,0).
         ' JOIN phonehub_users u ON u.id=page_ids.page_id LEFT JOIN phonehub_user_meta m ON m.user_id=u.id LEFT JOIN phonehub_groups g ON g.id=m.group_id ORDER BY u.id DESC')->fetchAll():[];
-    $quotaAlerts=sql("SELECT
-       COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
-         AND u.device_limit>0 AND COALESCE(s.used_pc,0)*5>=u.device_limit*4 THEN 1 ELSE 0 END),0) AS pc80,
-       COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
-         AND m.mobile_limit>0 AND COALESCE(d.used_mobile,0)*5>=m.mobile_limit*4 THEN 1 ELSE 0 END),0) AS mobile80
-       FROM phonehub_users u
-       LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
-       LEFT JOIN (SELECT user_id,COUNT(DISTINCT device_id) AS used_pc FROM phonehub_sessions
-         WHERE expires_at>UTC_TIMESTAMP() GROUP BY user_id) s ON s.user_id=u.id
-       LEFT JOIN (SELECT user_id,COUNT(*) AS used_mobile FROM phonehub_mobile_devices
-         WHERE enabled=1 GROUP BY user_id) d ON d.user_id=u.id")->fetch();
+    $quotaAlerts=$dashboardSummary;
 }
 if ($view==='accounts') {
     $accountFilters=phonehub_account_filters($_GET);
