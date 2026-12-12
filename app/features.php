@@ -1158,18 +1158,18 @@ function plan_admin_view(): void {
       </form>
     </div>
     <div class="card"><div class="card-head"><h2>开户套餐</h2><span class="count"><?=count($plans)?> 个</span></div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>名称</th><th>模板电脑</th><th>模板手机</th><th>已开户客户</th><th>历史客户当前总额度</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>套餐</th><th>模板额度<br><span class="table-column-note">电脑 / 手机</span></th><th>开户客户</th><th>实际总额度<br><span class="table-column-note">电脑 / 手机</span></th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
       <?php foreach($plans as $p):
         $edit=['id'=>(int)$p['id'],'name'=>$p['name'],'device_limit'=>(int)$p['device_limit'],
            'mobile_limit'=>(int)$p['mobile_limit'],'sort_order'=>(int)$p['sort_order']];
       ?>
         <tr><td><b><?=h($p['name'])?></b><small class="device-subline"><?=h($p['plan_code'])?></small></td>
-          <td><?=(int)$p['device_limit']?></td><td><?=(int)$p['mobile_limit']?></td>
+          <td class="table-number"><?=(int)$p['device_limit']?> / <?=(int)$p['mobile_limit']?></td>
           <td><a class="small-link" href="?view=accounts&amp;plan=<?=rawurlencode($p['plan_code'])?>"><?=(int)$p['users']?> 位</a></td>
-          <td><?=(int)$p['actual_computers']?> 台电脑 / <?=(int)$p['actual_mobiles']?> 部手机</td><td><?=(int)$p['sort_order']?></td>
+          <td class="table-number"><?=(int)$p['actual_computers']?> / <?=(int)$p['actual_mobiles']?></td><td><?=(int)$p['sort_order']?></td>
           <td><span class="pill <?=(int)$p['enabled']?'ok':'off'?>"><?=(int)$p['enabled']?'启用':'停用'?></span></td>
-          <td><button class="small-link" type="button" data-plan-edit="<?=h(json_encode($edit,JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS))?>">编辑</button>
-          <button class="small-link <?=(int)$p['enabled']?'danger-action':''?>" type="button" data-action="plan-toggle" data-id="<?=(int)$p['id']?>"><?=(int)$p['enabled']?'停用':'启用'?></button></td>
+          <td><div class="row-actions"><button class="small-link" type="button" data-plan-edit="<?=h(json_encode($edit,JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS))?>">编辑</button>
+          <button class="small-link <?=(int)$p['enabled']?'danger-action':''?>" type="button" data-action="plan-toggle" data-id="<?=(int)$p['id']?>"><?=(int)$p['enabled']?'停用':'启用'?></button></div></td>
         </tr>
       <?php endforeach ?></tbody></table></div>
     </div>
