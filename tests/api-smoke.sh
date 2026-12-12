@@ -479,6 +479,31 @@ grep -q '到期与名额提醒' "$adminHtml"
 grep -q '7 天内到期' "$adminHtml"
 grep -q '电脑名额 ≥ 80%' "$adminHtml"
 grep -q '手机名额 ≥ 80%' "$adminHtml"
+# Every displayed alert must match its destination's independent count.
+dashboardCounts=$(php -r '
+require "app/core.php";
+$filters=["status=enabled&expiry=due7","status=enabled&expiry=due30","status=enabled&expiry=expired",
+    "usage=pc80","usage=mobile80","status=enabled&activity=active7",
+    "status=enabled&activity=inactive30","status=enabled&activity=never"];
+$counts=[];
+foreach($filters as $query){
+    parse_str($query,$args);
+    $filter=phonehub_account_filters($args);
+    $from=" FROM phonehub_users u".($filter["needs_meta"]?" LEFT JOIN phonehub_user_meta m ON m.user_id=u.id":"");
+    $counts[$query]=(int)sql("SELECT COUNT(*)".$from.$filter["where"],$filter["params"])->fetchColumn();
+}
+echo json_encode($counts,JSON_THROW_ON_ERROR);
+')
+DASHBOARD_COUNTS="$dashboardCounts" python3 - "$adminHtml" <<'PY'
+import html, json, os, re, sys
+from pathlib import Path
+expected = json.loads(os.environ["DASHBOARD_COUNTS"])
+markup = Path(sys.argv[1]).read_text(encoding="utf-8")
+for query, count in expected.items():
+    href = html.escape("index.php?view=accounts&" + query, quote=True)
+    match = re.search(r'<a\s+class="stat"\s+href="' + re.escape(href) + r'">.*?<strong>(\d+)</strong>.*?</a>', markup, re.S)
+    assert match is not None and int(match.group(1)) == count, (query, count, match.group(1) if match else "missing")
+PY
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=accounts&expiry=due7' -o "$adminHtml"
 grep -q 'ci_open_plan_user' "$adminHtml"
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=accounts&usage=pc80' -o "$adminHtml"
@@ -1207,6 +1232,22 @@ sql("INSERT INTO phonehub_sessions(user_id,device_id,token_hash,expires_at) VALU
 revokeId=$(CLIENT_ACCOUNT_ID="$clientAccountId" php -r 'require "app/core.php";echo sql("SELECT MIN(id) FROM phonehub_sessions WHERE user_id=? AND device_id=?",
   [(int)getenv("CLIENT_ACCOUNT_ID"),str_repeat("9",64)])->fetchColumn();')
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=devices&device_tab=computers&device_q=phonehub_ci_user' -o "$adminHtml"
+# Combined summary query must retain the original independent predicates.
+deviceCounts=$(php -r '
+require "app/core.php";
+echo json_encode([
+    (int)sql("SELECT COUNT(DISTINCT user_id,device_id) FROM phonehub_sessions WHERE expires_at>UTC_TIMESTAMP()")->fetchColumn(),
+    (int)sql("SELECT COUNT(*) FROM phonehub_mobile_devices")->fetchColumn(),
+    (int)sql("SELECT COUNT(*) FROM phonehub_mobile_blacklist WHERE enabled=1 AND identifier_type IN (?,?)",["computer_id","phone_id"])->fetchColumn()
+],JSON_THROW_ON_ERROR);
+')
+DEVICE_COUNTS="$deviceCounts" python3 - "$adminHtml" <<'PY'
+import json, os, re, sys
+from pathlib import Path
+markup = Path(sys.argv[1]).read_text(encoding="utf-8")
+actual = [int(value) for value in re.findall(r'<div class="device-summary-card"><span>[^<]+</span><strong>(\d+)</strong>', markup)]
+assert actual == json.loads(os.environ["DEVICE_COUNTS"]), actual
+PY
 grep -q '撤销该电脑全部会话' "$adminHtml"
 revokeComputer=$(curl -sS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' \
   --data-urlencode "csrf=$CSRF" --data-urlencode 'action=revoke_session' --data-urlencode "id=$revokeId")

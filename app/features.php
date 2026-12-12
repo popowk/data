@@ -1116,22 +1116,22 @@ function plan_admin_view(): void {
     ?>
     <details class="card admin-disclosure" id="client-registration" data-refresh-key="client-registration"><summary>客户端注册 <span class="pill <?=!empty($registration['enabled'])?'ok':'off'?>"><?=!empty($registration['enabled'])?'已开启':'已关闭'?></span></summary>
       <form data-ajax="registration_save"><input type="hidden" name="action" value="registration_save">
-        <div class="form-grid">
-          <div class="field"><label><input type="checkbox" name="enabled" value="1" <?=!empty($registration['enabled'])?'checked':''?>> 允许客户端注册</label></div>
+        <div class="form-grid registration-editor-grid">
+          <h3 class="form-section-heading">注册与默认授权</h3>
+          <div class="field span2"><label class="check-row"><input type="checkbox" name="enabled" value="1" <?=!empty($registration['enabled'])?'checked':''?>> 允许客户端注册</label></div>
           <div class="field"><label>默认注册套餐</label><select name="plan_code"><option value="">请选择套餐</option>
           <?php foreach($plans as $p): if(!(int)$p['enabled']) continue; ?>
           <option value="<?=h($p['plan_code'])?>" <?=($registration['plan_code']??null)===$p['plan_code']?'selected':''?>><?=h($p['name'])?> · <?=$p['device_limit']?> 台电脑 / <?=$p['mobile_limit']?> 部手机</option>
           <?php endforeach ?></select></div>
-        </div>
-        <div class="form-grid">
           <div class="field"><label>默认客户分组</label><select name="group_id"><option value="0">未分组</option>
           <?php foreach($registrationGroups as $g): ?><option value="<?=(int)$g['id']?>" <?=(int)($registration['group_id']??0)===(int)$g['id']?'selected':''?>><?=h($g['name'])?></option><?php endforeach ?></select></div>
           <div class="field"><label>授权天数（0 为永久）</label><input type="number" name="license_days" min="0" max="3650" required value="<?=(int)($registration['license_days']??0)?>"></div>
+          <h3 class="form-section-heading">默认使用权限</h3>
           <fieldset class="field span2 entitlement-field"><legend>默认平台与扩展权限</legend>
           <?php phonehub_admin_entitlement_options($registrationScopes); ?></fieldset>
-          <div class="field"><label><input type="checkbox" name="ai_enabled" value="1" <?=!empty($registration['ai_enabled'])?'checked':''?>> 开放 AI</label></div>
+          <div class="field"><label class="check-row"><input type="checkbox" name="ai_enabled" value="1" <?=!empty($registration['ai_enabled'])?'checked':''?>> 开放 AI</label></div>
           <div class="field"><label>AI 每日额度（0–5000）</label><input type="number" name="ai_daily_limit" min="0" max="5000" required value="<?=(int)($registration['ai_daily_limit']??0)?>"></div>
-          <div class="field span2"><label><input type="checkbox" name="allow_client_ai_key" value="1" <?=!empty($registration['allow_client_ai_key'])?'checked':''?>> 允许自带 API Key</label></div>
+          <div class="field span2"><label class="check-row"><input type="checkbox" name="allow_client_ai_key" value="1" <?=!empty($registration['allow_client_ai_key'])?'checked':''?>> 允许自带 API Key</label></div>
         </div>
         <details class="help-details" data-refresh-key="registration-help"><summary>注册规则</summary><p>仅影响新客户；高级权限仍需全局开关。默认套餐停用或分组删除时自动关闭注册。</p></details>
         <div class="editor-actions"><button class="btn primary" type="submit">保存设置</button></div>
@@ -1148,28 +1148,28 @@ function plan_admin_view(): void {
       <div class="card-head"><h2 id="plan-editor-title">新增套餐</h2><button class="text-button" type="button" data-action="close-plan-editor">关闭</button></div>
       <form data-ajax="plan_save"><input type="hidden" name="action" value="plan_save"><input type="hidden" name="id" value="0">
         <div class="form-grid">
-          <div class="field span2"><label>套餐名称</label><input name="name" maxlength="64" required placeholder="例如：企业版"></div>
-          <div class="field"><label>电脑名额</label><input name="device_limit" type="number" min="1" max="100" required value="3"></div>
-          <div class="field"><label>安卓手机名额</label><input name="mobile_limit" type="number" min="0" max="1000" required value="5"></div>
-          <div class="field"><label>排序</label><input name="sort_order" type="number" min="0" max="9999" required value="100"></div>
+          <div class="field"><label for="plan-name">套餐名称</label><input id="plan-name" name="name" maxlength="64" required placeholder="例如：企业版"></div>
+          <div class="field"><label for="plan-order">排序</label><input id="plan-order" name="sort_order" type="number" min="0" max="9999" required value="100"></div>
+          <div class="field"><label for="plan-computers">电脑名额</label><input id="plan-computers" name="device_limit" type="number" min="1" max="100" required value="3"></div>
+          <div class="field"><label for="plan-mobiles">安卓手机名额</label><input id="plan-mobiles" name="mobile_limit" type="number" min="0" max="1000" required value="5"></div>
         </div>
         <details class="help-details" data-refresh-key="plan-edit-help"><summary>套餐规则</summary><p>修改或停用套餐不影响已有客户，不额外开放权限。</p></details>
         <div class="editor-actions"><button class="btn primary" type="submit">保存套餐</button></div>
       </form>
     </div>
-    <div class="card"><div class="card-head"><h2>开户套餐</h2><span class="count"><?=count($plans)?> 个</span></div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>名称</th><th>模板电脑</th><th>模板手机</th><th>已开户客户</th><th>历史客户当前总额度</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
+    <div class="card" id="plan-list"><div class="card-head"><h2>开户套餐</h2><span class="count"><?=count($plans)?> 个</span></div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>套餐</th><th>模板额度<br><span class="table-column-note">电脑 / 手机</span></th><th>开户客户</th><th>实际总额度<br><span class="table-column-note">电脑 / 手机</span></th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
       <?php foreach($plans as $p):
         $edit=['id'=>(int)$p['id'],'name'=>$p['name'],'device_limit'=>(int)$p['device_limit'],
            'mobile_limit'=>(int)$p['mobile_limit'],'sort_order'=>(int)$p['sort_order']];
       ?>
         <tr><td><b><?=h($p['name'])?></b><small class="device-subline"><?=h($p['plan_code'])?></small></td>
-          <td><?=(int)$p['device_limit']?></td><td><?=(int)$p['mobile_limit']?></td>
+          <td class="table-number"><?=(int)$p['device_limit']?> / <?=(int)$p['mobile_limit']?></td>
           <td><a class="small-link" href="?view=accounts&amp;plan=<?=rawurlencode($p['plan_code'])?>"><?=(int)$p['users']?> 位</a></td>
-          <td><?=(int)$p['actual_computers']?> 台电脑 / <?=(int)$p['actual_mobiles']?> 部手机</td><td><?=(int)$p['sort_order']?></td>
+          <td class="table-number"><?=(int)$p['actual_computers']?> / <?=(int)$p['actual_mobiles']?></td><td><?=(int)$p['sort_order']?></td>
           <td><span class="pill <?=(int)$p['enabled']?'ok':'off'?>"><?=(int)$p['enabled']?'启用':'停用'?></span></td>
-          <td><button class="small-link" type="button" data-plan-edit="<?=h(json_encode($edit,JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS))?>">编辑</button>
-          <button class="small-link <?=(int)$p['enabled']?'danger-action':''?>" type="button" data-action="plan-toggle" data-id="<?=(int)$p['id']?>"><?=(int)$p['enabled']?'停用':'启用'?></button></td>
+          <td><div class="row-actions"><button class="small-link" type="button" data-plan-edit="<?=h(json_encode($edit,JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_QUOT|JSON_HEX_APOS))?>">编辑</button>
+          <button class="small-link <?=(int)$p['enabled']?'danger-action':''?>" type="button" data-action="plan-toggle" data-id="<?=(int)$p['id']?>"><?=(int)$p['enabled']?'停用':'启用'?></button></div></td>
         </tr>
       <?php endforeach ?></tbody></table></div>
     </div>

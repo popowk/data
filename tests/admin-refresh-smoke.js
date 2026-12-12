@@ -13,7 +13,8 @@ const pending=[];
 let bulk=null, rows=[], master=null;
 let updateStatus=null, updateButton=null, checkButton=null, githubTask=null;
 const timers=new Map();let timerId=0;
-const context={setTimeout(fn,ms){timers.set(++timerId,{fn,ms});return timerId;},clearTimeout(id){timers.delete(id);},document:{visibilityState:'visible',addEventListener(){},querySelector(selector){if(selector==='[data-github-task-state]')return githubTask;if(selector==='#content')return live;if(selector==='#customer-bulk-form')return bulk;if(selector==='[data-account-select-all]')return master;if(selector==='#update-status')return updateStatus;if(selector==='#apply-update')return updateButton;if(selector==='[data-action="check-update"]')return checkButton;return null;},querySelectorAll(selector){assert.equal(selector,'input[form="customer-bulk-form"][name="ids[]"]');return rows;}},location:{href:'index.php?view=communications'},FormData:class{set(){} append(){}},fetch(){return new Promise(resolve=>pending.push(resolve));},DOMParser:class{parseFromString(body){return {querySelector:()=>body};}}};
+const listeners={};
+const context={setTimeout(fn,ms){timers.set(++timerId,{fn,ms});return timerId;},clearTimeout(id){timers.delete(id);},document:{visibilityState:'visible',addEventListener(type,handler){(listeners[type]??=[]).push(handler);},querySelector(selector){if(selector==='[data-github-task-state]')return githubTask;if(selector==='#content')return live;if(selector==='#customer-bulk-form')return bulk;if(selector==='[data-account-select-all]')return master;if(selector==='#update-status')return updateStatus;if(selector==='#apply-update')return updateButton;if(selector==='[data-action="check-update"]')return checkButton;return null;},querySelectorAll(selector){assert.equal(selector,'input[form="customer-bulk-form"][name="ids[]"]');return rows;}},location:{href:'index.php?view=communications'},FormData:class{set(){} append(){}},fetch(){return new Promise(resolve=>pending.push(resolve));},DOMParser:class{parseFromString(body){return {querySelector:()=>body};}}};
 vm.createContext(context);vm.runInContext(instrumented,context);
 const {preserveDetails,refreshContent,syncAccountSelection,checkUpdate,pollGithubStatus,scheduleGithubPoll,stopGithubTimer,setActionBusy,refreshFocusTarget,preserveCustomerFilters}=context.testHooks;
 const old=[item('announcement-1',true),item('feedback-4-pending',true),item('help',false)];
@@ -50,6 +51,25 @@ assert.equal(nextControls.password.value,'');
 assert.equal(filterHint.hidden,false);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
+  // Only the package-file handler uses this selector. Simulate a slow invalid
+  // old file finishing after a newly selected valid file.
+  const hint={textContent:''};
+  const packageForm={isConnected:true,elements:{package_id:{value:'old'},version:{value:'1'}},querySelector:()=>hint};
+  const input={form:packageForm,files:[],matches:selector=>selector==='form[data-ajax="package_publish"] input[name="file"]'};
+  const fileChanged=listeners.change[0];
+  await fileChanged({target:input});
+  assert.equal(packageForm.elements.package_id.value,'');
+  assert.equal(packageForm.elements.version.value,'');
+  let rejectOld;
+  const oldFile={size:10,text:()=>new Promise((resolve,reject)=>{rejectOld=reject;})};
+  input.files=[oldFile];const staleRead=fileChanged({target:input});
+  input.files=[{size:100,text:async()=>JSON.stringify({package_id:'new-package',version:2})}];
+  await fileChanged({target:input});
+  assert.equal(packageForm.elements.package_id.value,'new-package');
+  assert.equal(packageForm.elements.version.value,'2');
+  const currentHint=hint.textContent;
+  rejectOld(new Error('invalid old file'));await staleRead;
+  assert.equal(hint.textContent,currentHint);
   live=root([item('help',true)]);
   const first=refreshContent(),same=refreshContent();
   assert.equal(first,same);
@@ -134,6 +154,14 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const identified=pollGithubStatus();
   pending.shift()({ok:true,json:async()=>({ok:true,state:'pending',run:123,html:'<div></div>'})});
   await identified;assert.equal(githubTask,running);assert.equal([...timers.values()][0].ms,5000);
+  for(let i=1;i<=6;i++){
+    const unchanged=pollGithubStatus();
+    assert.equal(pending.length,1);
+    pending.shift()({ok:true,json:async()=>({ok:true,state:'pending',run:123})});
+    await unchanged;
+    assert.equal(timers.size,1);
+    assert.equal([...timers.values()][0].ms,i>=6?15000:i>=3?10000:5000);
+  }
   // A detached panel must not receive a late result.
   const stale=pollGithubStatus();
   const newer=task('pending',123);githubTask=newer;rendered=ready;
