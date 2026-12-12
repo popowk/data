@@ -70,11 +70,17 @@ function device_admin_view(): void {
     // Always search customers server-side. A fixed 1000-user dropdown silently
     // hid valid customers on large deployments.
     $mobileCustomerQ=phonehub_admin_search_text($_GET['mobile_customer_q']??null,64);
-    $computerCount=(int)sql("SELECT COUNT(DISTINCT s.user_id,s.device_id)
-        FROM phonehub_sessions s WHERE s.expires_at>UTC_TIMESTAMP()")->fetchColumn();
-    $mobileCount=(int)sql('SELECT COUNT(*) FROM phonehub_mobile_devices')->fetchColumn();
-    $blacklistCount=(int)sql("SELECT COUNT(*) FROM phonehub_mobile_blacklist
-        WHERE enabled=1 AND identifier_type IN ('computer_id','phone_id')")->fetchColumn();
+    // One round trip for the three independent counters. Preserve the old
+    // predicates (including historical records without a matching customer).
+    $summary=sql("SELECT
+        (SELECT COUNT(DISTINCT s.user_id,s.device_id) FROM phonehub_sessions s
+          WHERE s.expires_at>UTC_TIMESTAMP()) AS computers,
+        (SELECT COUNT(*) FROM phonehub_mobile_devices) AS mobiles,
+        (SELECT COUNT(*) FROM phonehub_mobile_blacklist
+          WHERE enabled=1 AND identifier_type IN ('computer_id','phone_id')) AS blacklist")->fetch();
+    $computerCount=(int)$summary['computers'];
+    $mobileCount=(int)$summary['mobiles'];
+    $blacklistCount=(int)$summary['blacklist'];
     if ($tab==='computers') {
         $from=" FROM phonehub_sessions s JOIN phonehub_users u ON u.id=s.user_id
             WHERE s.expires_at>UTC_TIMESTAMP()".$where;
