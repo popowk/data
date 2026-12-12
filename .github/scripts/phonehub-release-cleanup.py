@@ -597,8 +597,15 @@ def publication_candidates(oldest, cutoff, limit, diagnostics=None):
         if name in refs or branches[name].get("protected") is not False:
             counts["publish_protected_or_open"] += 1
             continue
-        if anchors[name] == name:
+        anchor = anchors[name]
+        if anchor == name:
             counts["publish_independent"] += 1
+        # If a lineage anchor is itself an old, unprotected reference, use
+        # archive preservation for its ancestors as well; never depend on a
+        # reference that could be retired in the same batch.
+        if anchor == name or (anchor not in protected and anchor not in refs and
+                              publish_version(anchor) < version_key(oldest) and
+                              branches[anchor].get("protected") is False):
             if len(result) >= limit:
                 counts["publish_batch_remaining"] += 1
                 continue
@@ -1022,7 +1029,46 @@ def self_test():
          patch(__name__ + ".api", return_value=[]):
         apply_plan(partial)
         delete.assert_called_once_with(dev, partial)
-    print("PASS: retention, branch lineage, receipts and HTTP 525 branch-only scope guards")
+    # Archive path preserves exact old heads, and must fail closed on any
+    # unverified history before the cleanup loop proceeds.
+    old_commit = {"sha": "1"*40, "committer": {"date": "2026-12-01T00:00:00Z"}}
+    archived = archive_publication_record(publish[first], old_commit, set(), set(), "0.17.67", cutoff)
+    assert archived and archived["archive_required"] is True
+    assert archive_publication_record(publish[first], old_commit, {first}, set(), "0.17.67", cutoff) is None
+    assert archive_publication_record(publish[first], old_commit, set(), {first}, "0.17.67", cutoff) is None
+    assert archive_publication_record(publish[first], old_commit, set(), set(), "0.17.50", cutoff) is None
+    assert archive_publication_record(publish[first], dict(old_commit, sha="9"*40), set(), set(), "0.17.67", cutoff) is None
+    assert archive_publication_record(publish[first], dict(old_commit, committer={"date":"2026-12-09T00:00:00Z"}), set(), set(), "0.17.67", cutoff) is None
+    arch_plan = dict(partial, candidates=[archived], versions=["0.17.67"], verified_versions=["0.17.67"], cutoff=cutoff.isoformat())
+    with patch(__name__ + ".no_publisher"), patch(__name__ + ".check_current"), \
+         patch(__name__ + ".verify_archive_item"), \
+         patch(__name__ + ".archive_head", side_effect=[None, None, "f"*40, "f"*40]), \
+         patch(__name__ + ".api", side_effect=[list(publish.values()), {"tree":{"sha":"e"*40}}]), \
+         patch(__name__ + ".git_write", side_effect=[{"sha":"f"*40,"tree":{"sha":"e"*40},"parents":[{"sha":"4"*40},{"sha":"1"*40}]}, {}]) as write, \
+         patch(__name__ + ".reachable_from", return_value=True), \
+         patch(__name__ + ".run", side_effect=AssertionError("archive phase must not remove source refs")):
+        archive_publication_heads(arch_plan)
+        assert write.call_count == 2
+        assert write.call_args_list[0].args[2]["parents"] == ["4"*40,"1"*40]
+        assert write.call_args_list[1].args[2] == {"ref":"refs/heads/"+ARCHIVE_BRANCH,"sha":"f"*40}
+    with patch(__name__ + ".archive_publication_heads", side_effect=RuntimeError("archive not verified")), \
+         patch(__name__ + ".delete_archived_publication_branch", side_effect=AssertionError("must not remove unarchived refs")):
+        try:
+            apply_plan(arch_plan)
+        except RuntimeError as exc:
+            assert str(exc) == "archive not verified"
+        else:
+            raise AssertionError("archive failure did not stop cleanup")
+    with patch(__name__ + ".verify_archive_item"), patch(__name__ + ".archive_head", return_value="f"*40), \
+         patch(__name__ + ".reachable_from", return_value=False), \
+         patch(__name__ + ".run", side_effect=AssertionError("must not remove unreachable history")):
+        try:
+            delete_archived_publication_branch(archived, arch_plan)
+        except RuntimeError as exc:
+            assert "archive required" in str(exc).lower()
+        else:
+            raise AssertionError("unreachable history accepted")
+    print("PASS: retention, verified archival, branch lineage, receipts and HTTP 525 branch-only scope guards")
 
 def main():
     parser = argparse.ArgumentParser()
