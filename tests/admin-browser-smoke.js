@@ -36,16 +36,18 @@ async function main(){
     };
     await page.emulateMedia({colorScheme:'light'});
     await page.goto(base+'/index.php');
-    const theme=page.getByRole('combobox',{name:'界面主题'});
+    const theme=page.getByRole('group',{name:'界面主题'});
+    const chosenTheme=()=>theme.locator('button[aria-pressed="true"]').getAttribute('data-theme-choice');
+    const chooseTheme=mode=>theme.locator('button[data-theme-choice="'+mode+'"]').click();
     const scheme=()=>page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme);
     const surface=()=>page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--surface').trim());
-    assert.equal(await theme.inputValue(),'auto');
+    assert.equal(await chosenTheme(),'auto');
     assert.equal(await scheme(),'light');const lightSurface=await surface();
     await page.emulateMedia({colorScheme:'dark'});
     assert.equal(await scheme(),'dark');assert.notEqual(await surface(),lightSurface);
-    await theme.selectOption('light');assert.equal(await scheme(),'light');
-    await theme.selectOption('dark');await page.emulateMedia({colorScheme:'light'});assert.equal(await scheme(),'dark');
-    await page.reload();assert.equal(await theme.inputValue(),'dark');assert.equal(await scheme(),'dark');
+    await chooseTheme('light');assert.equal(await scheme(),'light');
+    await chooseTheme('dark');await page.emulateMedia({colorScheme:'light'});assert.equal(await scheme(),'dark');
+    await page.reload();assert.equal(await chosenTheme(),'dark');assert.equal(await scheme(),'dark');
     await noOverflow('dark login');
     await page.getByLabel('管理员账号',{exact:true}).fill('ci_browser_owner');
     await page.keyboard.press('Tab');
@@ -54,9 +56,9 @@ async function main(){
     await page.keyboard.press('Enter');
     await page.locator('#content').waitFor();
     console.log('PASS browser: keyboard login');
-    assert.equal(await theme.inputValue(),'dark');assert.equal(await scheme(),'dark');
+    assert.equal(await chosenTheme(),'dark');assert.equal(await scheme(),'dark');
     await noOverflow('dark dashboard');
-    await theme.selectOption('auto');assert.equal(await scheme(),'light');
+    await chooseTheme('auto');assert.equal(await scheme(),'light');
     await page.emulateMedia({colorScheme:'dark'});assert.equal(await scheme(),'dark');
     await page.emulateMedia({colorScheme:'light'});assert.equal(await scheme(),'light');
     const mainNav=page.getByRole('navigation',{name:'后台主导航'});
@@ -67,6 +69,11 @@ async function main(){
       await goto(view);
       assert.equal(await mainNav.locator('[aria-current="location"]').getAttribute('href'),'?view='+route);
       await noOverflow(view+' navigation');
+      assert.ok(await mainNav.evaluate(nav=>{
+        const active=nav.querySelector('[aria-current]');
+        const bounds=nav.getBoundingClientRect(),item=active.getBoundingClientRect();
+        return item.left>=bounds.left-1&&item.right<=bounds.right+1;
+      }),view+' active navigation item must be visible');
     }
     await goto('cloud_features');
     const capability=page.locator('form[data-ajax="cloud_features_save"]');
@@ -305,9 +312,9 @@ async function main(){
     assert.equal(await page.locator('[data-action="check-update"]').getAttribute('aria-busy'),null);
     const region=page.locator('.table-scroll[tabindex="0"]').first();
     if(await region.count()){await region.focus();assert.equal(await region.evaluate(el=>document.activeElement===el),true);}
-    await theme.selectOption('dark');
+    await chooseTheme('dark');
     for(const view of ['accounts','groups','devices','plans','client_logs','releases','cloud_features','communications']){
-      await goto(view);assert.equal(await theme.inputValue(),'dark');assert.equal(await scheme(),'dark');
+      await goto(view);assert.equal(await chosenTheme(),'dark');assert.equal(await scheme(),'dark');
       await noOverflow('dark '+view);
       assert.equal(await page.locator('.card').first().evaluate(el=>getComputedStyle(el).backgroundColor), 'rgb(25, 35, 50)');
     }
@@ -331,7 +338,7 @@ async function main(){
       return fields.every(field=>Math.abs(field.getBoundingClientRect().bottom-button.getBoundingClientRect().bottom)<=2);
     });
     assert.ok(primaryFilterAlignment,'desktop filters and query button must share one row');
-    await theme.selectOption('light');assert.equal(await scheme(),'light');
+    await chooseTheme('light');assert.equal(await scheme(),'light');
     await noOverflow('desktop light');
     // Render production maintenance markup with inert fixtures: no GitHub
     // credential, dispatch, network request or actual deletion is involved.

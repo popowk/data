@@ -43,7 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 ?>
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>安装 · PhoneHub</title><link rel="stylesheet" href="assets/app.css"></head>
-<body class="auth-body"><main class="auth-card"><div class="auth-theme"><select class="theme-choice" data-theme-choice aria-label="界面主题"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div><div class="brand"><span class="brand-mark">P</span><div><strong>PhoneHub</strong><small>授权管理 · 初始安装</small></div></div>
+<body class="auth-body"><main class="auth-card"><div class="auth-theme"><div class="theme-choice" role="group" aria-label="界面主题"><button type="button" data-theme-choice="auto" aria-pressed="true" aria-label="跟随系统">系统</button><button type="button" data-theme-choice="light" aria-pressed="false" aria-label="浅色主题">浅色</button><button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="深色主题">深色</button></div></div><div class="brand"><span class="brand-mark">P</span><div><strong>PhoneHub</strong><small>授权管理 · 初始安装</small></div></div>
 <h1>欢迎使用 PhoneHub</h1><p class="muted">只需填写数据库连接与管理员账号，网页自动建表，不会删除现有 PhoneHub 客户数据。</p>
 <?php if ($error): ?><p class="alert"><?=h($error)?></p><?php endif ?>
 <form method="post"><input type="hidden" name="csrf" value="<?=h(csrf())?>">
