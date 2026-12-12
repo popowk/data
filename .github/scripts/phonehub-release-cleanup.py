@@ -355,6 +355,68 @@ def delete_legacy_release(item, plan):
             and tag_ancestor(item["sha"]), "Legacy Release changed or is protected")
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/" + str(item["release_id"]))
 
+BRANCH_ITEM = "Git branch"
+DEV_BRANCH = re.compile(r"(?:feature|fix|docs|maintenance|perf|refactor)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}")
+BRANCH_BATCH_LIMIT = 40
+
+def branch_name_ok(name):
+    return isinstance(name, str) and DEV_BRANCH.fullmatch(name) and ".." not in name and "//" not in name and not name.endswith(("/", ".", ".lock"))
+
+def branch_record(branch, pr, open_refs, cutoff):
+    name = branch.get("name", "")
+    head = branch.get("commit", {}).get("sha", "")
+    if not branch_name_ok(name) or branch.get("protected") is not False or name in open_refs or not COMMIT.fullmatch(head):
+        return None
+    h, base = pr.get("head", {}), pr.get("base", {})
+    merged = pr.get("merged_at")
+    merge_sha = pr.get("merge_commit_sha") or ""
+    if (h.get("ref") != name or h.get("sha") != head or (h.get("repo") or {}).get("full_name") != REPO or
+            base.get("ref") != "main" or (base.get("repo") or {}).get("full_name") != REPO or
+            not merged or timestamp(merged) >= cutoff or not COMMIT.fullmatch(merge_sha) or
+            type(pr.get("number")) is not int):
+        return None
+    return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head, "pr": pr["number"], "merge_sha": merge_sha}
+
+def open_branch_refs():
+    refs = set()
+    for pr in api("pulls?state=open&per_page=100", True):
+        for side in ("head", "base"):
+            entry = pr.get(side, {})
+            if (entry.get("repo") or {}).get("full_name") == REPO:
+                refs.add(entry["ref"])
+    return refs
+
+def merged_branch_candidates(cutoff):
+    refs = open_branch_refs()
+    branches = api("branches?per_page=100", True)
+    closed = api("pulls?state=closed&per_page=100", True)
+    result = []
+    for branch in sorted(branches, key=lambda b: b["name"]):
+        for pr in closed:
+            item = branch_record(branch, pr, refs, cutoff)
+            if item and tag_ancestor(item["merge_sha"]):
+                result.append(item)
+                break
+        if len(result) >= BRANCH_BATCH_LIMIT:
+            break
+    return result
+
+def delete_merged_branch(item, plan):
+    require(branch_name_ok(item["tag"]) and item["name"] == BRANCH_ITEM and item["size"] == 0,
+            "Invalid development branch target")
+    name = item["tag"]
+    # Branch name comes from the restricted allowlist, not arbitrary user input.
+    branch = api("branches/" + name)
+    pr = api("pulls/" + str(item["pr"]))
+    require(branch_record(branch, pr, open_branch_refs(), timestamp(plan["cutoff"])) == item
+            and tag_ancestor(item["merge_sha"]), "Branch changed, protected or not fully merged")
+    # Check active jobs on this particular development branch as well.
+    for status in ("queued", "in_progress", "waiting", "requested", "pending"):
+        from urllib.parse import quote
+        runs = api("actions/runs?branch=" + quote(name, safe="") + "&status=" + status + "&per_page=1")
+        require(runs.get("total_count") == 0, "Development branch has active workflow")
+    run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + name)
+
 def build_plan(directory):
     current = latest_asset()
     digest = current.get("digest")
@@ -421,6 +483,7 @@ def build_plan(directory):
     ]
     if not blockers:
         candidates.extend(orphan_tags(releases, set(protected_tags), history[-1][0], download))
+        candidates.extend(merged_branch_candidates(cutoff))
         legacy, legacy_protected = legacy_candidates(releases, signed_tags, history[-1][0], download, cutoff)
         protected_tags = sorted(legacy_protected)
         for item in legacy:
@@ -470,7 +533,9 @@ def apply_plan(plan, receipt=None, receipt_path=None):
     for item in plan["candidates"]:
         no_publisher()
         check_current(plan)
-        if item["name"] == TAG_ITEM:
+        if item["name"] == BRANCH_ITEM:
+            delete_merged_branch(item, plan)
+        elif item["name"] == TAG_ITEM:
             delete_orphan_tag(item, plan)
         elif item["name"] == "PhoneHub.exe":
             delete_legacy_release(item, plan)
@@ -494,6 +559,10 @@ def apply_plan(plan, receipt=None, receipt_path=None):
     if retired:
         require(not retired.intersection(r["id"] for r in api("releases?per_page=100", True)),
                 "Some retired Releases still exist")
+    target_branches = {item["tag"] for item in plan["candidates"] if item["name"] == BRANCH_ITEM}
+    if target_branches:
+        require(not target_branches.intersection(b["name"] for b in api("branches?per_page=100", True)),
+                "Some targeted branches still exist after cleanup")
     target_tags = {"refs/tags/" + item["tag"] for item in plan["candidates"] if item["name"] == TAG_ITEM}
     if target_tags:
         require(not target_tags.intersection(r["ref"] for r in bootstrap_refs()),
@@ -600,7 +669,19 @@ def self_test():
     assert legacy_release_record(dict(old_release, draft=True), sample_ref, set(), "0.17.67", direct, cutoff, lambda _: [installer]) is None
     assert legacy_release_record(old_release, sample_ref, set(), "0.17.67", direct, cutoff, lambda _: [installer, installer]) is None
     assert legacy_release_record(old_release, sample_ref, set(), "0.16.4", direct, cutoff, lambda _: [installer]) is None
-    print("PASS: dynamic retention, protected assets, receipts, bounded legacy Releases and orphan tags")
+    sample_branch = {"name":"feature/old", "commit":{"sha":"a"*40}, "protected":False}
+    sample_pr = {"number":1,"merged_at":"2026-12-01T00:00:00Z","merge_commit_sha":"b"*40,
+                 "head":{"ref":"feature/old","sha":"a"*40,"repo":{"full_name":REPO}},
+                 "base":{"ref":"main","repo":{"full_name":REPO}}}
+    assert branch_record(sample_branch,sample_pr,set(),cutoff)["name"] == BRANCH_ITEM
+    assert branch_record(sample_branch,sample_pr,{"feature/old"},cutoff) is None
+    assert branch_record(dict(sample_branch,protected=True),sample_pr,set(),cutoff) is None
+    assert branch_record(dict(sample_branch,commit={"sha":"c"*40}),sample_pr,set(),cutoff) is None
+    assert branch_record(sample_branch,dict(sample_pr,merged_at=None),set(),cutoff) is None
+    assert branch_record(sample_branch,dict(sample_pr,merge_commit_sha=None),set(),cutoff) is None
+    for name in ("main","stable","phonehub-publish-0.17.32","feature/../main"):
+        assert not branch_name_ok(name)
+    print("PASS: retention, protected assets, receipts, releases, tags and merged branch guards")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -624,6 +705,7 @@ def main():
     summary.append("Unknown component families, launchers and newest legacy installers remain protected.")
     summary.append("Legacy Releases to retire: " + str(sum(a["name"] == "PhoneHub.exe" for a in plan["candidates"])))
     summary.append("Orphan tags: " + str(sum(a["name"] == TAG_ITEM for a in plan["candidates"])))
+    summary.append("Merged development branches: " + str(sum(a["name"] == BRANCH_ITEM for a in plan["candidates"])))
     if plan["blockers"]:
         summary.append("Cleanup blocked; all possible dependencies retained.")
         summary.extend("- " + reason for reason in plan["blockers"])

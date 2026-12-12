@@ -203,7 +203,7 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 .maintenance-link{color:var(--blue);font-size:13px;text-decoration:underline;text-underline-offset:2px}
 .maintenance-result{border:1px solid var(--border);border-radius:var(--control-radius);padding:12px;background:var(--surface-secondary)}
 .maintenance-result-head{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
-.maintenance-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 0}
+.maintenance-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:12px 0 0}
 .maintenance-metrics div{min-width:0}
 .maintenance-metrics dt{color:var(--muted);font-size:12px;line-height:1.5}
 .maintenance-metrics dd{margin:4px 0 0;color:var(--strong);font-size:22px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

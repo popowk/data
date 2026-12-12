@@ -704,7 +704,7 @@ if(gh_maint_report_validate($mirrorReport)['signed_versions']!==['0.17.68'])thro
 $mirrorReport['candidates'][0]['name']='tools-'.str_repeat('b',64).'.zip';
 try{gh_maint_report_validate($mirrorReport);throw new LogicException('uncovered component accepted');}catch(RuntimeException $expected){}
 $receipt=['digest'=>$ghReport['digest'],'deleted'=>$ghReport['candidates'],'complete'=>true];
-if(gh_maint_receipt_validate($receipt,$ghReport)!==['count'=>1,'bytes'=>1024,'complete'=>true,'tag_count'=>0,'release_count'=>0])throw new RuntimeException('cleanup receipt totals incorrect');
+if(gh_maint_receipt_validate($receipt,$ghReport)!==['count'=>1,'bytes'=>1024,'complete'=>true,'tag_count'=>0,'release_count'=>0,'branch_count'=>0])throw new RuntimeException('cleanup receipt totals incorrect');
 $receipt['deleted']=[];$receipt['complete']=false;
 if(gh_maint_receipt_validate($receipt,$ghReport)['count']!==0)throw new RuntimeException('partial cleanup receipt incorrect');
 $receipt['complete']=true;
@@ -726,6 +726,16 @@ $legacyValidated=gh_maint_report_validate($legacyReport);
 if($legacyValidated['release_count']!==1||$legacyValidated['tag_count']!==1||$legacyValidated['bytes']!==1524)throw new RuntimeException('legacy release totals invalid');
 $legacyReport['candidates']=array_slice($legacyReport['candidates'],0,2);
 try{gh_maint_report_validate($legacyReport);throw new LogicException('legacy release without tag accepted');}catch(RuntimeException $expected){}
+$branchReport=$ghReport;
+$branchReport['candidates'][]=['tag'=>'feature/old','name'=>'Git branch','size'=>0];
+$branchValidated=gh_maint_report_validate($branchReport);
+if($branchValidated['branch_count']!==1||$branchValidated['bytes']!==1024)throw new RuntimeException('branch preview count invalid');
+$branchReceipt=['digest'=>$branchReport['digest'],'deleted'=>$branchReport['candidates'],'complete'=>true];
+if(gh_maint_receipt_validate($branchReceipt,$branchValidated)['branch_count']!==1)throw new RuntimeException('branch receipt count invalid');
+foreach(['main','stable','phonehub-publish-0.17.32','feature/../main'] as $protectedBranch){
+    $branchReport['candidates'][1]['tag']=$protectedBranch;
+    try{gh_maint_report_validate($branchReport);throw new LogicException('protected branch accepted');}catch(RuntimeException $expected){}
+}
 // State-based maintenance layout: only the current operation and one metric strip.
 foreach(['pending','ready','success','failed','blocked','unverified'] as $uiState){
     $uiJob=['state'=>$uiState,'mode'=>'preview','report'=>$legacyValidated,'run'=>123];

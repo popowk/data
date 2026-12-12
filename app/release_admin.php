@@ -714,21 +714,24 @@ function gh_maint_report_validate(array $report): array {
     if(!is_string($digest)||!preg_match('/\A[a-f0-9]{64}\z/D',$digest)||!is_array($rows)||!array_is_list($rows)||count($rows)>1000||
         !is_array($versions)||count($versions)!==4)throw new RuntimeException('清理预览数据无效');
     foreach($versions as $v)if(!is_string($v)||!preg_match('/\A\d+\.\d+\.\d+\z/D',$v))throw new RuntimeException('预览版本无效');
-    $bytes=0;$seen=[];$tagCount=0;$releaseCount=0;
+    $bytes=0;$seen=[];$tagCount=0;$releaseCount=0;$branchCount=0;
     foreach($rows as $row){
         $tag=$row['tag']??null;$name=$row['name']??null;$size=$row['size']??null;
         if(!is_string($tag)||!is_string($name)||!is_int($size)||$size<0||$size>2147483648||
             !(($tag==='phonehub-components'&&preg_match('/\A(runtime|workbench|libraries|assets|agent|updater-engine|tools)-[a-f0-9]{64}\.zip\z/D',$name))||
-              (preg_match('/\Aphonehub-bootstrap-\d+\.\d+\.\d+\z/D',$tag)&&($name==='PhoneHub.exe'||($name==='Git tag'&&$size===0))))||
+              (preg_match('/\Aphonehub-bootstrap-\d+\.\d+\.\d+\z/D',$tag)&&($name==='PhoneHub.exe'||($name==='Git tag'&&$size===0)))||
+              ($name==='Git branch'&&$size===0&&preg_match('~\A(?:feature|fix|docs|maintenance|perf|refactor)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}\z~D',$tag)
+                &&!str_contains($tag,'..')&&!str_contains($tag,'//')&&!str_ends_with($tag,'/')&&!str_ends_with($tag,'.')&&!str_ends_with($tag,'.lock')))||
             isset($seen[$tag.'/'.$name]))throw new RuntimeException('清理预览附件无效');
         if($name==='Git tag'||$name==='PhoneHub.exe'){
             if(version_compare(substr($tag,strlen('phonehub-bootstrap-')),$versions[3],'>='))throw new RuntimeException('保留版本发布资源不可删除');
             if($name==='Git tag')$tagCount++;
             else $releaseCount++;
         }
+        if($name==='Git branch')$branchCount++;
         $seen[$tag.'/'.$name]=true;$bytes+=$size;
     }
-    if($releaseCount>10)throw new RuntimeException('历史安装包单次清理超过限制');
+    if($releaseCount>10||$branchCount>40)throw new RuntimeException('单次清理超过限制');
     foreach($rows as $row)if($row['name']==='PhoneHub.exe'&&!isset($seen[$row['tag'].'/Git tag']))
         throw new RuntimeException('历史安装包缺少对应标签清理计划');
     $blockers=$report['blockers']??[];$verified=$report['verified_versions']??$versions;
@@ -744,14 +747,14 @@ function gh_maint_report_validate(array $report): array {
         throw new RuntimeException('清理预览来源无效');
     if($families){
         foreach($rows as $row){
-            if(in_array($row['name'],['Git tag','PhoneHub.exe'],true))continue;
+            if(in_array($row['name'],['Git tag','PhoneHub.exe','Git branch'],true))continue;
             $family=explode('-',$row['name'],2)[0];
             if($row['tag']!=='phonehub-components'||!in_array($family,$families,true))
                 throw new RuntimeException('清理附件超出已核对范围');
         }
     }
     return ['digest'=>$digest,'versions'=>array_values($versions),'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,
-        'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes,'tag_count'=>$tagCount,'release_count'=>$releaseCount];
+        'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes,'tag_count'=>$tagCount,'release_count'=>$releaseCount,'branch_count'=>$branchCount];
 }
 function gh_maint_read_artifact(string $token,int $run,string $name,string $filename): array {
     $list=gh_maint_api('actions/runs/'.$run.'/artifacts?per_page=100',$token);
@@ -788,7 +791,7 @@ function gh_maint_receipt_validate(array $receipt,array $report): array {
     if(!is_string($digest)||!is_string($report['digest']??null)||!hash_equals($report['digest'],$digest)||
         !is_array($rows)||!array_is_list($rows)||!is_bool($complete)||count($rows)>count($report['candidates']))
         throw new RuntimeException('清理回执格式无效');
-    $allowed=[];$bytes=0;$tagCount=0;$releaseCount=0;
+    $allowed=[];$bytes=0;$tagCount=0;$releaseCount=0;$branchCount=0;
     foreach($report['candidates'] as $row)$allowed[$row['tag'].'/'.$row['name']]=$row['size'];
     foreach($rows as $row){
         if(!is_array($row)||!is_string($row['tag']??null)||!is_string($row['name']??null)||!is_int($row['size']??null))
@@ -797,10 +800,11 @@ function gh_maint_receipt_validate(array $receipt,array $report): array {
         if(!isset($allowed[$key])||$allowed[$key]!==$row['size'])throw new RuntimeException('清理回执超出预览范围');
         if($row['name']==='Git tag')$tagCount++;
         elseif($row['name']==='PhoneHub.exe')$releaseCount++;
+        elseif($row['name']==='Git branch')$branchCount++;
         $bytes+=$row['size'];unset($allowed[$key]);
     }
     if($complete&&$allowed)throw new RuntimeException('清理回执缺少已确认附件');
-    return ['count'=>count($rows),'bytes'=>$bytes,'complete'=>$complete,'tag_count'=>$tagCount,'release_count'=>$releaseCount];
+    return ['count'=>count($rows),'bytes'=>$bytes,'complete'=>$complete,'tag_count'=>$tagCount,'release_count'=>$releaseCount,'branch_count'=>$branchCount];
 }
 function gh_maint_refresh(string $token,array $job): array {
     if(empty($job)||in_array($job['state']??'',['ready','blocked','failed','success','unverified'],true))return $job;
@@ -926,7 +930,7 @@ function gh_maint_render(bool $configured,array $job): void {
     // without a receipt must never imply that the preview was deleted.
     $metrics=is_array($receipt)?$receipt:($report?[
         'count'=>count($report['candidates']),'tag_count'=>$report['tag_count']??0,
-        'release_count'=>$report['release_count']??0,'bytes'=>$report['bytes'],
+        'release_count'=>$report['release_count']??0,'branch_count'=>$report['branch_count']??0,'bytes'=>$report['bytes'],
     ]:null);
     $metricLabel=is_array($receipt)?'已确认删除':($state==='ready'||$state==='blocked'?'本次预览':'原预览（非删除结果）');
     $versions=$report['versions']??[];
@@ -957,8 +961,8 @@ function gh_maint_render(bool $configured,array $job): void {
             <?php if($versions): ?><span class="muted">保留 <?=h(implode(' / ',$versions))?></span><?php endif ?>
           </div>
           <dl class="maintenance-metrics">
-            <?php foreach(['附件'=>max(0,(int)$metrics['count']-(int)($metrics['tag_count']??0)),
-                '标签'=>(int)($metrics['tag_count']??0),'旧 Release'=>(int)($metrics['release_count']??0),
+            <?php foreach(['附件'=>max(0,(int)$metrics['count']-(int)($metrics['tag_count']??0)-(int)($metrics['branch_count']??0)),
+                '标签'=>(int)($metrics['tag_count']??0),'旧 Release'=>(int)($metrics['release_count']??0),'分支'=>(int)($metrics['branch_count']??0),
                 '空间 (MiB)'=>number_format((int)$metrics['bytes']/1048576,1)] as $label=>$value): ?>
               <div><dt><?=h($label)?></dt><dd><?=h((string)$value)?></dd></div>
             <?php endforeach ?>
@@ -978,9 +982,9 @@ function gh_maint_render(bool $configured,array $job): void {
         <details class="help-details" data-refresh-key="github-cleanup-files"><summary><?=is_array($receipt)?'原预览清单':'清理清单'?>（<?=count($report['candidates'])?> 项）</summary>
           <div class="table-scroll maintenance-table" tabindex="0" role="region" aria-label="清理资源明细"><table><thead><tr><th>资源</th><th>类型</th><th>大小</th></tr></thead><tbody>
             <?php foreach($report['candidates'] as $row):
-              $type=match($row['name']){'Git tag'=>'标签','PhoneHub.exe'=>'安装包 / Release',default=>'组件'};
+              $type=match($row['name']){'Git tag'=>'标签','Git branch'=>'分支','PhoneHub.exe'=>'安装包 / Release',default=>'组件'};
               $resource=$type==='组件'?$row['name']:$row['tag'];
-            ?><tr><td class="maintenance-resource"><?=h($resource)?></td><td><?=h($type)?></td><td><?=$row['name']==='Git tag'?'—':h(number_format($row['size']/1048576,2)).' MiB'?></td></tr><?php endforeach ?>
+            ?><tr><td class="maintenance-resource"><?=h($resource)?></td><td><?=h($type)?></td><td><?=in_array($row['name'],['Git tag','Git branch'],true)?'—':h(number_format($row['size']/1048576,2)).' MiB'?></td></tr><?php endforeach ?>
           </tbody></table></div>
           <?php if(!empty($report['signed_versions'])): ?><p>签名目录 <?=h(implode(' / ',$report['signed_versions']))?></p><?php endif ?>
         </details>
@@ -999,7 +1003,7 @@ function gh_maint_render(bool $configured,array $job): void {
         <p>仓库 popowk/data · Actions 读写 · Contents 只读</p>
       </details>
       <details class="help-details" data-refresh-key="github-cleanup-help"><summary>保留规则</summary>
-        <p>保留当前及最近三个发布版本、未覆盖组件、启动器和至少三个最新传统安装包。每次最多清理十个旧安装包及对应 Release、Tags。</p>
+        <p>保留当前及最近三个发布版本、未覆盖组件、启动器和至少三个最新传统安装包。每次最多清理十个旧安装包及对应 Release、Tags，以及四十个已合并开发分支。保护 main、stable、发布分支和未合并分支。</p>
         <p>清理前暂停客户端发布；旧下载链接将失效。下载地址、依赖、签名或预览摘要无法核实时停止。令牌可替换，保留在途任务；移除网站授权不会撤销 GitHub Token。</p>
       </details>
     </details>
