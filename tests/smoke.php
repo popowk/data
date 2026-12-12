@@ -712,6 +712,14 @@ if(gh_maint_report_validate($ghReport)['bytes']!==1024)throw new RuntimeExceptio
  $expanded=gh_maint_report_validate($twoVersionReport);
  if($expanded['release_count']!==50||$expanded['tag_count']!==50||$expanded['branch_count']!==100)
      throw new RuntimeException('expanded cleanup preview limits mismatch');
+ $diagnosticReport=$twoVersionReport;$diagnosticReport['diagnostics']=['publish_total'=>28,'publish_independent'=>26,'publish_current'=>2];
+ $diagnosticValidated=gh_maint_report_validate($diagnosticReport);
+ if($diagnosticValidated['diagnostics']!==$diagnosticReport['diagnostics'])throw new RuntimeException('cleanup diagnostics lost');
+ ob_start();gh_maint_render(true,['state'=>'ready','mode'=>'preview','report'=>$diagnosticValidated]);$diagnosticHtml=ob_get_clean();
+ if(!str_contains($diagnosticHtml,'扫描与保留原因')||!str_contains($diagnosticHtml,'独立历史或无可证实后继'))throw new RuntimeException('cleanup diagnostics UI missing');
+ $diagnosticReport['diagnostics']['publish_total']=-1;
+ try{gh_maint_report_validate($diagnosticReport);throw new LogicException('negative cleanup diagnostic accepted');}catch(RuntimeException $expected){}
+
  $tooMany=$twoVersionReport;
  $tooMany['candidates'][]=['tag'=>'ui/extra','name'=>'Git branch','size'=>0];
  try{gh_maint_report_validate($tooMany);throw new LogicException('oversized branch batch accepted');}catch(RuntimeException $expected){}
