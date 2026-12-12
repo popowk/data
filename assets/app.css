@@ -203,14 +203,14 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 /* Compact maintenance UI uses the shared theme and control tokens. */
 .maintenance-toolbar,.maintenance-result-head,.maintenance-actions,.maintenance-state,.maintenance-auth-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
 .maintenance-toolbar,.maintenance-result-head{justify-content:space-between}
-.maintenance-toolbar{margin-bottom:12px}
+.maintenance-toolbar{margin-bottom:8px}
 .maintenance-link{color:var(--blue);font-size:13px;text-decoration:underline;text-underline-offset:2px}
-.maintenance-result{border:1px solid var(--border);border-radius:var(--control-radius);padding:12px;background:var(--surface-secondary)}
+.maintenance-result{border:1px solid var(--border);border-radius:var(--control-radius);padding:10px;background:var(--surface-secondary)}
 .maintenance-result-head{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
-.maintenance-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:12px 0 0}
+.maintenance-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:8px 0 0}
 .maintenance-metrics div{min-width:0}
 .maintenance-metrics dt{color:var(--muted);font-size:12px;line-height:1.5}
-.maintenance-metrics dd{margin:4px 0 0;color:var(--strong);font-size:22px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.maintenance-metrics dd{margin:4px 0 0;color:var(--strong);font-size:20px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .maintenance-warning{font-size:13px;line-height:1.6;margin:10px 0 0;overflow-wrap:anywhere;color:var(--danger-text);background:var(--danger-bg);padding:8px 10px;border-radius:var(--control-radius)}
 .maintenance-warning p{margin:4px 0}
 .maintenance-state .pill.danger{background:var(--danger-bg);color:var(--danger-text)}
@@ -272,10 +272,6 @@ td.actions{vertical-align:middle}
 .admin-disclosure>summary{font-size:15px;min-height:28px}
 .admin-disclosure[open]>summary{margin-bottom:8px}
 .admin-disclosure:not(.card){padding-bottom:8px;margin-bottom:10px}
-.maintenance-toolbar{margin-bottom:8px}
-.maintenance-result{padding:10px}
-.maintenance-metrics{margin-top:8px;gap:8px}
-.maintenance-metrics dd{font-size:20px}
 .download-settings-secondary{margin-top:10px;padding-top:10px}
 #legacy-operation-packages .package-subsection-head{margin:16px 0 10px}
 #legacy-operation-packages .package-history-head{padding-top:12px}
@@ -368,3 +364,26 @@ button[aria-busy="true"]::after{content:"";position:absolute;left:15%;right:15%;
 /* A filter draft is not the active server query until explicitly submitted. */
 .filter-draft{grid-column:1/-1;color:var(--muted);font-size:12px;line-height:1.5}
 .filter-draft[hidden]{display:none}
+
+/* Maintenance diagnostics use compact key/value rows rather than a second
+   dashboard. Keep large candidate lists scrollable within their own region. */
+#github-maintenance{scroll-margin-top:12px}
+.maintenance-diagnostic-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.maintenance-diagnostic-group{min-width:0;border:1px solid var(--border);border-radius:var(--control-radius);padding:8px 10px}
+.maintenance-diagnostic-group h3{font-size:13px;margin:0 0 4px;color:var(--strong)}
+.maintenance-diagnostic-list{margin:0}
+.maintenance-diagnostic-list>div{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:4px 0}
+.maintenance-diagnostic-list>div+div{border-top:1px solid var(--divider)}
+.maintenance-diagnostic-list dt{min-width:0;overflow-wrap:anywhere}
+.maintenance-diagnostic-list dd{margin:0;flex:none;font-weight:600;font-variant-numeric:tabular-nums;color:var(--strong)}
+.maintenance-archive-note{display:grid;gap:2px;margin-top:8px;padding:8px 10px;border-left:2px solid var(--blue);background:var(--surface-secondary);border-radius:var(--control-radius);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.maintenance-archive-note strong{color:var(--strong);font-size:13px}
+.maintenance-archive-links{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:8px}
+.maintenance-table{max-height:min(52vh,360px);overscroll-behavior:contain}
+.maintenance-table thead th{position:sticky;top:0;z-index:1;background:var(--surface-secondary)}
+@media(max-width:640px){
+  .maintenance-diagnostic-grid{grid-template-columns:1fr;gap:6px}
+  .maintenance-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .maintenance-metrics dd{font-size:18px}
+  .maintenance-table{max-height:46vh}
+}
