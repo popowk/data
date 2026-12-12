@@ -680,6 +680,13 @@ foreach(['github_cleanup_save','github_cleanup_remove','github_cleanup_preview',
     if(!phonehub_role_can_action('owner',$action)||phonehub_role_can_action('global',$action)||phonehub_role_can_action('admin',$action)||phonehub_role_can_action('viewer',$action))
         throw new RuntimeException('GitHub cleanup permission mismatch');
 }
+// Read-only update checks release the PHP session before external I/O.
+$entryCode=file_get_contents(APP_ROOT.'/index.php');
+$updateRoute=substr($entryCode,strpos($entryCode,"if (in_array(\$action,['update_check','update_apply','update_diagnostics'],true))"),1800);
+if(!preg_match('/session_write_close\(\).*?check_update\(\)/s',$updateRoute)||
+    strpos($updateRoute,'require_global_admin()')>strpos($updateRoute,'session_write_close()')||
+    strpos($updateRoute,'apply_update()')<strpos($updateRoute,'session_write_close()'))
+    throw new RuntimeException('read-only update check lock ordering changed');
 $fakeGitHubToken='github_pat_'.str_repeat('A',64);
 $ghCipher=gh_maint_crypt($fakeGitHubToken,true);
 if($ghCipher===$fakeGitHubToken||gh_maint_crypt($ghCipher,false)!==$fakeGitHubToken)

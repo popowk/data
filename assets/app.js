@@ -122,7 +122,7 @@
       if(updateStatus){
         updateStatus.textContent='请重新检查更新';
         const apply=$('#apply-update'),check=$('[data-action="check-update"]');
-        if(apply)apply.disabled=true;
+        if(apply){apply.disabled=true;apply.hidden=true;}
         if(check)check.disabled=updateCheckRunning;
       }
       syncAccountSelection();
@@ -376,26 +376,25 @@
     updateCheckRunning=true;
     if(check)check.disabled=true;
     el.textContent='正在从国内镜像获取版本信息…';
-    if(button)button.disabled=true; updateAvailable=false;
+    if(button){button.disabled=true;button.hidden=true;} updateAvailable=false;
     try {
       const info=await request('update_check');
       if($('#update-status')!==el)return;
       if(info.recovery_pending){
         updateAvailable=true;
-        if(button){button.disabled=false;button.textContent='恢复中断升级';}
-        el.textContent='检测到未完成的升级。请先恢复升级前程序，再重新检查更新。';
+        if(button){button.disabled=false;button.hidden=false;button.textContent='恢复中断升级';}
+        el.textContent='升级中断，请先恢复。';
         return;
       }
       updateAvailable=!!info.available && !!info.signature_verified;
-      if(button)button.disabled=!updateAvailable;
-      if (button) button.textContent=info.repair ? '修复程序文件' : '下载并安装更新';
+      if(button){button.disabled=!updateAvailable;button.hidden=!updateAvailable;button.textContent=info.repair?'修复程序文件':'安装更新';}
       const trustLabel=info.signature_verified
-        ? ' · Ed25519 独立签名验证通过'
-        : ' · 未通过独立验签，禁止安装';
-      el.textContent=(info.mirror_older ? ('镜像版本 v'+info.latest+' 低于当前 v'+info.current+'，已禁止降级') :
+        ? ' · 验签通过'
+        : ' · 验签失败，禁止安装';
+      el.textContent=(info.mirror_older ? ('镜像 v'+info.latest+' 较旧，禁止降级') :
         info.repair ? ('检测到 '+(info.repair_files?.length||0)+' 个签名文件缺失、变更或待清理：'+(info.repair_files||[]).join('、')+'。确认后备份并修复') :
-        info.available ? ('发现新版本 v'+info.latest+'（当前 v'+info.current+'），可下载安装') : ('当前已是最新版本 v'+info.current+'，签名文件完整'))+trustLabel;
-    } catch(err){if($('#update-status')===el){el.textContent='检查失败：'+err.message;toast(err.message,true);}}
+        info.available ? ('发现新版本 v'+info.latest) : ('已是最新版本'))+trustLabel;
+    } catch(err){if($('#update-status')===el){el.textContent='检查失败：'+err.message;}}
     finally{
       updateCheckRunning=false;
       const currentCheck=$('[data-action="check-update"]');
@@ -658,5 +657,5 @@
     }
   });
   syncAccountSelection();
-  if ($('#update-status')) checkUpdate();
+  // Entering maintenance is intentionally idle: only an explicit click checks the mirror.
 })();
