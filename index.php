@@ -621,8 +621,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <div class="page-title"><div><h1>历史操作包</h1></div></div>
 <?php release_package_overview(); ?>
 <?php elseif($view==='update'): ?>
-<div class="page-title"><div><h1>系统维护</h1></div></div>
-<nav class="update-actions maintenance-nav" aria-label="系统维护导航"><a class="btn" href="?view=performance">接口性能</a><a class="btn" href="?view=audit">操作记录</a><?php if($adminRole==='owner'): ?><a class="btn" href="#maintenance-backup">备份密钥</a><?php endif ?></nav>
+<div class="page-title"><div><h1>系统维护</h1></div><nav class="section-links" aria-label="系统维护导航"><a href="?view=performance">接口性能</a><a href="?view=audit">操作记录</a><?php if($adminRole==='owner'): ?><a href="#maintenance-backup">备份密钥</a><?php endif ?></nav></div>
 <div class="card update-card" id="maintenance-update">
 <div class="card-head"><h2>当前版本 v<?=h(app_version())?></h2><div class="maintenance-actions"><button class="btn primary" data-action="check-update">检查更新</button><button class="btn" data-action="diagnose-update">运行环境自检</button><?php if($adminRole==='owner'): ?><button class="btn" id="apply-update" data-action="apply-update" disabled hidden>安装更新</button><?php endif ?></div></div>
 <p id="update-status" class="update-status" role="status" aria-live="polite">尚未检查</p><div id="update-diagnostics" class="update-status" role="status" aria-live="polite"></div></div>
