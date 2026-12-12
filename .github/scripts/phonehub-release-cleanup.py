@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 REPO = "popowk/data"
@@ -27,6 +28,10 @@ COVERED = frozenset(("runtime", "workbench", "libraries", "assets", "agent"))
 HASH = re.compile(r"[a-f0-9]{64}")
 COMPONENT = re.compile(r"(runtime|workbench|libraries|assets|agent|updater-engine|tools)-([a-f0-9]{64})\.zip")
 BOOTSTRAP = re.compile(r"phonehub-bootstrap-(\d+)\.(\d+)\.(\d+)")
+
+class InventoryChanged(RuntimeError):
+    """A read-only inventory raced a live publication."""
+
 
 def require(ok, message):
     if not ok:
@@ -776,8 +781,8 @@ def build_plan(directory):
                         "bootstrap_total": sum(bool(BOOTSTRAP.fullmatch(r["tag_name"])) for r in releases),
                         "bootstrap_candidates": sum(a["name"] == "PhoneHub.exe" for a in candidates)})
     now = latest_asset()
-    require(now["id"] == current["id"] and now["digest"] == current["digest"] and pages_head() == head,
-            "Catalog or Pages release changed during inventory")
+    if now["id"] != current["id"] or now["digest"] != current["digest"] or pages_head() != head:
+        raise InventoryChanged("Catalog or Pages release changed during inventory")
     return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in history],
             "pages_head": head, "pages_history": [[v, r] for v, r, _ in history],
             "public_download_digest": sha(download.encode()) if download is not None else None,
@@ -1086,7 +1091,42 @@ def self_test():
             assert "archive required" in str(exc).lower()
         else:
             raise AssertionError("unreachable history accepted")
-    print("PASS: retention, verified archival, branch lineage, receipts and HTTP 525 branch-only scope guards")
+    # Preview may retry only a known inventory race; apply and other
+    # validation failures must stop without retrying.
+    sample_plan = {"versions": ["0.17.86", "0.17.85"]}
+    with patch(__name__ + ".build_plan", side_effect=[InventoryChanged("changed"), sample_plan]) as build, \
+         patch("time.sleep") as sleep:
+        assert build_stable_plan(preview=True) == sample_plan
+        assert build.call_count == 2 and sleep.call_count == 1
+        assert build.call_args_list[0].args[0] != build.call_args_list[1].args[0]
+    for preview, error, expected_calls in [(False, InventoryChanged("changed"), 1),
+                                            (True, InventoryChanged("changed"), 3),
+                                            (True, RuntimeError("signature invalid"), 1)]:
+        with patch(__name__ + ".build_plan", side_effect=error) as build, patch("time.sleep") as sleep:
+            try:
+                build_stable_plan(preview=preview)
+            except RuntimeError as exc:
+                assert exc is error
+            else:
+                raise AssertionError("Unsafe inventory accepted")
+            assert build.call_count == expected_calls and sleep.call_count == expected_calls - 1
+    print("PASS: retention, verified archival, branch lineage, receipts, preview race retries and HTTP 525 branch-only scope guards")
+
+def build_stable_plan(*, preview):
+    # Retry only an explicitly detected publication race during read-only
+    # preview. A fresh directory prevents mixing files from two inventories.
+    attempts = 3 if preview else 1
+    for attempt in range(attempts):
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                return build_plan(Path(tmp))
+        except InventoryChanged:
+            if attempt + 1 == attempts:
+                raise
+            print("Publication changed during preview; rebuilding inventory (" +
+                  str(attempt + 2) + "/" + str(attempts) + ")", flush=True)
+            time.sleep(3 * (attempt + 1))
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -1097,8 +1137,7 @@ def main():
         self_test()
         return
     require(os.environ.get("GH_REPO") == REPO, "Wrong repository")
-    with tempfile.TemporaryDirectory() as tmp:
-        plan = build_plan(Path(tmp))
+    plan = build_stable_plan(preview=args.apply is None)
     digest = plan_digest(plan)
     summary = ["## PhoneHub historical asset cleanup", "", "Retained catalog versions: " + ", ".join(plan["versions"]),
                "", "Plan SHA256: " + digest, "", "Candidates: " + str(len(plan["candidates"])),
