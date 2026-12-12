@@ -36,7 +36,7 @@ function phonehub_client_log_filters(array $query): array {
     }
     return ['q'=>$q,'search_by'=>$mode,'page'=>$page,'user_id'=>$userId?:null,
         'where'=>$conditions?' WHERE '.implode(' AND ',$conditions):'',
-        'params'=>$params];
+        'params'=>$params,'needs_customer_join'=>$q!==''&&$mode!=='error'];
 }
 
 /** A preview is bound to member IDs, their normalized authorization state
@@ -939,7 +939,10 @@ function feature_view(string $view): void {
 
     } elseif($view==='client_logs') {
         $filters=phonehub_client_log_filters($_GET);
-        $from=' FROM phonehub_client_logs l LEFT JOIN phonehub_users u ON u.id=l.user_id LEFT JOIN phonehub_deleted_customers dc ON dc.user_id=l.user_id';
+        // Only username searches need customer joins while counting/selecting IDs.
+        // Hydrate current and deleted customer names for the visible page only.
+        $from=' FROM phonehub_client_logs l';
+        if($filters['needs_customer_join'])$from.=' LEFT JOIN phonehub_users u ON u.id=l.user_id LEFT JOIN phonehub_deleted_customers dc ON dc.user_id=l.user_id';
         $where=$filters['where'];
         $params=$filters['params'];
         $total=(int)sql('SELECT COUNT(*)'.$from.$where,$params)->fetchColumn();
@@ -947,9 +950,9 @@ function feature_view(string $view): void {
         $page=min($filters['page'],$pages);
         $offset=($page-1)*50;
         $ids=phonehub_admin_page_ids('l.id',$from.$where,50,$offset);
-        $logs=sql('SELECT l.level,l.event,l.message,l.created_at,COALESCE(u.username,dc.username,CONCAT("历史客户 #",l.user_id)) AS username FROM '.$ids.
+        $logs=$total>0?sql('SELECT l.level,l.event,l.message,l.created_at,COALESCE(u.username,dc.username,CONCAT("历史客户 #",l.user_id)) AS username FROM '.$ids.
             ' JOIN phonehub_client_logs l ON l.id=page_ids.page_id
-              LEFT JOIN phonehub_users u ON u.id=l.user_id LEFT JOIN phonehub_deleted_customers dc ON dc.user_id=l.user_id ORDER BY l.id DESC',$params)->fetchAll();
+              LEFT JOIN phonehub_users u ON u.id=l.user_id LEFT JOIN phonehub_deleted_customers dc ON dc.user_id=l.user_id ORDER BY l.id DESC',$params)->fetchAll():[];
         $pageLink=static function(int $number) use ($filters): string {
             return 'index.php?'.http_build_query([
                 'view'=>'client_logs','q'=>$filters['q'],'search_by'=>$filters['search_by'],
@@ -1459,9 +1462,11 @@ function phonehub_communications_view(): void {
         } elseif ($q==='' && $source==='all' && $filter==='all') {
             $total=(int)sql('SELECT COUNT(*) FROM phonehub_feedback')->fetchColumn();
         } else {
-            $total=(int)sql('SELECT COUNT(*) FROM phonehub_feedback f
-                LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id
-                LEFT JOIN phonehub_groups g ON g.id=m.group_id'.$whereSql,$params)->fetchColumn();
+            // Source/status filters only inspect the feedback table. Group names
+            // are needed during the count only when searching a keyword.
+            $feedbackFrom=' FROM phonehub_feedback f';
+            if($q!=='')$feedbackFrom.=' LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id LEFT JOIN phonehub_groups g ON g.id=m.group_id';
+            $total=(int)sql('SELECT COUNT(*)'.$feedbackFrom.$whereSql,$params)->fetchColumn();
         }
     } else {
         $total=(int)sql('SELECT COUNT(*) FROM phonehub_announcements a'.$announcementWhere,$announcementParams)->fetchColumn();
@@ -1513,7 +1518,7 @@ function phonehub_communications_view(): void {
       <?php if(!$rows): ?><p class="muted">暂无公告</p><?php endif ?>
     </div>
     <?php else:
-      $rows=sql('SELECT f.id,f.user_id,f.username,f.content,f.contact,f.handled_at,f.handled_by,f.handled_note,f.created_at,g.name AS group_name FROM phonehub_feedback f LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id LEFT JOIN phonehub_groups g ON g.id=m.group_id'.$whereSql.' ORDER BY f.id DESC LIMIT 20 OFFSET '.$offset,$params)->fetchAll();
+      $rows=$total>0?sql('SELECT f.id,f.user_id,f.username,f.content,f.contact,f.handled_at,f.handled_by,f.handled_note,f.created_at,g.name AS group_name FROM phonehub_feedback f LEFT JOIN phonehub_user_meta m ON m.user_id=f.user_id LEFT JOIN phonehub_groups g ON g.id=m.group_id'.$whereSql.' ORDER BY f.id DESC LIMIT 20 OFFSET '.$offset,$params)->fetchAll():[];
     ?>
     <div class="card"><div class="card-head"><h2>客户反馈</h2><span class="count"><?=$total?> 条</span></div>
       <?php phonehub_admin_tabs('反馈状态',$filter,[
