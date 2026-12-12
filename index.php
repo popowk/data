@@ -430,18 +430,27 @@ $accountFields="SELECT u.id,u.username,u.enabled,u.device_limit,u.license_until,
     (SELECT COUNT(*) FROM phonehub_mobile_devices d
       WHERE d.user_id=u.id AND d.enabled=1) AS active_mobiles";
 if ($view==='dashboard') {
-    // All customer-only counters share one aggregate scan and UTC snapshot.
+    // Customer, expiry, activity and quota counters share one user scan and UTC snapshot.
     $dashboardSummary=sql("SELECT COUNT(*) AS total,
-       COALESCE(SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END),0) AS enabled,
-       COALESCE(SUM(CASE WHEN enabled=1 AND license_until>=UTC_TIMESTAMP()
-         AND license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS due7,
-       COALESCE(SUM(CASE WHEN enabled=1 AND license_until>=UTC_TIMESTAMP()
-         AND license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS due30,
-       COALESCE(SUM(CASE WHEN enabled=1 AND license_until<UTC_TIMESTAMP() THEN 1 ELSE 0 END),0) AS expired,
-       COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS active7,
-       COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at IS NOT NULL AND last_active_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS inactive30,
-       COALESCE(SUM(CASE WHEN enabled=1 AND last_active_at IS NULL THEN 1 ELSE 0 END),0) AS never_active
-       FROM phonehub_users")->fetch();
+       COALESCE(SUM(CASE WHEN u.enabled=1 THEN 1 ELSE 0 END),0) AS enabled,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.license_until>=UTC_TIMESTAMP()
+         AND u.license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS due7,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.license_until>=UTC_TIMESTAMP()
+         AND u.license_until<=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS due30,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.license_until<UTC_TIMESTAMP() THEN 1 ELSE 0 END),0) AS expired,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.last_active_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 7 DAY) THEN 1 ELSE 0 END),0) AS active7,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.last_active_at IS NOT NULL AND u.last_active_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY) THEN 1 ELSE 0 END),0) AS inactive30,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND u.last_active_at IS NULL THEN 1 ELSE 0 END),0) AS never_active,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
+         AND u.device_limit>0 AND COALESCE(s.used_pc,0)*5>=u.device_limit*4 THEN 1 ELSE 0 END),0) AS pc80,
+       COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
+         AND m.mobile_limit>0 AND COALESCE(d.used_mobile,0)*5>=m.mobile_limit*4 THEN 1 ELSE 0 END),0) AS mobile80
+       FROM phonehub_users u
+       LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
+       LEFT JOIN (SELECT user_id,COUNT(DISTINCT device_id) AS used_pc FROM phonehub_sessions
+         WHERE expires_at>UTC_TIMESTAMP() GROUP BY user_id) s ON s.user_id=u.id
+       LEFT JOIN (SELECT user_id,COUNT(*) AS used_mobile FROM phonehub_mobile_devices
+         WHERE enabled=1 GROUP BY user_id) d ON d.user_id=u.id")->fetch();
     $total=(int)$dashboardSummary['total'];
     $enabled=(int)$dashboardSummary['enabled'];
     $expiryAlerts=$activitySummary=$dashboardSummary;
@@ -453,17 +462,7 @@ if ($view==='dashboard') {
           WHERE s.user_id=u.id AND s.expires_at>UTC_TIMESTAMP()) AS active_devices";
     $accounts=$total>0?sql($dashboardFields.' FROM '.phonehub_admin_page_ids('u.id',' FROM phonehub_users u',8,0).
         ' JOIN phonehub_users u ON u.id=page_ids.page_id LEFT JOIN phonehub_user_meta m ON m.user_id=u.id LEFT JOIN phonehub_groups g ON g.id=m.group_id ORDER BY u.id DESC')->fetchAll():[];
-    $quotaAlerts=sql("SELECT
-       COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
-         AND u.device_limit>0 AND COALESCE(s.used_pc,0)*5>=u.device_limit*4 THEN 1 ELSE 0 END),0) AS pc80,
-       COALESCE(SUM(CASE WHEN u.enabled=1 AND (u.license_until IS NULL OR u.license_until>=UTC_TIMESTAMP())
-         AND m.mobile_limit>0 AND COALESCE(d.used_mobile,0)*5>=m.mobile_limit*4 THEN 1 ELSE 0 END),0) AS mobile80
-       FROM phonehub_users u
-       LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
-       LEFT JOIN (SELECT user_id,COUNT(DISTINCT device_id) AS used_pc FROM phonehub_sessions
-         WHERE expires_at>UTC_TIMESTAMP() GROUP BY user_id) s ON s.user_id=u.id
-       LEFT JOIN (SELECT user_id,COUNT(*) AS used_mobile FROM phonehub_mobile_devices
-         WHERE enabled=1 GROUP BY user_id) d ON d.user_id=u.id")->fetch();
+    $quotaAlerts=$dashboardSummary;
 }
 if ($view==='accounts') {
     $accountFilters=phonehub_account_filters($_GET);
@@ -504,11 +503,11 @@ $activeNav=match($view) {
 ?>
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf" content="<?=h(csrf())?>"><title>PhoneHub 管理控制台</title><link rel="stylesheet" href="assets/app.css?v=<?=rawurlencode(app_version())?>"></head>
-<body><div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">P</span><strong>PhoneHub</strong></div>
+<body><a class="skip-link" href="#content">跳到主内容</a><div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">P</span><strong>PhoneHub</strong></div>
 <nav aria-label="后台主导航"><?php foreach ($nav as $route=>$label): if (!phonehub_role_can_view($adminRole,$route)) continue; ?><a class="<?= $activeNav===$route?'active':'' ?>" <?=$activeNav===$route?'aria-current="'.($view===$route?'page':'location').'"':''?> href="?view=<?=h($route)?>"><?=h($label)?></a><?php endforeach ?></nav>
 </aside>
 <div class="main"><header class="topbar"><div class="admin-context"><?=h(phonehub_role_label($adminRole))?> <small>v<?=h(app_version())?></small></div><div class="top-right"><div class="theme-choice" role="group" aria-label="界面主题"><button type="button" data-theme-choice="auto" aria-pressed="true" aria-label="跟随系统">系统</button><button type="button" data-theme-choice="light" aria-pressed="false" aria-label="浅色主题">浅色</button><button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="深色主题">深色</button></div><span class="admin-name"><?=h($_SESSION['admin_user']??'管理员')?></span><button class="text-button" data-action="logout">退出</button></div></header>
-<main id="content" class="content">
+<main id="content" class="content" tabindex="-1">
 <?php if ($view==='dashboard'): ?>
 <div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts">查看客户</a></div>
 <div class="stats"><div class="stat"><span>客户总数</span><strong><?=$total?></strong></div><div class="stat"><span>已启用账号</span><strong><?=$enabled?></strong></div><div class="stat"><span>在线电脑</span><strong><?=$devices?></strong></div><div class="stat"><span>客户分组</span><strong><?=$groupCount?></strong></div></div>
@@ -533,7 +532,8 @@ $activeNav=match($view) {
 <?php if(phonehub_role_can_action($adminRole,'account_save')): ?>
 <div class="card editor" id="account-editor" hidden><div class="card-head"><h2 id="editor-title">创建客户</h2><button class="text-button" data-action="close-editor">关闭</button></div>
 <form data-ajax="account_save"><input name="action" type="hidden" value="account_save"><input name="id" type="hidden" value="0">
-<div class="form-grid">
+<div class="form-grid account-editor-grid">
+<h3 class="form-section-heading">基础授权</h3>
 <div class="field span2" id="opening-plan-field"><label for="opening-plan">客户套餐</label><select id="opening-plan" name="opening_plan" required><option value="">请选择客户套餐</option><?php foreach($accountPlanTemplates as $code=>$plan): ?><option value="<?=h($code)?>" data-pc="<?=(int)$plan['device_limit']?>" data-mobile="<?=(int)$plan['mobile_limit']?>" data-enabled="<?=(int)$plan['enabled']?>" <?=$plan['enabled']?'':'disabled'?>><?=h($plan['label'])?><?=$plan['enabled']?'':'（已停用）'?> · <?=(int)$plan['device_limit']?> 台电脑 / <?=(int)$plan['mobile_limit']?> 台手机</option><?php endforeach ?><option value="custom">自定义授权额度</option></select><span class="footnote">切换套餐将更新电脑与手机额度，其他权限不变。</span></div>
 <div class="field"><label for="account-username">客户账号</label><input id="account-username" name="username" required minlength="3" maxlength="64"></div>
 <div class="field" id="customer-create-password-field"><label for="customer-create-password">初始密码（可选）</label>
@@ -544,12 +544,13 @@ $activeNav=match($view) {
 <div class="field"><label for="account-license_until">到期时间（留空永久，北京时间）</label><input id="account-license_until" name="license_until" type="datetime-local" step="1"></div>
 <div class="field"><label for="account-device_limit">电脑授权名额（1–100）</label><input id="account-device_limit" name="device_limit" type="number" min="1" max="100" value="3"></div>
 <div class="field"><label for="account-mobile_limit">安卓手机名额（0 表示禁止绑定）</label><input id="account-mobile_limit" name="mobile_limit" type="number" min="0" max="1000" value="1"></div>
+<h3 class="form-section-heading">使用权限</h3>
 <fieldset class="field span2 entitlement-field"><legend>平台与扩展权限</legend><?php phonehub_admin_entitlement_options(['douyin'],$adminRole==='admin'?['mcp','skill','mcp-codex','mcp-harness']:[]); ?><small class="muted">MCP / Skill 须同时开启全局权限。</small></fieldset>
 <div class="field"><label class="check-row"><input type="checkbox" name="enabled" checked> 启用账号</label></div>
 <div class="field"><label class="check-row"><input type="checkbox" name="ai_enabled" checked> 允许使用 AI</label></div>
-<div class="field"><label for="account-ai_daily_limit">AI 每日请求额度（0–5000）</label><input id="account-ai_daily_limit" name="ai_daily_limit" type="number" min="0" max="5000" value="100"></div>
-<div class="field span2"><label class="check-row"><input type="checkbox" name="allow_client_ai_key" <?=$adminRole==='admin'?'disabled':''?>> 允许该客户自带 Key（还需全局开关）</label></div>
-<div class="field span2"><label for="account-notes">内部备注</label><input id="account-notes" name="notes" maxlength="500" placeholder="可填写客户联系方式、购买产品等"></div>
+<div class="field"><label for="account-ai_daily_limit">AI 日额度（0–5000）</label><input id="account-ai_daily_limit" name="ai_daily_limit" type="number" min="0" max="5000" value="100"></div>
+<div class="field"><label class="check-row"><input type="checkbox" name="allow_client_ai_key" <?=$adminRole==='admin'?'disabled':''?>> 允许自带 Key（需全局开启）</label></div>
+<div class="field span2 account-notes-field"><label for="account-notes">内部备注</label><input id="account-notes" name="notes" maxlength="500" placeholder="可填写客户联系方式、购买产品等"></div>
 </div><div class="editor-actions"><button class="btn primary">保存授权</button></div></form></div>
 <?php endif ?>
 <div class="card account-filter-card">
@@ -593,16 +594,16 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
       '', '&', PHP_QUERY_RFC3986);
 };
 ?>
-<div class="card" id="customer-list"><div class="card-head"><h2>客户列表</h2><?php if(phonehub_role_can_view($adminRole,'account_history')): ?><a class="small-link" href="?view=account_history">已删除客户</a><?php endif ?><span class="count">共 <?=$accountTotal?> 位</span></div>
+<div class="card" id="customer-list"><div class="card-head"><h2>客户列表</h2><span class="table-timezone">北京时间</span><?php if(phonehub_role_can_view($adminRole,'account_history')): ?><a class="small-link" href="?view=account_history">已删除客户</a><?php endif ?><span class="count">共 <?=$accountTotal?> 位</span></div>
 <?php $canBulk=phonehub_role_can_action($adminRole,'account_bulk'); if($canBulk): ?>
 <form id="customer-bulk-form" class="inline-form customer-bulk-form" data-ajax="account_bulk">
 <input type="hidden" name="action" value="account_bulk">
 <select name="operation" aria-label="批量操作"><option value="disable">批量停用</option><option value="enable">批量启用</option><option value="move">移动分组</option><?php if(phonehub_role_can_action($adminRole,'account_delete')): ?><option value="delete">批量删除</option><?php endif ?></select>
 <select name="group_id" aria-label="目标分组" hidden disabled><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select>
 <output class="bulk-selection-count" aria-live="polite" data-account-selection-count>已选 0 位</output><button class="btn" type="submit" disabled>执行</button></form><?php endif ?>
-<div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-account-select-all aria-label="选择本页全部客户"></th><?php endif ?><th>客户账号</th><th>客户套餐</th><th>分组</th><th>电脑名额</th><th>手机额度</th><th>最后活跃（北京时间）</th><th>授权截止（北京时间）</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
+<div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-account-select-all aria-label="选择本页全部客户"></th><?php endif ?><th>客户账号</th><th>套餐</th><th>分组</th><th title="已用 / 电脑名额">电脑<br><span class="table-column-note">已用 / 名额</span></th><th title="已用 / 手机额度">手机<br><span class="table-column-note">已用 / 额度</span></th><th title="最后活跃（北京时间）" aria-label="最后活跃（北京时间）">最后活跃</th><th title="授权截止（北京时间）" aria-label="授权截止（北京时间）">授权截止</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
 <?php foreach($accounts as $a): $payload=['id'=>(int)$a['id'],'username'=>$a['username'],'group_id'=>(int)$a['group_id'],'device_limit'=>(int)$a['device_limit'],'mobile_limit'=>(int)$a['mobile_limit'],'opening_plan_code'=>$a['opening_plan_code']??null,'license_until'=>utc_to_input($a['license_until']),'entitlements'=>json_decode((string)$a['entitlements'],true)?:[],'notes'=>$a['notes'],'enabled'=>(bool)$a['enabled'],'ai_enabled'=>(bool)$a['ai_enabled'],'allow_client_ai_key'=>(bool)$a['allow_client_ai_key'],'ai_daily_limit'=>(int)$a['ai_daily_limit']]; ?>
-<tr><?php if($canBulk): ?><td><input type="checkbox" form="customer-bulk-form" name="ids[]" value="<?=(int)$a['id']?>" data-customer-name="<?=h($a['username'])?>" aria-label="选择 <?=h($a['username'])?>"></td><?php endif ?><td class="customer-name"><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td><?=h(implode('、',array_map(static fn($x)=>phonehub_admin_entitlement_labels()[$x]??$x,$payload['entitlements'])))?></td>
+<tr><?php if($canBulk): ?><td><input type="checkbox" form="customer-bulk-form" name="ids[]" value="<?=(int)$a['id']?>" data-customer-name="<?=h($a['username'])?>" aria-label="选择 <?=h($a['username'])?>"></td><?php endif ?><td class="customer-name"><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td class="table-wrap-cell"><?=h(implode('、',array_map(static fn($x)=>phonehub_admin_entitlement_labels()[$x]??$x,$payload['entitlements'])))?></td>
 <td><span class="pill <?= (int)$a['enabled']?'ok':'off'?>"><?= (int)$a['enabled']?'启用':'停用'?></span></td><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><td class="actions"><div class="row-actions">
 <button class="small-link" data-edit="<?=h(json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP|JSON_HEX_TAG))?>">编辑</button>
 <details class="account-more" data-refresh-key="account-more-<?=(int)$a['id']?>"><summary>更多</summary><div class="account-more-actions"><button class="small-link" data-action="reset-account-password" data-id="<?=(int)$a['id']?>">重置密码</button>

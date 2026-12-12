@@ -458,13 +458,13 @@ function release_admin_view(): void {
         <input id="release-history-filter" name="release_q" maxlength="48" value="<?=h($releaseQ)?>" placeholder="core / stable / 1.0.0">
         <button type="submit" class="btn">筛选版本</button>
       </form>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>更新目标</th><th>渠道</th><th>版本</th><th>最低客户端</th><th>大小</th><th>状态</th><th>操作</th></tr></thead><tbody>
-        <?php foreach($list as $x): ?><tr><td><?=h($x['platform'])?></td><td><?=h($x['channel'])?></td><td><b><?=h($x['version'])?></b></td><td><?=h($x['min_client'])?></td><td><?=number_format((int)$x['size_bytes']/1024/1024,2)?> MB</td><td><span class="pill <?=(int)$x['enabled']?'ok':'off'?>"><?=(int)$x['enabled']?'已发布':'已停用'?></span></td><td><button class="small-link" data-action="release-toggle" data-id="<?=(int)$x['id']?>"><?=(int)$x['enabled']?'暂停下载':'恢复下载'?></button>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>目标</th><th>渠道</th><th>版本</th><th title="最低客户端版本">最低版本</th><th>大小</th><th>状态</th><th>操作</th></tr></thead><tbody>
+        <?php foreach($list as $x): ?><tr><td><?=h($x['platform'])?></td><td><?=h($x['channel'])?></td><td><b><?=h($x['version'])?></b></td><td><?=h($x['min_client'])?></td><td><?=number_format((int)$x['size_bytes']/1024/1024,2)?> MB</td><td><span class="pill <?=(int)$x['enabled']?'ok':'off'?>"><?=(int)$x['enabled']?'已发布':'已停用'?></span></td><td><div class="row-actions"><button class="small-link" data-action="release-toggle" data-id="<?=(int)$x['id']?>"><?=(int)$x['enabled']?'暂停下载':'恢复下载'?></button>
         <?php if($canDeleteCore($x)): ?>
         <button class="small-link danger-action" data-action="release-delete"
-          data-id="<?=(int)$x['id']?>" data-label="<?=h($x['channel'].' core v'.$x['version'])?>">永久删除旧版</button>
+          data-id="<?=(int)$x['id']?>" data-label="<?=h($x['channel'].' core v'.$x['version'])?>" aria-label="永久删除旧版">删除</button>
         <?php endif ?>
-        </td></tr><?php endforeach ?>
+        </div></td></tr><?php endforeach ?>
         <?php if(!$list): ?><tr><td colspan="7" class="empty-result">没有符合条件的发布版本</td></tr><?php endif ?>
       </tbody></table></div>
       <?php phonehub_admin_pagination($releasePage,$releasePages,$releasePageLink,'签名版本分页','device-pager',false); ?>
