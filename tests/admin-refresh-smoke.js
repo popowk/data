@@ -38,7 +38,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   // The communications page has no account bulk form; refresh must not touch it.
   syncAccountSelection();
   // Model an account page with real selector-specific return values.
-  const output={textContent:''},submit={disabled:true};
+  const output={textContent:''},submit={disabled:true,textContent:'',classList:{toggle(name,value){assert.equal(name,'danger-action');submit.danger=value;}}};
   master={checked:false,indeterminate:false,disabled:false};
   rows=[{checked:false},{checked:false}];
   bulk={elements:{group_id:{hidden:true,disabled:true},operation:{value:'disable'}},
@@ -50,7 +50,10 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   rows[1].checked=true;bulk.elements.operation.value='move';syncAccountSelection();
   assert.equal(master.checked,true);assert.equal(master.indeterminate,false);
   assert.equal(bulk.elements.group_id.hidden,false);assert.equal(bulk.elements.group_id.disabled,false);
+  bulk.elements.operation.value='delete';syncAccountSelection();
+  assert.equal(submit.textContent,'删除所选');assert.equal(submit.danger,true);assert.equal(submit.disabled,false);
   rows=[];bulk.elements.operation.value='disable';syncAccountSelection();
+  assert.equal(submit.textContent,'执行');assert.equal(submit.danger,false);
   assert.equal(master.disabled,true);assert.equal(submit.disabled,true);
   assert.equal(bulk.elements.group_id.hidden,true);assert.equal(bulk.elements.group_id.disabled,true);
   updateStatus={textContent:''};updateButton={disabled:false,textContent:''};checkButton={disabled:false};
