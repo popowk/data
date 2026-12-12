@@ -154,6 +154,14 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const identified=pollGithubStatus();
   pending.shift()({ok:true,json:async()=>({ok:true,state:'pending',run:123,html:'<div></div>'})});
   await identified;assert.equal(githubTask,running);assert.equal([...timers.values()][0].ms,5000);
+  for(let i=1;i<=6;i++){
+    const unchanged=pollGithubStatus();
+    assert.equal(pending.length,1);
+    pending.shift()({ok:true,json:async()=>({ok:true,state:'pending',run:123})});
+    await unchanged;
+    assert.equal(timers.size,1);
+    assert.equal([...timers.values()][0].ms,i>=6?15000:i>=3?10000:5000);
+  }
   // A detached panel must not receive a late result.
   const stale=pollGithubStatus();
   const newer=task('pending',123);githubTask=newer;rendered=ready;
