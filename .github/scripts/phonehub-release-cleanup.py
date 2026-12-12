@@ -401,6 +401,119 @@ def merged_branch_candidates(cutoff):
             break
     return result
 
+PUBLISH_PREFIX = "phonehub-publish-"
+
+def publish_version(name):
+    if not isinstance(name, str) or not name.startswith(PUBLISH_PREFIX):
+        return None
+    version = name[len(PUBLISH_PREFIX):]
+    return version_key(version) if VERSION.fullmatch(version) and len(version) <= 32 else None
+
+def publish_branches(branches):
+    return {b["name"]: b for b in branches if publish_version(b.get("name")) is not None}
+
+def newest_publish_names(branches):
+    return set(sorted(branches, key=publish_version, reverse=True)[:RETAIN_COUNT])
+
+def lineage_anchors(branches, parents):
+    # Only direct, verified Git parent edges between live publication heads
+    # count. Keep the newest terminal of each lineage; never discard an
+    # independent historical commit just because its publication is old.
+    by_sha = {}
+    for name, row in branches.items():
+        by_sha.setdefault(row["commit"]["sha"], []).append(name)
+    children = {name: [] for name in branches}
+    for child, links in parents.items():
+        for sha in links:
+            for parent in by_sha.get(sha, []):
+                if publish_version(parent) < publish_version(child):
+                    children[parent].append(child)
+    anchors = {}
+    for name in sorted(branches, key=publish_version, reverse=True):
+        newer = sorted(children[name], key=publish_version, reverse=True)
+        anchors[name] = anchors[newer[0]] if newer else name
+    return anchors
+
+def publication_record(branch, anchor, workflow, refs, protected, oldest, cutoff):
+    name = branch.get("name", "")
+    version = publish_version(name)
+    head = branch.get("commit", {}).get("sha", "")
+    target = anchor.get("name", "")
+    target_version = publish_version(target)
+    anchor_sha = anchor.get("commit", {}).get("sha", "")
+    if (version is None or target_version is None or target_version <= version or
+            version >= version_key(oldest) or name in protected or name in refs or
+            branch.get("protected") is not False or not COMMIT.fullmatch(head) or
+            not COMMIT.fullmatch(anchor_sha) or anchor_sha == head):
+        return None
+    if (workflow.get("head_branch") != name or workflow.get("head_sha") != head or
+            workflow.get("event") != "push" or workflow.get("status") != "completed" or
+            workflow.get("conclusion") != "success" or
+            workflow.get("name") != "PhoneHub V" + name[len(PUBLISH_PREFIX):] + " release staging" or
+            type(workflow.get("id")) is not int or not workflow.get("updated_at") or
+            timestamp(workflow["updated_at"]) >= cutoff):
+        return None
+    return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head,
+            "publication_run": workflow["id"], "anchor": target, "anchor_sha": anchor_sha}
+
+def reachable_from(sha, anchor_sha):
+    result = api("compare/" + sha + "..." + anchor_sha + "?per_page=1")
+    return result.get("status") == "ahead" and result.get("behind_by") == 0
+
+def publication_candidates(oldest, cutoff, limit):
+    if limit <= 0:
+        return []
+    branches = publish_branches(api("branches?per_page=100", True))
+    protected = newest_publish_names(branches)
+    refs = open_branch_refs()
+    parents = {}
+    for name, row in branches.items():
+        head = row["commit"]["sha"]
+        require(COMMIT.fullmatch(head), "Invalid publication branch head")
+        commit = api("git/commits/" + head)
+        require(commit.get("sha") == head and isinstance(commit.get("parents"), list),
+                "Invalid publication commit graph")
+        links = [parent["sha"] for parent in commit["parents"]]
+        require(all(COMMIT.fullmatch(link) for link in links), "Invalid publication parent")
+        parents[name] = links
+    anchors = lineage_anchors(branches, parents)
+    result = []
+    for name in sorted(branches, key=publish_version):
+        if (anchors[name] == name or name in protected or name in refs or
+                publish_version(name) >= version_key(oldest) or branches[name].get("protected") is not False):
+            continue
+        row = branches[name]
+        runs = api("actions/runs?branch=" + name + "&head_sha=" + row["commit"]["sha"] + "&event=push&per_page=100")
+        for workflow in sorted(runs.get("workflow_runs", []), key=lambda r: r["id"]):
+            item = publication_record(row, branches[anchors[name]], workflow, refs, protected, oldest, cutoff)
+            if item and reachable_from(item["sha"], item["anchor_sha"]):
+                result.append(item)
+                break
+        if len(result) >= limit:
+            break
+    return result
+
+def delete_publication_branch(item, plan):
+    name = item["tag"]
+    require(publish_version(name) is not None and item["name"] == BRANCH_ITEM and item["size"] == 0,
+            "Invalid publication branch")
+    require(item["anchor"] not in {row["tag"] for row in plan["candidates"] if row["name"] == BRANCH_ITEM},
+            "Publication history anchor must be retained")
+    branches = publish_branches(api("branches?per_page=100", True))
+    workflow = api("actions/runs/" + str(item["publication_run"]))
+    require(publication_record(branches.get(name, {}), branches.get(item["anchor"], {}), workflow,
+                               open_branch_refs(), newest_publish_names(branches), plan["versions"][-1],
+                               timestamp(plan["cutoff"])) == item and reachable_from(item["sha"], item["anchor_sha"]),
+            "Publication branch or retained history changed")
+    require_branch_idle(name)
+    run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + name)
+
+def require_branch_idle(name):
+    from urllib.parse import quote
+    for status in ("queued", "in_progress", "waiting", "requested", "pending"):
+        runs = api("actions/runs?branch=" + quote(name, safe="") + "&status=" + status + "&per_page=1")
+        require(runs.get("total_count") == 0, "Branch has active workflow")
+
 def delete_merged_branch(item, plan):
     require(branch_name_ok(item["tag"]) and item["name"] == BRANCH_ITEM and item["size"] == 0,
             "Invalid development branch target")
@@ -410,11 +523,7 @@ def delete_merged_branch(item, plan):
     pr = api("pulls/" + str(item["pr"]))
     require(branch_record(branch, pr, open_branch_refs(), timestamp(plan["cutoff"])) == item
             and tag_ancestor(item["merge_sha"]), "Branch changed, protected or not fully merged")
-    # Check active jobs on this particular development branch as well.
-    for status in ("queued", "in_progress", "waiting", "requested", "pending"):
-        from urllib.parse import quote
-        runs = api("actions/runs?branch=" + quote(name, safe="") + "&status=" + status + "&per_page=1")
-        require(runs.get("total_count") == 0, "Development branch has active workflow")
+    require_branch_idle(name)
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + name)
 
 def build_plan(directory):
@@ -483,7 +592,9 @@ def build_plan(directory):
     ]
     if not blockers:
         candidates.extend(orphan_tags(releases, set(protected_tags), history[-1][0], download))
-        candidates.extend(merged_branch_candidates(cutoff))
+        development = merged_branch_candidates(cutoff)
+        candidates.extend(development)
+        candidates.extend(publication_candidates(history[-1][0], cutoff, BRANCH_BATCH_LIMIT - len(development)))
         legacy, legacy_protected = legacy_candidates(releases, signed_tags, history[-1][0], download, cutoff)
         protected_tags = sorted(legacy_protected)
         for item in legacy:
@@ -534,7 +645,10 @@ def apply_plan(plan, receipt=None, receipt_path=None):
         no_publisher()
         check_current(plan)
         if item["name"] == BRANCH_ITEM:
-            delete_merged_branch(item, plan)
+            if "publication_run" in item:
+                delete_publication_branch(item, plan)
+            else:
+                delete_merged_branch(item, plan)
         elif item["name"] == TAG_ITEM:
             delete_orphan_tag(item, plan)
         elif item["name"] == "PhoneHub.exe":
@@ -681,7 +795,25 @@ def self_test():
     assert branch_record(sample_branch,dict(sample_pr,merge_commit_sha=None),set(),cutoff) is None
     for name in ("main","stable","phonehub-publish-0.17.32","feature/../main"):
         assert not branch_name_ok(name)
-    print("PASS: retention, protected assets, receipts, releases, tags and merged branch guards")
+    # Test publication lineage without touching GitHub.
+    versions = ["0.17.50", "0.17.51", "0.17.52", "0.17.53"]
+    publish = {PUBLISH_PREFIX+v: {"name":PUBLISH_PREFIX+v, "commit":{"sha":str(i+1)*40}, "protected":False}
+               for i,v in enumerate(versions)}
+    first, second, terminal, independent = publish
+    anchors = lineage_anchors(publish, {first:[],second:["1"*40],terminal:["2"*40],independent:[]})
+    assert anchors[first] == anchors[second] == anchors[terminal] == terminal
+    assert anchors[independent] == independent
+    workflow = {"id":1,"name":"PhoneHub V0.17.50 release staging","head_branch":first,"head_sha":"1"*40,
+                "event":"push","status":"completed","conclusion":"success","updated_at":"2026-12-01T00:00:00Z"}
+    record = publication_record(publish[first],publish[terminal],workflow,set(),set(),"0.17.67",cutoff)
+    assert record and record["anchor"] == terminal
+    assert publication_record(publish[first],publish[terminal],workflow,set(),{first},"0.17.67",cutoff) is None
+    assert publication_record(publish[first],publish[terminal],workflow,{first},set(),"0.17.67",cutoff) is None
+    assert publication_record(publish[first],publish[terminal],workflow,set(),set(),"0.17.50",cutoff) is None
+    assert publication_record(publish[first],publish[first],workflow,set(),set(),"0.17.67",cutoff) is None
+    assert publication_record(publish[first],publish[terminal],dict(workflow,conclusion="failure"),set(),set(),"0.17.67",cutoff) is None
+    assert publication_record(publish[first],publish[terminal],dict(workflow,head_sha="9"*40),set(),set(),"0.17.67",cutoff) is None
+    print("PASS: retention, protected assets, receipts, releases, tags and branch lineage guards")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -705,7 +837,8 @@ def main():
     summary.append("Unknown component families, launchers and newest legacy installers remain protected.")
     summary.append("Legacy Releases to retire: " + str(sum(a["name"] == "PhoneHub.exe" for a in plan["candidates"])))
     summary.append("Orphan tags: " + str(sum(a["name"] == TAG_ITEM for a in plan["candidates"])))
-    summary.append("Merged development branches: " + str(sum(a["name"] == BRANCH_ITEM for a in plan["candidates"])))
+    summary.append("Merged development branches: " + str(sum(a["name"] == BRANCH_ITEM and "publication_run" not in a for a in plan["candidates"])))
+    summary.append("Retired publication branches: " + str(sum("publication_run" in a for a in plan["candidates"])))
     if plan["blockers"]:
         summary.append("Cleanup blocked; all possible dependencies retained.")
         summary.extend("- " + reason for reason in plan["blockers"])
