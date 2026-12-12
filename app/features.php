@@ -1504,7 +1504,7 @@ function phonehub_communications_view(): void {
             default=>implode('、',$a['group_names']),
         };
       ?>
-        <details class="help-details" data-refresh-key="announcement-<?=(int)$a['id']?>"><summary><?=!empty($a['pinned'])?'[置顶] ':''?><?=h($a['title'])?> · <?=h($groupLabel?:'未配置分组')?> · <?=h($state)?></summary>
+        <details class="help-details record-disclosure" data-refresh-key="announcement-<?=(int)$a['id']?>"><summary><span class="record-title"><?=!empty($a['pinned'])?'[置顶] ':''?><?=h($a['title'])?></span> <span class="record-meta"><?=h($groupLabel?:'未配置分组')?></span> <span class="pill <?=$state==='已发布'?'ok':'off'?>"><?=h($state)?></span></summary>
           <p class="muted"><?=h(utc_to_cn($a['updated_at']))?><?php if($a['expires_at']): ?> · 截止 <?=h(utc_to_cn($a['expires_at']))?><?php endif ?></p>
           <?php phonehub_announcement_form($groups,$a); ?>
           <?php if((int)$a['enabled']): ?><form data-ajax="announcement_toggle"><input type="hidden" name="action" value="announcement_toggle"><input type="hidden" name="id" value="<?=(int)$a['id']?>"><input type="hidden" name="enabled" value="0"><button class="btn" type="submit">停用公告</button></form><?php else: ?><button class="small-link danger-action" data-action="delete-announcement" data-id="<?=(int)$a['id']?>">删除公告</button><?php endif ?>
@@ -1528,11 +1528,11 @@ function phonehub_communications_view(): void {
         <?php if($q!==''): ?><a class="btn" href="?view=communications&amp;tab=feedback&amp;status=<?=h($filter)?>">清除</a><?php endif ?>
       </form>
       <?php foreach($rows as $f): ?>
-      <details class="help-details" data-refresh-key="feedback-<?=(int)$f['id']?>-<?=$f['handled_at']?'handled':'pending'?>" <?=$f['handled_at']?'':'open'?>><summary><?=$f['user_id']===null?'未登录（账号未验证）':'已登录'?> · <?=h($f['username']!==''?$f['username']:'未填写账号')?><?=$f['user_id']!==null?' · '.h($f['group_name']??'未分组'):''?> · <?=$f['handled_at']?'已处理':'待处理'?></summary>
-        <p class="muted"><?=h(utc_to_cn($f['created_at']))?><?php if($f['user_id']===null && $f['contact']!==null): ?> · 联系方式（未验证）：<?=h($f['contact'])?><?php endif ?></p><div><?=nl2br(h($f['content']),false)?></div>
+      <details class="help-details record-disclosure" data-refresh-key="feedback-<?=(int)$f['id']?>-<?=$f['handled_at']?'handled':'pending'?>" <?=$f['handled_at']?'':'open'?>><summary><span class="record-title"><?=h($f['username']!==''?$f['username']:'未填写账号')?></span> <span class="record-meta"><?=$f['user_id']===null?'未登录（账号未验证）':'已登录 · '.h($f['group_name']??'未分组')?></span> <span class="pill <?=$f['handled_at']?'off':'ok'?>"><?=$f['handled_at']?'已处理':'待处理'?></span></summary>
+        <p class="muted"><?=h(utc_to_cn($f['created_at']))?><?php if($f['user_id']===null && $f['contact']!==null): ?> · 联系方式（未验证）：<?=h($f['contact'])?><?php endif ?></p><div class="feedback-content"><?=nl2br(h($f['content']),false)?></div>
         <form data-ajax="feedback_handle"><input type="hidden" name="action" value="feedback_handle"><input type="hidden" name="id" value="<?=(int)$f['id']?>">
           <div class="field"><label>处理备注（内部可见）</label><textarea name="handled_note" rows="2" maxlength="1000" placeholder="记录处理结果或跟进情况"><?=h($f['handled_note']??'')?></textarea></div>
-          <button class="btn <?=$f['handled_at']?'':'primary'?>" type="submit"><?=$f['handled_at']?'保存处理备注':'标记已处理并保存备注'?></button>
+          <button class="btn <?=$f['handled_at']?'':'primary'?>" type="submit"><?=$f['handled_at']?'保存处理备注':'标记已处理'?></button>
         </form>
         <?php if($f['handled_at']): ?><p class="muted">处理人 ID：<?=(int)$f['handled_by']?> · 处理时间：<?=h(utc_to_cn($f['handled_at']))?></p>
           <form data-ajax="feedback_reopen"><input type="hidden" name="action" value="feedback_reopen"><input type="hidden" name="id" value="<?=(int)$f['id']?>"><button class="btn" type="submit">重新打开</button></form>
