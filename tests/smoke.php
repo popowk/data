@@ -738,6 +738,17 @@ foreach(['main','stable','phonehub-publish-0.17.68','phonehub-publish-0.17.65','
     $branchReport['candidates'][1]['tag']=$protectedBranch;
     try{gh_maint_report_validate($branchReport);throw new LogicException('protected branch accepted');}catch(RuntimeException $expected){}
 }
+$outageReport=$ghReport;
+$outageReport['installer_warning']='Public installer URL: curl exit 22, HTTP 525';
+$outageReport['candidates']=[['tag'=>'feature/old','name'=>'Git branch','size'=>0]];
+$outageValidated=gh_maint_report_validate($outageReport);
+if($outageValidated['branch_count']!==1||$outageValidated['bytes']!==0||$outageValidated['installer_warning']!==$outageReport['installer_warning'])
+    throw new RuntimeException('installer outage scope mismatch');
+ob_start();gh_maint_render(true,['state'=>'ready','mode'=>'preview','report'=>$outageValidated]);$outageHtml=ob_get_clean();
+if(!str_contains($outageHtml,'仅开放分支清理')||!str_contains($outageHtml,'data-action="github-cleanup-apply"'))
+    throw new RuntimeException('installer outage branch-only UI mismatch');
+$outageReport['candidates'][]=$ghReport['candidates'][0];
+try{gh_maint_report_validate($outageReport);throw new LogicException('installer outage allowed attachment deletion');}catch(RuntimeException $expected){}
 // State-based maintenance layout: only the current operation and one metric strip.
 foreach(['pending','ready','success','failed','blocked','unverified'] as $uiState){
     $uiJob=['state'=>$uiState,'mode'=>'preview','report'=>$legacyValidated,'run'=>123];
