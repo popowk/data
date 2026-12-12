@@ -191,6 +191,25 @@
     }
     markFilterDraft(after);
   }
+  // Restore horizontal positions only for explicitly keyed, unique tables.
+  // New/ambiguous keys start at the default position; never copy selection.
+  function tableScrollRestore(current,updated){
+    const collect=root=>{
+      const keyed=new Map();
+      for(const el of root.querySelectorAll('[data-scroll-key]')){
+        const key=el.dataset.scrollKey;
+        if(!key)continue;
+        keyed.set(key,keyed.has(key)?null:el);
+      }
+      return keyed;
+    };
+    const previous=collect(current),next=collect(updated),positions=[];
+    for(const [key,el] of next){
+      const old=previous.get(key);
+      if(old&&el)positions.push([el,old.scrollLeft]);
+    }
+    return ()=>{for(const [el,left] of positions)el.scrollLeft=left;};
+  }
   let refreshQueue=Promise.resolve(),queuedRefresh=null;
   function refreshContent() {
     // Coalesce only requests waiting to start; a mutation committed during
@@ -207,12 +226,10 @@
       if(!updated || !root.isConnected)throw new Error('页面会话可能已失效');
       preserveDetails(root,updated);
       preserveCustomerFilters(root,updated);
-      const previousTable=root.querySelector?.('#customer-list .table-scroll');
-      const nextTable=updated.querySelector?.('#customer-list .table-scroll');
-      const previousLeft=previousTable?.scrollLeft||0;
+      const restoreScroll=tableScrollRestore(root,updated);
       const focusTarget=refreshFocusTarget(root,updated,document.activeElement);
       root.replaceWith(updated);
-      if(nextTable)nextTable.scrollLeft=previousLeft;
+      restoreScroll();
       // Refreshing maintenance replaces the verification controls. Never carry
       // the old page's approval into a new set of controls.
       updateAvailable=false;
