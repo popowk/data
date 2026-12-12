@@ -983,7 +983,7 @@ function feature_view(string $view): void {
         </div>
         <div class="card">
           <div class="card-head"><h2>日志列表</h2><span class="count">匹配 <?=number_format($total)?> 条 · 每页 50 条</span></div>
-          <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="client-logs"><table><thead><tr>
           <th>时间（北京时间）</th><th>客户</th><th>级别</th><th>事件</th><th>内容（最多 2000 字）</th>
           </tr></thead><tbody>
           <?php foreach($logs as $l): ?><tr>
@@ -1161,7 +1161,7 @@ function plan_admin_view(): void {
       </form>
     </div>
     <div class="card" id="plan-list"><div class="card-head"><h2>开户套餐</h2><span class="count"><?=count($plans)?> 个</span></div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>套餐</th><th>模板额度<br><span class="table-column-note">电脑 / 手机</span></th><th>开户客户</th><th>实际总额度<br><span class="table-column-note">电脑 / 手机</span></th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="plans"><table><thead><tr><th>套餐</th><th>模板额度<br><span class="table-column-note">电脑 / 手机</span></th><th>开户客户</th><th>实际总额度<br><span class="table-column-note">电脑 / 手机</span></th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
       <?php foreach($plans as $p):
         $edit=['id'=>(int)$p['id'],'name'=>$p['name'],'device_limit'=>(int)$p['device_limit'],
            'mobile_limit'=>(int)$p['mobile_limit'],'sort_order'=>(int)$p['sort_order']];
