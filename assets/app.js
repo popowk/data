@@ -316,8 +316,8 @@
     const fileInput=event.target;
     if(!fileInput.matches('form[data-ajax="package_publish"] input[name="file"]'))return;
     const form=fileInput.form,file=fileInput.files?.[0],hint=form.querySelector('[data-package-identity]');
-    if(!file){if(hint)hint.textContent='选择文件后自动识别包 ID 和版本。';return;}
     form.elements.package_id.value='';form.elements.version.value='';
+    if(!file){if(hint)hint.textContent='选择文件后自动识别包 ID 和版本。';return;}
     if(file.size>12582912){if(hint)hint.textContent='文件超过 12 MiB。';return;}
     try {
       const data=JSON.parse(await file.text());
@@ -327,7 +327,9 @@
       if(id)form.elements.package_id.value=id;
       if(version!==null)form.elements.version.value=String(version);
       if(hint)hint.textContent=id&&version!==null?'已识别 '+id+' v'+version:'旧格式或字段缺失，请补全包 ID 和版本；发布时服务器会校验。';
-    } catch(error) {if(hint)hint.textContent='JSON 无法读取，请检查文件。';}
+    } catch(error) {
+      if(fileInput.files?.[0]===file&&form.isConnected&&hint)hint.textContent='JSON 无法读取，请检查文件。';
+    }
   });
   document.addEventListener('submit',async event=>{
     const form=event.target.closest('form[data-ajax]');if (!form)return;
