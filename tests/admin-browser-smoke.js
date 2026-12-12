@@ -260,6 +260,12 @@ async function main(){
       await panel.locator(':scope > summary').click();
     }
     const downloads=page.locator('#download-settings');
+    assert.equal(await downloads.evaluate(el=>el.open),false);
+    await downloads.locator(':scope > summary').focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await downloads.evaluate(el=>el.open),true);
+    await noOverflow('expanded download settings');
+    assert.equal(await page.getByRole('navigation',{name:'版本页面导航'}).getByRole('link').count(),3);
     for(const action of ['scrcpy_url_save','main_program_url_save']){
       const form=downloads.locator('form[data-ajax="'+action+'"]');
       assert.equal(await form.locator('input[type="url"][name="download_url"]').count(),1);
@@ -276,6 +282,7 @@ async function main(){
     });
     await goto('update');await noOverflow('maintenance');
     assert.equal(updateRequests,0,'Entering maintenance must not contact update mirror');
+    assert.equal(await page.getByRole('navigation',{name:'系统维护导航'}).getByRole('link',{name:'接口性能'}).count(),1);
     assert.equal(await page.locator('#update-status').innerText(),'尚未检查');
     await page.locator('[data-action="check-update"]').click();
     await page.waitForFunction(()=>document.querySelector('[data-action="check-update"]').disabled);
