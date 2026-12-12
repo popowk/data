@@ -364,3 +364,7 @@ button[aria-busy="true"]::after{content:"";position:absolute;left:15%;right:15%;
 .pagination-current{color:var(--muted);font-variant-numeric:tabular-nums;white-space:normal;text-align:center}
 .account-pagination .btn,.device-pager .btn{min-height:30px;padding:4px 9px}
 @media(max-width:640px){.confirm-dialog{padding:14px}.account-pagination .btn,.device-pager .btn{min-height:40px}}
+
+/* A filter draft is not the active server query until explicitly submitted. */
+.filter-draft{grid-column:1/-1;color:var(--muted);font-size:12px;line-height:1.5}
+.filter-draft[hidden]{display:none}
