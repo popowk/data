@@ -135,7 +135,7 @@ async function main(){
     await goto('accounts');await noOverflow('accounts list');
     assert.equal(await page.locator('#account-editor .form-section-heading').count(),2);
     assert.equal(await page.locator('#customer-list .table-timezone').innerText(),'北京时间');
-    assert.equal(await page.locator('#customer-list').getByRole('columnheader',{name:'最后活跃（北京时间）'}).innerText(),'最后活跃');
+    assert.equal(await page.locator('#customer-list th[aria-label="最后活跃（北京时间）"]').innerText(),'最后活跃');
     const filters=page.locator('form.account-filter-form');
     const extra=filters.locator('details');
     assert.equal(await extra.evaluate(el=>el.open),false);
