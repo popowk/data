@@ -1157,7 +1157,7 @@ function plan_admin_view(): void {
         <div class="editor-actions"><button class="btn primary" type="submit">保存套餐</button></div>
       </form>
     </div>
-    <div class="card"><div class="card-head"><h2>开户套餐</h2><span class="count"><?=count($plans)?> 个</span></div>
+    <div class="card" id="plan-list"><div class="card-head"><h2>开户套餐</h2><span class="count"><?=count($plans)?> 个</span></div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>套餐</th><th>模板额度<br><span class="table-column-note">电脑 / 手机</span></th><th>开户客户</th><th>实际总额度<br><span class="table-column-note">电脑 / 手机</span></th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
       <?php foreach($plans as $p):
         $edit=['id'=>(int)$p['id'],'name'=>$p['name'],'device_limit'=>(int)$p['device_limit'],
