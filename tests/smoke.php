@@ -717,6 +717,16 @@ if(gh_maint_report_validate($ghReport)['bytes']!==1024)throw new RuntimeExceptio
  if($diagnosticValidated['diagnostics']!==$diagnosticReport['diagnostics'])throw new RuntimeException('cleanup diagnostics lost');
  ob_start();gh_maint_render(true,['state'=>'ready','mode'=>'preview','report'=>$diagnosticValidated]);$diagnosticHtml=ob_get_clean();
  if(!str_contains($diagnosticHtml,'扫描与保留原因')||!str_contains($diagnosticHtml,'独立历史或无可证实后继'))throw new RuntimeException('cleanup diagnostics UI missing');
+ $archiveReport=$twoVersionReport;
+ $archiveReport['candidates']=[['tag'=>'phonehub-publish-0.17.50','name'=>'Git branch','size'=>0,'archive_required'=>true]];
+ $archiveValidated=gh_maint_report_validate($archiveReport);
+ if($archiveValidated['archive_count']!==1||empty($archiveValidated['candidates'][0]['archive_required']))throw new RuntimeException('archive metadata lost');
+ ob_start();gh_maint_render(true,['state'=>'ready','mode'=>'preview','report'=>$archiveValidated]);$archiveHtml=ob_get_clean();
+ if(!str_contains($archiveHtml,'archive/phonehub-publications')||!str_contains($archiveHtml,'data-archive-count="1"')||!str_contains($archiveHtml,'先归档再清理'))throw new RuntimeException('archive warning missing');
+ $archiveReport['candidates'][0]['tag']='ui/not-publication';
+ try{gh_maint_report_validate($archiveReport);throw new LogicException('invalid archive target accepted');}catch(RuntimeException $expected){}
+ $archiveReport['candidates'][0]['tag']='phonehub-publish-0.17.67';
+ try{gh_maint_report_validate($archiveReport);throw new LogicException('rollback archive target accepted');}catch(RuntimeException $expected){}
  $diagnosticReport['diagnostics']['publish_total']=-1;
  try{gh_maint_report_validate($diagnosticReport);throw new LogicException('negative cleanup diagnostic accepted');}catch(RuntimeException $expected){}
 
