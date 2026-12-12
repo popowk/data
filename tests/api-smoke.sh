@@ -479,6 +479,31 @@ grep -q '到期与名额提醒' "$adminHtml"
 grep -q '7 天内到期' "$adminHtml"
 grep -q '电脑名额 ≥ 80%' "$adminHtml"
 grep -q '手机名额 ≥ 80%' "$adminHtml"
+# Every displayed alert must match its destination's independent count.
+dashboardCounts=$(php -r '
+require "app/core.php";
+$filters=["status=enabled&expiry=due7","status=enabled&expiry=due30","status=enabled&expiry=expired",
+    "usage=pc80","usage=mobile80","status=enabled&activity=active7",
+    "status=enabled&activity=inactive30","status=enabled&activity=never"];
+$counts=[];
+foreach($filters as $query){
+    parse_str($query,$args);
+    $filter=phonehub_account_filters($args);
+    $from=" FROM phonehub_users u".($filter["needs_meta"]?" LEFT JOIN phonehub_user_meta m ON m.user_id=u.id":"");
+    $counts[$query]=(int)sql("SELECT COUNT(*)".$from.$filter["where"],$filter["params"])->fetchColumn();
+}
+echo json_encode($counts,JSON_THROW_ON_ERROR);
+')
+DASHBOARD_COUNTS="$dashboardCounts" python3 - "$adminHtml" <<'PY'
+import html, json, os, re, sys
+from pathlib import Path
+expected = json.loads(os.environ["DASHBOARD_COUNTS"])
+markup = Path(sys.argv[1]).read_text(encoding="utf-8")
+for query, count in expected.items():
+    href = html.escape("index.php?view=accounts&" + query, quote=True)
+    match = re.search(r'<a\s+class="stat"\s+href="' + re.escape(href) + r'">.*?<strong>(\d+)</strong>.*?</a>', markup, re.S)
+    assert match is not None and int(match.group(1)) == count, (query, count, match.group(1) if match else "missing")
+PY
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=accounts&expiry=due7' -o "$adminHtml"
 grep -q 'ci_open_plan_user' "$adminHtml"
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=accounts&usage=pc80' -o "$adminHtml"
