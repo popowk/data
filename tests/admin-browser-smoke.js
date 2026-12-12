@@ -62,6 +62,10 @@ async function main(){
     await page.emulateMedia({colorScheme:'dark'});assert.equal(await scheme(),'dark');
     await page.emulateMedia({colorScheme:'light'});assert.equal(await scheme(),'light');
     const mainNav=page.getByRole('navigation',{name:'后台主导航'});
+    const skip=page.getByRole('link',{name:'跳到主内容',exact:true});
+    assert.equal(await skip.getAttribute('href'),'#content');
+    await skip.focus();await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#content').evaluate(el=>document.activeElement===el),true);
     assert.equal(await mainNav.locator('[aria-current="page"]').count(),1);
     assert.equal(await mainNav.getByRole('link',{name:'历史操作包',exact:true}).count(),0);
     assert.equal(await page.locator('.admin-context').innerText().then(s=>s.includes('全局管理员')),true);
@@ -93,6 +97,8 @@ async function main(){
     await registration.locator(':scope > summary').focus();await page.keyboard.press('Enter');
     assert.equal(await registration.evaluate(el=>el.open),true);
     assert.equal(await registration.locator('form[data-ajax="registration_save"]').count(),1);
+    assert.equal(await registration.locator('.form-section-heading').count(),2);
+    assert.equal(await page.locator('#plan-editor').getByLabel('套餐名称').count(),1);
     assert.equal(await registration.locator('.entitlement-options input[name="entitlements[]"]').count(),6);
     assert.equal(await registration.locator('.entitlement-options input:disabled').count(),0);
     await noOverflow('registration settings');
@@ -127,6 +133,7 @@ async function main(){
     assert.equal(await batchForm.getByRole('button',{name:'预览批量修改'}).count(),1);
     await noOverflow('compact group bulk form');
     await goto('accounts');await noOverflow('accounts list');
+    assert.equal(await page.locator('#account-editor .form-section-heading').count(),2);
     assert.equal(await page.locator('#customer-list .table-timezone').innerText(),'北京时间');
     assert.equal(await page.locator('#customer-list').getByRole('columnheader',{name:'最后活跃（北京时间）'}).innerText(),'最后活跃');
     const filters=page.locator('form.account-filter-form');
