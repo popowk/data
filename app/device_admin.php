@@ -156,14 +156,14 @@ function device_admin_view(): void {
     <?php if($tab==='computers'): ?>
     <section>
       <div class="card"><div class="card-head"><h2>电脑设备与会话</h2></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户账号</th><th>电脑 ID（完整值可复制）</th><th>有效会话</th><th>会话到期</th><th>管理操作</th></tr></thead><tbody>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户账号</th><th>电脑 ID</th><th>会话数</th><th>会话到期</th><th>操作</th></tr></thead><tbody>
         <?php foreach($computers as $d): ?>
         <tr><td><b><?=h($d['username'])?></b></td>
-          <td><code><?=h(substr($d['device_id'],0,20))?>…</code>
-            <button class="small-link" type="button" data-device-copy="<?=h($d['device_id'])?>">复制 ID</button></td>
+          <td><div class="row-actions"><code><?=h(substr($d['device_id'],0,20))?>…</code>
+            <button class="small-link" type="button" data-device-copy="<?=h($d['device_id'])?>" title="复制完整电脑 ID">复制 ID</button></div></td>
           <td><?=(int)$d['sessions']?></td><td><?=h(utc_to_cn($d['expires_at']))?></td>
-          <td><button class="small-link" data-action="revoke-session" data-id="<?=(int)$d['id']?>">撤销该电脑全部会话</button>
-          <?php if($canBlock): ?><button class="small-link danger-action" data-action="device-block" data-kind="computer_id" data-id="<?=(int)$d['id']?>">拉黑电脑 ID</button><?php endif ?></td></tr>
+          <td><div class="row-actions"><button class="small-link" data-action="revoke-session" data-id="<?=(int)$d['id']?>" title="撤销该电脑全部会话" aria-label="撤销该电脑全部会话">踢下线</button>
+          <?php if($canBlock): ?><button class="small-link danger-action" data-action="device-block" data-kind="computer_id" data-id="<?=(int)$d['id']?>" title="拉黑电脑 ID" aria-label="拉黑电脑 ID">拉黑</button><?php endif ?></div></td></tr>
         <?php endforeach ?>
         <?php if(!$computers): ?><tr><td colspan="5" class="empty-result">没有符合条件的电脑设备</td></tr><?php endif ?>
         </tbody></table></div></div>
@@ -181,18 +181,18 @@ function device_admin_view(): void {
     <?php if($tab==='mobiles'): ?>
     <section>
       <div class="card"><div class="card-head"><h2>安卓手机绑定</h2></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>管理操作</th></tr></thead><tbody>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>操作</th></tr></thead><tbody>
         <?php foreach($phones as $d): ?>
           <tr><td><b><?=h($d['username'])?></b></td><td><?=h($d['phone_model']?:'型号未上报')?><small class="device-subline"><?=h($d['display_name'])?></small></td>
           <td><code><?=h(substr($d['phone_id'],0,14))?>…</code></td>
           <td><span class="pill <?=((int)$d['blacklisted']||(int)$d['enabled']===0)?'off':'ok'?>"><?=((int)$d['blacklisted'])?'已拉黑':((int)$d['enabled']===1?'已绑定':'已解绑')?></span></td>
           <td><?=h(utc_to_cn($d['last_seen']?:$d['created_at']))?></td>
-          <td class="device-commands">
+          <td class="device-commands"><div class="row-actions">
             <?php if((int)$d['enabled']): ?><button class="small-link" data-action="mobile-revoke" data-id="<?=(int)$d['id']?>">解绑</button><?php endif ?>
             <?php if($canBlock): ?>
               <button class="small-link danger-action" data-action="device-block" data-kind="phone_id" data-id="<?=(int)$d['id']?>">拉黑指纹</button>
             <?php endif ?>
-          </td></tr>
+          </div></td></tr>
         <?php endforeach ?>
         <?php if(!$phones): ?><tr><td colspan="6" class="empty-result">没有符合条件的手机记录</td></tr><?php endif ?>
         </tbody></table></div>
@@ -237,7 +237,7 @@ function device_admin_view(): void {
         <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>禁止类型</th><th>标识摘要</th><th>原因</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
         <?php foreach($blacklist as $b): $typeName=['computer_id'=>'电脑 ID','phone_id'=>'手机指纹'][$b['identifier_type']]??'其他'; ?>
           <tr><td><?=h($typeName)?></td><td><code><?=h(substr($b['identifier_hash'],0,16))?>…</code></td>
-            <td><?=h($b['reason'])?></td><td><?=h(utc_to_cn($b['created_at']))?></td>
+            <td class="table-wrap-cell"><?=h($b['reason'])?></td><td><?=h(utc_to_cn($b['created_at']))?></td>
             <td><?php if($canBlock): ?><button class="small-link" data-action="mobile-unblacklist" data-id="<?=(int)$b['id']?>">解除拉黑</button><?php else: ?><span class="muted">设备管理员操作</span><?php endif ?></td>
           </tr>
         <?php endforeach ?>
