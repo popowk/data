@@ -973,7 +973,7 @@ function gh_maint_render(bool $configured,array $job): void {
     $metricLabel=is_array($receipt)?'已确认删除':($state==='ready'||$state==='blocked'?'本次预览':'原预览（非删除结果）');
     $versions=$report['versions']??[];
     ?>
-    <details class="card admin-disclosure github-maintenance" data-refresh-key="github-maintenance" <?=($configured||$job)?'open':''?>>
+    <details class="card admin-disclosure github-maintenance" id="github-maintenance" data-refresh-key="github-maintenance" <?=($configured||$job)?'open':''?>>
       <summary>GitHub 发布资源 <span class="pill <?=$configured?'ok':'off'?>"><?=$configured?'已授权':'未授权'?></span></summary>
       <div data-github-task-state="<?=h($state)?>" data-github-task-run="<?=(int)($job['run']??0)?>">
       <?php if($configured): ?>
@@ -999,8 +999,8 @@ function gh_maint_render(bool $configured,array $job): void {
             <?php if($versions): ?><span class="muted">保留 <?=h(implode(' / ',$versions))?></span><?php endif ?>
           </div>
           <dl class="maintenance-metrics">
-            <?php foreach(['附件'=>max(0,(int)$metrics['count']-(int)($metrics['tag_count']??0)-(int)($metrics['branch_count']??0)),
-                '标签'=>(int)($metrics['tag_count']??0),'旧 Release'=>(int)($metrics['release_count']??0),'分支'=>(int)($metrics['branch_count']??0),
+            <?php foreach(['组件附件'=>max(0,(int)$metrics['count']-(int)($metrics['tag_count']??0)-(int)($metrics['branch_count']??0)-(int)($metrics['release_count']??0)),
+                '标签'=>(int)($metrics['tag_count']??0),'旧安装包'=>(int)($metrics['release_count']??0),'分支'=>(int)($metrics['branch_count']??0),
                 '空间 (MiB)'=>number_format((int)$metrics['bytes']/1048576,1)] as $label=>$value): ?>
               <div><dt><?=h($label)?></dt><dd><?=h((string)$value)?></dd></div>
             <?php endforeach ?>
@@ -1009,9 +1009,9 @@ function gh_maint_render(bool $configured,array $job): void {
       <?php endif ?>
       <?php if(!empty($receipt['archive_head'])&&!empty($receipt['archived_count'])): ?>
         <details class="help-details" data-refresh-key="github-archive-receipt"><summary>已核验归档 <?=(int)$receipt['archived_count']?> 个分支</summary>
-          <p><a class="maintenance-link" href="https://github.com/popowk/data/commit/<?=h($receipt['archive_head'])?>" target="_blank" rel="noopener">查看归档提交</a> · <a class="maintenance-link" href="https://github.com/popowk/data/tree/archive/phonehub-publications" target="_blank" rel="noopener">归档分支</a></p>
-          <p class="muted">归档数量与已删除数量独立统计。恢复历史时可使用对应原始提交 SHA，不会自动重建发布分支。</p>
-          <div class="table-scroll maintenance-table"><table><thead><tr><th>原分支</th><th>原始提交</th></tr></thead><tbody>
+          <div class="maintenance-archive-links"><a class="maintenance-link" href="https://github.com/popowk/data/commit/<?=h($receipt['archive_head'])?>" target="_blank" rel="noopener">归档提交</a><a class="maintenance-link" href="https://github.com/popowk/data/tree/archive/phonehub-publications" target="_blank" rel="noopener">归档分支</a></div>
+          <p class="muted">通过原始提交恢复历史；不会自动重建发布分支。</p>
+          <div class="table-scroll maintenance-table" tabindex="0" role="region" aria-label="归档历史"><table><thead><tr><th>原分支</th><th>原始提交</th></tr></thead><tbody>
           <?php foreach($receipt['archived'] as $tag=>$sha): ?><tr><td><?=h($tag)?></td><td><a class="maintenance-link" href="https://github.com/popowk/data/commit/<?=h($sha)?>" target="_blank" rel="noopener"><?=h(substr($sha,0,12))?></a></td></tr><?php endforeach ?>
           </tbody></table></div>
         </details>
@@ -1034,11 +1034,25 @@ function gh_maint_render(bool $configured,array $job): void {
       <?php endif ?>
       <?php if(!empty($report['diagnostics'])): ?>
         <details class="help-details" data-refresh-key="github-cleanup-diagnostics"><summary>扫描与保留原因</summary>
-          <?php $diagnosticLabels=['dev_total'=>'开发分支总数','dev_protected_or_open'=>'受保护或关联开放 PR','dev_no_verified_merge'=>'未核实合并或未过安全期','dev_batch_remaining'=>'开发分支待下批扫描','publish_total'=>'发布分支总数','publish_current'=>'当前及回退发布分支','publish_independent'=>'独立历史或无可证实后继','publish_archive_candidates'=>'可先归档再清理','publish_archive_unverified'=>'尚未通过归档资格核验','publish_protected_or_open'=>'受保护或关联开放 PR','publish_no_verified_workflow'=>'未核实发布成功或未过安全期','publish_batch_remaining'=>'发布分支待下批扫描','component_total'=>'组件附件总数','component_candidates'=>'可清理组件','bootstrap_total'=>'传统安装包总数','bootstrap_candidates'=>'可清理安装包']; ?>
-          <dl class="maintenance-metrics"><?php foreach($diagnosticLabels as $key=>$label): if(!isset($report['diagnostics'][$key]))continue; ?><div><dt><?=h($label)?></dt><dd><?=(int)$report['diagnostics'][$key]?></dd></div><?php endforeach ?></dl>
+          <?php $diagnosticGroups=[
+            '发布分支'=>['publish_total'=>'总数','publish_current'=>'当前及回退','publish_independent'=>'独立历史或无可证实后继','publish_archive_candidates'=>'可先归档再清理','publish_archive_unverified'=>'尚未通过归档资格核验','publish_protected_or_open'=>'受保护或关联开放 PR','publish_no_verified_workflow'=>'未核实发布成功或未过安全期','publish_batch_remaining'=>'待下批扫描'],
+            '开发分支'=>['dev_total'=>'总数','dev_protected_or_open'=>'受保护或关联开放 PR','dev_no_verified_merge'=>'未核实合并或未过安全期','dev_batch_remaining'=>'待下批扫描'],
+            '组件附件'=>['component_total'=>'总数','component_candidates'=>'可清理'],
+            '传统安装包'=>['bootstrap_total'=>'总数','bootstrap_candidates'=>'可清理'],
+          ]; ?>
+          <div class="maintenance-diagnostic-grid">
+          <?php foreach($diagnosticGroups as $group=>$labels):
+            if(!array_intersect_key($report['diagnostics'],$labels))continue; ?>
+            <section class="maintenance-diagnostic-group" aria-label="<?=h($group)?>">
+              <h3><?=h($group)?></h3><dl class="maintenance-diagnostic-list">
+              <?php foreach($labels as $key=>$label): if(!isset($report['diagnostics'][$key]))continue; ?><div><dt><?=h($label)?></dt><dd><?=(int)$report['diagnostics'][$key]?></dd></div><?php endforeach ?>
+              </dl>
+            </section>
+          <?php endforeach ?>
+          </div>
         </details>
       <?php endif ?>
-      <?php if($hasCandidates && !empty($report['archive_count']) && $state==='ready'): ?><p class="muted">其中 <?=(int)$report['archive_count']?> 个旧发布分支将先保存完整提交历史至 <code>archive/phonehub-publications</code>，核实归档后再清理原分支。请勿删除或强制更新归档分支。</p><?php endif ?>
+      <?php if($hasCandidates && !empty($report['archive_count']) && $state==='ready'): ?><div class="maintenance-archive-note"><strong><?=(int)$report['archive_count']?> 个分支先归档后清理</strong><span>历史保留至 <code>archive/phonehub-publications</code>；请勿删除或强制更新归档分支。</span></div><?php endif ?>
       <?php if($hasCandidates): ?>
         <details class="help-details" data-refresh-key="github-cleanup-files"><summary><?=is_array($receipt)?'原预览清单':'清理清单'?>（<?=count($report['candidates'])?> 项）</summary>
           <div class="table-scroll maintenance-table" tabindex="0" role="region" aria-label="清理资源明细"><table><thead><tr><th>资源</th><th>类型</th><th>大小</th></tr></thead><tbody>
