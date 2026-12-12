@@ -14,7 +14,7 @@ require_once dirname(__DIR__).'/api/extensions.php';
 // retains the existing single-page, edge-link and page-caption conventions.
 $pagerLink=static fn(int $n):string=>'index.php?view=accounts&q=a%26b&page='.$n.'#list';
 ob_start();phonehub_admin_pagination(2,4,$pagerLink,'客户列表分页',edges:true);$pagerHtml=ob_get_clean();
-foreach (['aria-label="客户列表分页"','第 2 / 4 页','rel="prev"','rel="next"','首页','末页','q=a%26b&amp;page=1#list','q=a%26b&amp;page=3#list'] as $expected)
+foreach (['aria-label="客户列表分页"','aria-current="page"','第 2 / 4 页','rel="prev"','rel="next"','首页','末页','q=a%26b&amp;page=1#list','q=a%26b&amp;page=3#list'] as $expected)
     if (!str_contains($pagerHtml,$expected)) throw new RuntimeException('shared pagination missing: '.$expected);
 ob_start();phonehub_admin_pagination(1,1,$pagerLink,'单页','device-pager',false);$singlePager=ob_get_clean();
 if ($singlePager!=='') throw new RuntimeException('single page pager should be hidden');

@@ -348,3 +348,15 @@ button[aria-busy="true"]{cursor:progress;opacity:.85;position:relative}
 button[aria-busy="true"]::after{content:"";position:absolute;left:15%;right:15%;bottom:1px;height:2px;border-radius:2px;background:currentColor;animation:action-busy 1s ease-in-out infinite;pointer-events:none}
 @keyframes action-busy{0%,100%{opacity:.25;transform:scaleX(.45)}50%{opacity:.85;transform:scaleX(1)}}
 @media(prefers-reduced-motion:reduce){button[aria-busy="true"]::after{animation:none;opacity:.7}}
+
+/* Native modal supplies focus trapping and Escape-to-cancel. */
+.confirm-dialog{width:min(460px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;margin:auto;padding:18px;border:1px solid var(--border);border-radius:var(--card-radius);background:var(--surface);color:var(--text);box-shadow:0 16px 48px #0003}
+.confirm-dialog::backdrop{background:#101b2b80}
+.confirm-dialog h2{margin:0 0 8px;font-size:17px;color:var(--strong)}
+.confirm-dialog p{font-size:13px;line-height:1.6;color:var(--muted);margin:0 0 10px}
+.confirm-customer-list{margin:0 0 12px;padding:8px 12px 8px 28px;max-height:160px;overflow:auto;border:1px solid var(--border);border-radius:var(--control-radius);background:var(--surface-secondary);overflow-wrap:anywhere;line-height:1.7}
+.btn.danger-confirm{background:var(--danger-bg);color:var(--danger-text);border-color:var(--danger-text)}
+.btn.danger-confirm:not(:disabled):hover{box-shadow:inset 0 0 0 1px var(--danger-text)}
+.pagination-current{color:var(--muted);font-variant-numeric:tabular-nums;white-space:normal;text-align:center}
+.account-pagination .btn,.device-pager .btn{min-height:30px;padding:4px 9px}
+@media(max-width:640px){.confirm-dialog{padding:14px}.account-pagination .btn,.device-pager .btn{min-height:40px}}

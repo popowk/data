@@ -186,8 +186,14 @@ async function main(){
     const remove=bulk.getByRole('button',{name:'删除所选',exact:true});
     assert.ok(await remove.isEnabled());
     assert.ok(await remove.evaluate(el=>el.classList.contains('danger-action')));
-    page.once('dialog',d=>d.dismiss());
     await remove.click();
+    const removal=page.locator('dialog.confirm-dialog');
+    await removal.waitFor();
+    assert.equal(await removal.locator('button[type=submit]').isDisabled(),true);
+    await removal.getByRole('textbox').fill('incorrect');
+    assert.equal(await removal.locator('button[type=submit]').isDisabled(),true);
+    await page.keyboard.press('Escape');
+    await removal.waitFor({state:'detached'});
     assert.equal(await selectionRow.count(),1);
     await bulk.getByLabel('批量操作').selectOption('enable');
     await goto('communications');await noOverflow('announcement list');
