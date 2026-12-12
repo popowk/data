@@ -400,7 +400,7 @@ function release_admin_view(): void {
         <select name="scope" aria-label="清理范围"><option value="all">操作包 + 核心</option><option value="packages">仅操作包</option><option value="core">仅核心 ZIP</option></select>
         <button class="btn" type="submit">预览清理</button>
       </form>
-      <details class="help-details" data-refresh-key="release-cleanup-help"><summary>保留规则</summary><p>按包 ID / 核心渠道保留最新、当前可用和必要兼容版本；先预览再确认。</p></details>
+      <details class="help-details" data-refresh-key="release-cleanup-help"><summary>保留规则</summary><p>按包 ID / 核心渠道保留最新、当前可用和必要兼容版本；单次最多清理 300 个，先预览再确认。</p></details>
     </details>
     <?php gh_maint_view(); endif ?>
     <details class="card admin-disclosure" id="download-settings" data-refresh-key="download-settings-panel">
@@ -572,7 +572,7 @@ function release_cleanup_plan(string $scope,bool $lock=false,?int $singleId=null
     $total=count($candidates);
     // Bound transaction and confirmation size. Remaining eligible rows require
     // a new preview, never a silent unbounded deletion.
-    $batch=array_slice($candidates,0,100);
+    $batch=array_slice($candidates,0,300);
     $snapshot=hash_hmac('sha256',json_encode([$scope,$singleId,$batch,$total,$kept,$protected],JSON_THROW_ON_ERROR),csrf());
     return ['candidates'=>$batch,'total'=>$total,'protected'=>$protected,'kept'=>$kept,'snapshot'=>$snapshot];
 }
@@ -712,33 +712,35 @@ function gh_maint_write_job(array $job): void {
 function gh_maint_report_validate(array $report): array {
     $digest=$report['digest']??null;$rows=$report['candidates']??null;$versions=$report['versions']??null;
     if(!is_string($digest)||!preg_match('/\A[a-f0-9]{64}\z/D',$digest)||!is_array($rows)||!array_is_list($rows)||count($rows)>1000||
-        !is_array($versions)||count($versions)!==4)throw new RuntimeException('清理预览数据无效');
+        !is_array($versions)||!array_is_list($versions)||!in_array(count($versions),[2,4],true))throw new RuntimeException('清理预览数据无效');
     foreach($versions as $v)if(!is_string($v)||!preg_match('/\A\d+\.\d+\.\d+\z/D',$v))throw new RuntimeException('预览版本无效');
+    for($i=1;$i<count($versions);$i++)if(!version_compare($versions[$i-1],$versions[$i],'>'))throw new RuntimeException('预览保留版本顺序无效');
+    $oldest=$versions[count($versions)-1];
     $bytes=0;$seen=[];$tagCount=0;$releaseCount=0;$branchCount=0;
     foreach($rows as $row){
         $tag=$row['tag']??null;$name=$row['name']??null;$size=$row['size']??null;
         if(!is_string($tag)||!is_string($name)||!is_int($size)||$size<0||$size>2147483648||
             !(($tag==='phonehub-components'&&preg_match('/\A(runtime|workbench|libraries|assets|agent|updater-engine|tools)-[a-f0-9]{64}\.zip\z/D',$name))||
               (preg_match('/\Aphonehub-bootstrap-\d+\.\d+\.\d+\z/D',$tag)&&($name==='PhoneHub.exe'||($name==='Git tag'&&$size===0)))||
-              ($name==='Git branch'&&$size===0&&((preg_match('~\A(?:feature|fix|docs|maintenance|perf|refactor)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}\z~D',$tag)
+              ($name==='Git branch'&&$size===0&&((preg_match('~\A(?:feature|feat|fix|docs|maintenance|perf|refactor|ui)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}\z~D',$tag)
                 &&!str_contains($tag,'..')&&!str_contains($tag,'//')&&!str_ends_with($tag,'/')&&!str_ends_with($tag,'.')&&!str_ends_with($tag,'.lock'))
                 ||(preg_match('/\Aphonehub-publish-(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z/D',$tag)
-                &&version_compare(substr($tag,strlen('phonehub-publish-')),$versions[3],'<')))))||
+                &&version_compare(substr($tag,strlen('phonehub-publish-')),$oldest,'<')))))||
             isset($seen[$tag.'/'.$name]))throw new RuntimeException('清理预览附件无效');
         if($name==='Git tag'||$name==='PhoneHub.exe'){
-            if(version_compare(substr($tag,strlen('phonehub-bootstrap-')),$versions[3],'>='))throw new RuntimeException('保留版本发布资源不可删除');
+            if(version_compare(substr($tag,strlen('phonehub-bootstrap-')),$oldest,'>='))throw new RuntimeException('保留版本发布资源不可删除');
             if($name==='Git tag')$tagCount++;
             else $releaseCount++;
         }
         if($name==='Git branch')$branchCount++;
         $seen[$tag.'/'.$name]=true;$bytes+=$size;
     }
-    if($releaseCount>10||$branchCount>40)throw new RuntimeException('单次清理超过限制');
+    if($releaseCount>50||$branchCount>100)throw new RuntimeException('单次清理超过限制');
     foreach($rows as $row)if($row['name']==='PhoneHub.exe'&&!isset($seen[$row['tag'].'/Git tag']))
         throw new RuntimeException('历史安装包缺少对应标签清理计划');
     $blockers=$report['blockers']??[];$verified=$report['verified_versions']??$versions;
     if(!is_array($blockers)||!array_is_list($blockers)||count($blockers)>8||!is_array($verified)||!array_is_list($verified)||
-        count($verified)>4||array_diff($verified,$versions)||count(array_unique($verified))!==count($verified)||
+        count($verified)>count($versions)||array_diff($verified,$versions)||count(array_unique($verified))!==count($verified)||
         ($blockers&&$rows)||(!$blockers&&$verified!==array_values($versions)))
         throw new RuntimeException('清理预览依赖验证状态无效');
     foreach($blockers as $reason)if(!is_string($reason)||strlen($reason)>300||preg_match('/[\x00-\x1f\x7f]/',$reason))
@@ -1017,7 +1019,7 @@ function gh_maint_render(bool $configured,array $job): void {
         <p>仓库 popowk/data · Actions 读写 · Contents 只读</p>
       </details>
       <details class="help-details" data-refresh-key="github-cleanup-help"><summary>保留规则</summary>
-        <p>保留当前及最近三个发布版本、未覆盖组件、启动器和至少三个最新传统安装包。每次最多清理十个旧安装包及对应 Release、Tags，以及四十个可安全退役的分支。保护 main、stable、当前及回退发布分支、独立发布历史和未合并代码。</p>
+        <p>保留当前版及上一版、未覆盖组件、启动器和至少两个最新传统安装包。每次最多清理 50 个旧安装包及对应 Release、Tags，以及 100 个已核对的分支。保护 main、stable、当前及回退发布分支、独立发布历史和未合并代码。</p>
         <p>清理前暂停客户端发布；旧下载链接将失效。下载地址异常时只开放已核对分支；依赖、签名或预览摘要无法核实时停止。令牌可替换，保留在途任务；移除网站授权不会撤销 GitHub Token。</p>
       </details>
     </details>

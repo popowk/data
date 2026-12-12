@@ -699,6 +699,34 @@ gh_maint_setting('github_cleanup_ciphertext','');
 $ghReport=['digest'=>str_repeat('a',64),'versions'=>['0.17.68','0.17.67','0.17.66','0.17.65'],
     'candidates'=>[['tag'=>'phonehub-components','name'=>'runtime-'.str_repeat('b',64).'.zip','size'=>1024]]];
 if(gh_maint_report_validate($ghReport)['bytes']!==1024)throw new RuntimeException('GitHub preview total mismatch');
+ // New retention policy accepts two verified versions; older four-version receipts remain readable.
+ $twoVersionReport=$ghReport;
+ $twoVersionReport['versions']=['0.17.68','0.17.67'];
+ $twoVersionReport['candidates']=[];
+ for($i=1;$i<=50;$i++){
+     $tag='phonehub-bootstrap-0.16.'.$i;
+     $twoVersionReport['candidates'][]=['tag'=>$tag,'name'=>'PhoneHub.exe','size'=>500];
+     $twoVersionReport['candidates'][]=['tag'=>$tag,'name'=>'Git tag','size'=>0];
+ }
+ for($i=1;$i<=100;$i++)$twoVersionReport['candidates'][]=['tag'=>($i%2?'feat/':'ui/').'merged-'.$i,'name'=>'Git branch','size'=>0];
+ $expanded=gh_maint_report_validate($twoVersionReport);
+ if($expanded['release_count']!==50||$expanded['tag_count']!==50||$expanded['branch_count']!==100)
+     throw new RuntimeException('expanded cleanup preview limits mismatch');
+ $tooMany=$twoVersionReport;
+ $tooMany['candidates'][]=['tag'=>'ui/extra','name'=>'Git branch','size'=>0];
+ try{gh_maint_report_validate($tooMany);throw new LogicException('oversized branch batch accepted');}catch(RuntimeException $expected){}
+ $tooMany=$twoVersionReport;
+ $tooMany['candidates'][]=['tag'=>'phonehub-bootstrap-0.16.51','name'=>'PhoneHub.exe','size'=>500];
+ $tooMany['candidates'][]=['tag'=>'phonehub-bootstrap-0.16.51','name'=>'Git tag','size'=>0];
+ try{gh_maint_report_validate($tooMany);throw new LogicException('oversized installer batch accepted');}catch(RuntimeException $expected){}
+ $retained=$twoVersionReport;
+ $retained['candidates']=[['tag'=>'phonehub-bootstrap-0.17.67','name'=>'Git tag','size'=>0]];
+ try{gh_maint_report_validate($retained);throw new LogicException('rollback tag accepted');}catch(RuntimeException $expected){}
+ $retained['candidates']=[['tag'=>'phonehub-publish-0.17.67','name'=>'Git branch','size'=>0]];
+ try{gh_maint_report_validate($retained);throw new LogicException('rollback branch accepted');}catch(RuntimeException $expected){}
+ $retained['candidates']=[];$retained['versions']=['0.17.67','0.17.68'];
+ try{gh_maint_report_validate($retained);throw new LogicException('unordered versions accepted');}catch(RuntimeException $expected){}
+
 $mirrorReport=$ghReport;$mirrorReport['signed_versions']=['0.17.68'];$mirrorReport['covered_families']=['runtime','workbench','libraries','assets','agent'];
 if(gh_maint_report_validate($mirrorReport)['signed_versions']!==['0.17.68'])throw new RuntimeException('GitHub inventory source lost');
 $mirrorReport['candidates'][0]['name']='tools-'.str_repeat('b',64).'.zip';
