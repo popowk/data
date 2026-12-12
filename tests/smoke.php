@@ -992,6 +992,42 @@ try {
 }
 if((int)sql('SELECT COUNT(*) FROM phonehub_account_change_events WHERE user_id=?',[$resetUserId])->fetchColumn()!==1)
     throw new RuntimeException('rolled-back authorization change incorrectly persisted');
+// Bulk delete requires a matching explicit selection and leaves an auditable tombstone.
+$bulkDeleteIds=[];$bulkDeleteNames=[];
+foreach (['ci_bulk_delete_a','ci_bulk_delete_b'] as $name) {
+    sql('INSERT INTO phonehub_users(username,password_hash,entitlements) VALUES(?,?,?)',[$name,$resetPasswordHash,'["douyin"]']);
+    $id=(int)db()->lastInsertId();$bulkDeleteIds[]=$id;$bulkDeleteNames[$id]=$name;
+    sql('INSERT INTO phonehub_sessions(user_id,device_id,token_hash,expires_at) VALUES(?,?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 HOUR))',
+        [$id,str_repeat('e',64),hash('sha256',$name)]);
+}
+$bulkDeleteInput=['ids'=>array_reverse($bulkDeleteIds),'operation'=>'delete','confirmed'=>'1','confirm_delete'=>'删除','confirm_names'=>$bulkDeleteNames];
+$wrongNames=$bulkDeleteNames;$wrongNames[$bulkDeleteIds[1]]='wrong-name';
+foreach ([
+    array_replace($bulkDeleteInput,['confirm_delete'=>'']),
+    array_replace($bulkDeleteInput,['confirm_names'=>$wrongNames]),
+    array_replace($bulkDeleteInput,['ids'=>[$bulkDeleteIds[0],$bulkDeleteIds[0]]]),
+    array_replace($bulkDeleteInput,['ids'=>[$bulkDeleteIds[0],PHP_INT_MAX],'confirm_names'=>[$bulkDeleteIds[0]=>$bulkDeleteNames[$bulkDeleteIds[0]],PHP_INT_MAX=>'missing']])
+] as $invalid) {
+    try {account_bulk($invalid);throw new LogicException('invalid bulk deletion accepted');}
+    catch(RuntimeException $expected) {}
+    foreach($bulkDeleteIds as $id) {
+        if ((int)sql('SELECT COUNT(*) FROM phonehub_users WHERE id=?',[$id])->fetchColumn()!==1 ||
+            (int)sql('SELECT COUNT(*) FROM phonehub_sessions WHERE user_id=?',[$id])->fetchColumn()!==1 ||
+            (int)sql('SELECT COUNT(*) FROM phonehub_deleted_customers WHERE user_id=?',[$id])->fetchColumn()!==0)
+            throw new RuntimeException('invalid bulk deletion changed customer state');
+    }
+}
+$bulkDeleted=account_bulk($bulkDeleteInput);
+if ($bulkDeleted['changed']!==2 || $bulkDeleted['revoked_sessions']!==2)
+    throw new RuntimeException('bulk deletion count mismatch');
+foreach($bulkDeleteIds as $id) {
+    if ((int)sql('SELECT COUNT(*) FROM phonehub_users WHERE id=?',[$id])->fetchColumn()!==0 ||
+        (int)sql('SELECT COUNT(*) FROM phonehub_sessions WHERE user_id=?',[$id])->fetchColumn()!==0 ||
+        sql('SELECT username FROM phonehub_deleted_customers WHERE user_id=?',[$id])->fetchColumn()!==$bulkDeleteNames[$id] ||
+        (int)sql("SELECT COUNT(*) FROM phonehub_account_change_events WHERE user_id=? AND source='delete'",[$id])->fetchColumn()!==1 ||
+        (int)sql("SELECT COUNT(*) FROM phonehub_admin_audit WHERE action='account_delete' AND target=?",['id='.$id.' username='.$bulkDeleteNames[$id]])->fetchColumn()!==1)
+        throw new RuntimeException('bulk deletion history/session regression');
+}
 unset($_SESSION['admin_id'],$_SESSION['auth_version'],$_SESSION['admin_user']);
 @unlink(APP_STORE.'/config.php');
 
