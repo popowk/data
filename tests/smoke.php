@@ -732,7 +732,9 @@ foreach(['pending','ready','success','failed','blocked','unverified'] as $uiStat
     if(in_array($uiState,['success','failed'],true))$uiJob['receipt']=['count'=>2,'tag_count'=>1,'release_count'=>1,'bytes'=>500,'complete'=>$uiState==='success'];
     if($uiState==='blocked'){$uiJob['report']['candidates']=[];$uiJob['report']['blockers']=['Missing dependency'];}
     ob_start();gh_maint_render(true,$uiJob);$uiHtml=ob_get_clean();
-    if(substr_count($uiHtml,'class="maintenance-metrics"')!==1||
+    if(!str_contains($uiHtml,'data-github-task-state="'.$uiState.'" data-github-task-run="123"')||
+       str_contains($uiHtml,'data-github-poll-feedback')!==($uiState==='pending')||
+       substr_count($uiHtml,'class="maintenance-metrics"')!==1||
        str_contains($uiHtml,'data-action="github-cleanup-apply"')!==($uiState==='ready')||
        str_contains($uiHtml,'data-action="github-cleanup-status"')!==($uiState==='pending')||
        str_contains($uiHtml,'data-action="github-cleanup-preview"')===($uiState==='pending')||

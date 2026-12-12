@@ -226,3 +226,6 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 .maintenance-nav{margin:0 0 var(--section-gap)}
 #update-diagnostics{white-space:pre-wrap}
 #maintenance-update .card-head{margin-bottom:0}
+
+.maintenance-poll-feedback{font-size:12px;white-space:normal}
+[data-action="github-cleanup-remove"][hidden]{display:none}

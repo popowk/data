@@ -126,6 +126,7 @@
         if(check)check.disabled=updateCheckRunning;
       }
       syncAccountSelection();
+      scheduleGithubPoll();
     });
     refreshQueue=refresh;
     return refresh;
@@ -133,6 +134,58 @@
   async function refreshAfterSuccess() {
     try { await refreshContent(); }
     catch (error) { toast('操作已完成，但页面刷新失败，请手动刷新页面',true); }
+  }
+  // Poll only a pending GitHub task; never refresh unrelated forms or dispatch
+  // another workflow automatically. A single in-flight status request is enough.
+  let githubTimer=null,githubBusy=false,githubPageActive=true,githubDelay=5000;
+  function githubTask(){return $('[data-github-task-state]');}
+  function stopGithubTimer(){
+    if(githubTimer!==null){clearTimeout(githubTimer);githubTimer=null;}
+  }
+  function scheduleGithubPoll(delay=githubDelay){
+    stopGithubTimer();
+    if(githubBusy||!githubPageActive||document.visibilityState==='hidden'||githubTask()?.dataset.githubTaskState!=='pending')return;
+    githubTimer=setTimeout(()=>{githubTimer=null;void pollGithubStatus();},delay);
+  }
+  async function pollGithubStatus(){
+    const task=githubTask();
+    if(githubBusy||!githubPageActive||!task||task.dataset.githubTaskState!=='pending')return;
+    stopGithubTimer();githubBusy=true;
+    const trigger=$('[data-action="github-cleanup-status"]',task);
+    const feedback=$('[data-github-poll-feedback]',task);
+    if(trigger)trigger.disabled=true;
+    try{
+      const result=await request('github_cleanup_status',{
+        known_state:task.dataset.githubTaskState,known_run:task.dataset.githubTaskRun||'0'
+      });
+      if(!githubPageActive||githubTask()!==task)return;
+      if(typeof result.state!=='string'||!Number.isSafeInteger(result.run)||result.run<0)
+        throw new Error('任务状态格式异常');
+      if(result.state!==task.dataset.githubTaskState||String(result.run)!==task.dataset.githubTaskRun){
+        if(typeof result.html!=='string')throw new Error('任务面板未返回');
+        const doc=new DOMParser().parseFromString(result.html,'text/html');
+        const next=$('[data-github-task-state]',doc);
+        if(!next||next.dataset.githubTaskState!==result.state||next.dataset.githubTaskRun!==String(result.run))
+          throw new Error('任务面板状态不一致');
+        preserveDetails(task,next);
+        task.replaceWith(next);
+        const remove=$('[data-action="github-cleanup-remove"]');
+        if(remove){remove.hidden=result.state==='pending';remove.disabled=remove.hidden;}
+      }else if(feedback)feedback.textContent='自动刷新';
+      githubDelay=5000;
+    }catch(error){
+      if(githubTask()===task&&feedback)feedback.textContent='刷新失败，自动重试';
+      githubDelay=Math.min(30000,Math.max(15000,githubDelay*2));
+    }finally{
+      githubBusy=false;
+      if(trigger&&trigger.isConnected)trigger.disabled=false;
+      scheduleGithubPoll();
+    }
+  }
+  if(typeof window!=='undefined'){
+    document.addEventListener('visibilitychange',()=>scheduleGithubPoll(document.visibilityState==='hidden'?githubDelay:0));
+    window.addEventListener('pagehide',()=>{githubPageActive=false;stopGithubTimer();});
+    window.addEventListener('pageshow',()=>{githubPageActive=true;scheduleGithubPoll();});
   }
   // Stateless browser runner: each request commits a bounded transaction.
   // Closing the tab simply pauses execution; the durable job remains resumable.
@@ -191,6 +244,9 @@
         return;
     }
     if(action!=='group_bulk' && confirmMessage && !confirm(confirmMessage))return;
+    const githubSave=action==='github_cleanup_save';
+    if(githubSave&&githubBusy){toast('正在查询状态，请稍后保存');return;}
+    if(githubSave){githubBusy=true;stopGithubTimer();}
     submittingForms.add(form);
     const submit=event.submitter || $('button[type="submit"],button:not([type])',form);
     if(submit)submit.disabled=true;
@@ -270,6 +326,7 @@
     } catch(err){toast(err.message,true);}
     finally {
       submittingForms.delete(form);
+      if(githubSave){githubBusy=false;githubDelay=5000;scheduleGithubPoll();}
       if(action==='account_bulk')syncAccountSelection();
       else if(submit)submit.disabled=false;
     }
@@ -412,17 +469,19 @@
     }
     const trigger=event.target.closest('[data-action]');if(!trigger || trigger.disabled)return;
     const action=trigger.dataset.action, id=trigger.dataset.id;
-    if (['github-cleanup-preview','github-cleanup-status','github-cleanup-remove','github-cleanup-apply'].includes(action)) {
+    if (action==='github-cleanup-status'){await pollGithubStatus();return;}
+    if (['github-cleanup-preview','github-cleanup-remove','github-cleanup-apply'].includes(action)) {
+      if(githubBusy)return;
       const fields={};
       if(action==='github-cleanup-apply'){
         if(!confirm('确认已暂停客户端发布任务，并永久删除预览中的历史附件、Release 及标签？旧安装包下载链接将失效。此操作不可撤销。'))return;
         fields.plan_sha256=trigger.dataset.digest;fields.confirmed='1';
       }
       if(action==='github-cleanup-remove'&&!confirm('移除网站保存的 GitHub 授权？令牌本身需在 GitHub 撤销。'))return;
-      trigger.disabled=true;
+      githubBusy=true;stopGithubTimer();trigger.disabled=true;
       try{const result=await request(action.replaceAll('-','_'),fields);toast(result.message);}
       catch(err){toast(err.message,true);}
-      finally{await refreshAfterSuccess();trigger.disabled=false;}
+      finally{await refreshAfterSuccess();githubBusy=false;githubDelay=5000;trigger.disabled=false;scheduleGithubPoll();}
       return;
     }
     if (action==='bulk-job-resume') {
@@ -657,5 +716,6 @@
     }
   });
   syncAccountSelection();
+  scheduleGithubPoll();
   // Entering maintenance is intentionally idle: only an explicit click checks the mirror.
 })();
