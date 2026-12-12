@@ -23,6 +23,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  actions: read
 concurrency:
   group: phonehub-historical-release-cleanup
   cancel-in-progress: false
