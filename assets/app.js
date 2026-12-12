@@ -138,8 +138,7 @@
     if (!response.ok || !payload.ok) throw new Error(payload.error || '操作失败');
     return payload;
   }
-  // Preserve only explicitly keyed disclosure state, never form values,
-  // credentials or stale markup. A changed key uses the new server default.
+  // Preserve explicitly keyed disclosure state. A changed key uses the new server default.
   function preserveDetails(current,updated) {
     const states=new Map();
     current.querySelectorAll('details[data-refresh-key]').forEach(el=>{
@@ -165,11 +164,40 @@
       el.dataset.action===action&&(el.dataset.id||'')===id&&(el.dataset.jobId||'')===job);
     return matches.length===1?matches[0]:null;
   }
-  let refreshQueue=Promise.resolve();
+  // Only the customer GET filter has draft preservation. Never copy POST
+  // forms, credentials, selected customers, or server confirmation snapshots.
+  const customerFilterNames=['q','group','status','expiry','usage','activity','plan'];
+  function filterChanged(control){
+    if(!control||control.disabled)return false;
+    if(control.tagName==='INPUT'&&control.type==='text')return control.value!==control.defaultValue;
+    if(control.tagName!=='SELECT'||control.multiple)return false;
+    const initial=[...control.options].find(option=>option.defaultSelected)||control.options[0];
+    return !!initial&&control.value!==initial.value;
+  }
+  function markFilterDraft(form){
+    if(!form)return;
+    const hint=form.querySelector('[data-filter-draft]');
+    if(hint)hint.hidden=!customerFilterNames.some(name=>filterChanged(form.elements.namedItem(name)));
+  }
+  function preserveCustomerFilters(current,updated){
+    const before=current.querySelector?.('form[data-preserve-customer-filters]');
+    const after=updated.querySelector?.('form[data-preserve-customer-filters]');
+    if(!before||!after||before.method!=='get'||after.method!=='get')return;
+    for(const name of customerFilterNames){
+      const old=before.elements.namedItem(name),next=after.elements.namedItem(name);
+      if(!filterChanged(old)||!next||next.disabled||old.tagName!==next.tagName)continue;
+      if(next.tagName==='INPUT'&&next.type==='text')next.value=old.value;
+      else if(next.tagName==='SELECT'&&[...next.options].some(option=>option.value===old.value&&!option.disabled))next.value=old.value;
+    }
+    markFilterDraft(after);
+  }
+  let refreshQueue=Promise.resolve(),queuedRefresh=null;
   function refreshContent() {
-    // Serialize refreshes so overlapping saves cannot replace a detached root
-    // or let an older response overwrite a more recent one.
+    // Coalesce only requests waiting to start; a mutation committed during
+    // an in-flight GET still schedules a fresh, serialized read.
+    if(queuedRefresh)return queuedRefresh;
     const refresh=refreshQueue.catch(()=>{}).then(async()=>{
+      queuedRefresh=null;
       const root=$('#content');
       if(!root)throw new Error('页面内容不存在');
       const response=await fetch(location.href,{credentials:'same-origin',cache:'no-store'});
@@ -178,8 +206,13 @@
       const updated=$('#content',doc);
       if(!updated || !root.isConnected)throw new Error('页面会话可能已失效');
       preserveDetails(root,updated);
+      preserveCustomerFilters(root,updated);
+      const previousTable=root.querySelector?.('#customer-list .table-scroll');
+      const nextTable=updated.querySelector?.('#customer-list .table-scroll');
+      const previousLeft=previousTable?.scrollLeft||0;
       const focusTarget=refreshFocusTarget(root,updated,document.activeElement);
       root.replaceWith(updated);
+      if(nextTable)nextTable.scrollLeft=previousLeft;
       // Refreshing maintenance replaces the verification controls. Never carry
       // the old page's approval into a new set of controls.
       updateAvailable=false;
@@ -195,6 +228,7 @@
       scheduleGithubPoll();
     });
     refreshQueue=refresh;
+    queuedRefresh=refresh;
     return refresh;
   }
   async function refreshAfterSuccess() {
@@ -759,6 +793,13 @@
     const group=form.elements.group_id;
     if(group){group.hidden=form.elements.operation.value!=='move';group.disabled=group.hidden;}
   }
+  // Draft filter changes never trigger a request until the user clicks 查询.
+  function onFilterDraft(event){
+    const form=event.target.closest?.('form[data-preserve-customer-filters]');
+    if(form)markFilterDraft(form);
+  }
+  document.addEventListener('input',onFilterDraft);
+  document.addEventListener('change',onFilterDraft);
   // Keep bulk controls aligned with actual row selection; preserve group bulk behavior.
   document.addEventListener('change',event=>{
     if(event.target.matches('[data-account-select-all]')){
