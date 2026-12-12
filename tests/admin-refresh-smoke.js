@@ -62,8 +62,9 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const final=root([item('help',false)]);
   pending.shift()({ok:true,text:async()=>final});await second;
   assert.equal(live,final);assert.equal(final.querySelectorAll()[0].open,true);
-  const bad=refreshContent(),retry=refreshContent();
-  await tick();pending.shift()({ok:false});
+  const bad=refreshContent();
+  await tick();const retry=refreshContent();
+  pending.shift()({ok:false});
   await assert.rejects(bad);await tick();assert.equal(pending.length,1);
   const recovered=root([]);pending.shift()({ok:true,text:async()=>recovered});await retry;assert.equal(live,recovered);
   // The communications page has no account bulk form; refresh must not touch it.
