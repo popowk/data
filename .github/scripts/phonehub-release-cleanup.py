@@ -520,7 +520,7 @@ def verify_archive_item(item, plan):
             "Archive target changed, protected or too recent")
     require_branch_idle(name)
 
-def archive_publication_heads(plan):
+def archive_publication_heads(plan, receipt=None, receipt_path=None):
     items = [item for item in plan["candidates"] if item.get("archive_required") is True]
     if not items:
         return
@@ -557,8 +557,18 @@ def archive_publication_heads(plan):
         else:
             git_write("PATCH", "git/refs/heads/" + ARCHIVE_BRANCH, {"sha": head, "force": False})
         require(archive_head() == head, "Archive reference not verified")
+        # Independently read back the persisted commit, including the name/SHA
+        # map, rather than trusting only the response that created it.
+        saved = api("git/commits/" + head)
+        require(saved.get("sha") == head and saved.get("message") == message and
+                saved.get("tree", {}).get("sha") == tree and
+                [p.get("sha") for p in saved.get("parents", [])] == parents, "Persisted archive commit differs")
         for item in chunk:
             require(reachable_from(item["sha"], head), "Archived commit is not reachable")
+        if receipt is not None:
+            receipt["archive_head"] = head
+            receipt.setdefault("archived", []).extend({"tag": item["tag"], "sha": item["sha"]} for item in chunk)
+            write_receipt(receipt_path, receipt)
     head = archive_head()
     require(head is not None and all(reachable_from(item["sha"], head) for item in items),
             "Archive does not preserve every selected publication")
@@ -573,7 +583,7 @@ def publication_candidates(oldest, cutoff, limit, diagnostics=None):
     branches = publish_branches(api("branches?per_page=100", True))
     counts = {"publish_total": len(branches), "publish_current": 0, "publish_independent": 0,
               "publish_protected_or_open": 0, "publish_no_verified_workflow": 0, "publish_batch_remaining": 0,
-              "publish_archive_candidates": 0}
+              "publish_archive_candidates": 0, "publish_archive_unverified": 0}
     protected = newest_publish_names(branches)
     refs = open_branch_refs()
     parents = {}
@@ -613,6 +623,8 @@ def publication_candidates(oldest, cutoff, limit, diagnostics=None):
             if item:
                 result.append(item)
                 counts["publish_archive_candidates"] += 1
+            else:
+                counts["publish_archive_unverified"] += 1
             continue
         if len(result) >= limit:
             counts["publish_batch_remaining"] += 1
@@ -810,7 +822,7 @@ def apply_plan(plan, receipt=None, receipt_path=None):
     if plan.get("public_download_digest") is None:
         require(all(item["name"] == BRANCH_ITEM for item in plan["candidates"]),
                 "Installer URL unavailable; only verified branch cleanup permitted")
-    archive_publication_heads(plan)
+    archive_publication_heads(plan, receipt, receipt_path)
     # The operator must pause client publishers before applying. Recheck live
     # catalog identity and publisher state before each irreversible deletion.
     for item in plan["candidates"]:
@@ -1043,11 +1055,17 @@ def self_test():
     with patch(__name__ + ".no_publisher"), patch(__name__ + ".check_current"), \
          patch(__name__ + ".verify_archive_item"), \
          patch(__name__ + ".archive_head", side_effect=[None, None, "f"*40, "f"*40]), \
-         patch(__name__ + ".api", side_effect=[list(publish.values()), {"tree":{"sha":"e"*40}}]), \
+         patch(__name__ + ".api", side_effect=[list(publish.values()), {"tree":{"sha":"e"*40}},
+             {"sha":"f"*40,"tree":{"sha":"e"*40},"parents":[{"sha":"4"*40},{"sha":"1"*40}],
+              "message":"Archive PhoneHub publication refs (history only)\n\n"+first+" "+"1"*40}]), \
          patch(__name__ + ".git_write", side_effect=[{"sha":"f"*40,"tree":{"sha":"e"*40},"parents":[{"sha":"4"*40},{"sha":"1"*40}]}, {}]) as write, \
          patch(__name__ + ".reachable_from", return_value=True), \
          patch(__name__ + ".run", side_effect=AssertionError("archive phase must not remove source refs")):
-        archive_publication_heads(arch_plan)
+        receipt = {"deleted": [], "complete": False}
+        archive_publication_heads(arch_plan, receipt)
+        assert receipt["archive_head"] == "f"*40
+        assert receipt["archived"] == [{"tag":first,"sha":"1"*40}]
+        assert not receipt["deleted"] and not receipt["complete"]
         assert write.call_count == 2
         assert write.call_args_list[0].args[2]["parents"] == ["4"*40,"1"*40]
         assert write.call_args_list[1].args[2] == {"ref":"refs/heads/"+ARCHIVE_BRANCH,"sha":"f"*40}
@@ -1126,7 +1144,7 @@ def main():
                 "covered_families": plan["covered_families"], "blockers": plan["blockers"],
                 "installer_warning": plan["installer_warning"], "diagnostics": plan["diagnostics"],
                 "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"],
-                    **({"archive_required": True} if a.get("archive_required") else {})} for a in plan["candidates"]]},
+                    **({"archive_required": True, "archive_sha": a["sha"]} if a.get("archive_required") else {})} for a in plan["candidates"]]},
                 separators=(",", ":")), encoding="utf-8")
         print("Dry run only: nothing deleted.")
 
