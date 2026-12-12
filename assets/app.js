@@ -256,8 +256,21 @@
         const ids=fields.getAll('ids[]');
         if(!ids.length){toast('请先选择客户',true);return;}
         const op=fields.get('operation');
-        const label=op==='move'?'移至 '+(form.elements.group_id.selectedOptions[0]?.textContent||'未分组'):op==='enable'?'启用':'停用并撤销会话';
-        if(!confirm('确认对所选 '+ids.length+' 位客户执行：'+label+'？'))return;
+        if(op==='delete'){
+          const selected=[...document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]:checked')];
+          if(selected.length!==ids.length||selected.some(el=>!el.dataset.customerName||!ids.includes(el.value)))
+            throw new Error('客户选择已变更，请重新选择');
+          const names=selected.map(el=>el.dataset.customerName);
+          if(!confirm('永久删除以下 '+ids.length+' 位客户？\n'+names.join('、')+'\n将撤销电脑会话及手机绑定，历史记录与黑名单保留。'))return;
+          const typed=prompt('请输入「删除」确认批量删除 '+ids.length+' 位客户：','');
+          if(typed===null)return;
+          if(typed!=='删除'){toast('确认文字不一致，已取消删除',true);return;}
+          fields.set('confirm_delete',typed);
+          selected.forEach(el=>fields.set('confirm_names['+el.value+']',el.dataset.customerName));
+        }else{
+          const label=op==='move'?'移至 '+(form.elements.group_id.selectedOptions[0]?.textContent||'未分组'):op==='enable'?'启用':'停用并撤销会话';
+          if(!confirm('确认对所选 '+ids.length+' 位客户执行：'+label+'？'))return;
+        }
         fields.set('confirmed','1');
       }
       if(action==='release_cleanup_apply'){
@@ -671,7 +684,12 @@
     const output=$('[data-account-selection-count]',form);
     if(output)output.textContent='已选 '+count+' 位';
     const submit=$('button[type="submit"]',form);
-    if(submit)submit.disabled=count===0||submittingForms.has(form);
+    if(submit){
+      const deleting=form.elements.operation.value==='delete';
+      submit.disabled=count===0||submittingForms.has(form);
+      submit.textContent=deleting?'删除所选':'执行';
+      submit.classList.toggle('danger-action',deleting);
+    }
     const group=form.elements.group_id;
     if(group){group.hidden=form.elements.operation.value!=='move';group.disabled=group.hidden;}
   }
