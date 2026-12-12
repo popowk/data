@@ -19,7 +19,7 @@ PUBLIC_KEY = "Su3zkY8m4VJjPs2sSwVSCvSU6WOzyHbLnVW4Y3Bk8bk="
 # envelopes. Only the five component families covered by ALL inventories may
 # be considered; retain all other families and every legacy installer.
 PAGES_REPO = "popowk/phonehub-downloads"
-RETAIN_COUNT = 4
+RETAIN_COUNT = 2
 MAX_HISTORY_COMMITS = 80
 COMMIT = re.compile(r"[a-f0-9]{40}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -160,7 +160,7 @@ def retention_history(head, read_manifest, first_parent):
             if len(history) == RETAIN_COUNT:
                 return history
         ref = first_parent(ref)
-    raise RuntimeError("Cannot establish four distinct Pages releases")
+    raise RuntimeError("Cannot establish current and rollback Pages releases")
 
 def inventory_rows(doc, version, load_parts, directory):
     require(doc.get("schema") == 1 and doc.get("version") == version and isinstance(doc.get("files"), list),
@@ -290,8 +290,8 @@ def delete_orphan_tag(item, plan):
             "Tag changed, referenced by a release, or not in main history")
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/tags/" + item["tag"])
 
-LEGACY_BATCH_LIMIT = 10
-LEGACY_KEEP = 3
+LEGACY_BATCH_LIMIT = 50
+LEGACY_KEEP = 2
 
 def known_installer_url(url):
     # An arbitrary mirror may redirect to a historical Release; keep all in
@@ -345,7 +345,7 @@ def delete_legacy_release(item, plan):
     download = public_download()
     require(sha(download.encode()) == plan["public_download_digest"], "Main program download changed")
     cutoff = timestamp(plan["cutoff"])
-    # Re-evaluate the newest three from the live release list, including
+    # Re-evaluate the newest two from the live release list, including
     # newly created installers; do not retire them.
     live = api("releases?per_page=100", True)
     newest = sorted((r["tag_name"] for r in live if BOOTSTRAP.fullmatch(r["tag_name"])),
@@ -356,8 +356,8 @@ def delete_legacy_release(item, plan):
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/" + str(item["release_id"]))
 
 BRANCH_ITEM = "Git branch"
-DEV_BRANCH = re.compile(r"(?:feature|fix|docs|maintenance|perf|refactor)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}")
-BRANCH_BATCH_LIMIT = 40
+DEV_BRANCH = re.compile(r"(?:feature|feat|fix|docs|maintenance|perf|refactor|ui)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}")
+BRANCH_BATCH_LIMIT = 100
 
 def branch_name_ok(name):
     return isinstance(name, str) and DEV_BRANCH.fullmatch(name) and ".." not in name and "//" not in name and not name.endswith(("/", ".", ".lock"))
@@ -744,7 +744,7 @@ def self_test():
             for r, v in zip(refs, ["0.18.2", "0.18.2", "0.18.0", "0.17.99", "0.17.98", "0.17.97"])}
     parents = dict(zip(refs, refs[1:] + [None]))
     selected = retention_history(refs[0], docs.__getitem__, parents.__getitem__)
-    assert [v for v, _, _ in selected] == ["0.18.2", "0.18.0", "0.17.99", "0.17.98"]
+    assert [v for v, _, _ in selected] == ["0.18.2", "0.18.0"]
     for changed in ({"schema": 1, "version": "0.18.2", "files": [{"changed": True}]},
                     {"schema": 1, "version": "0.18.3", "files": []}):
         bad = dict(docs, **{refs[1]: changed})
@@ -818,6 +818,8 @@ def self_test():
                  "head":{"ref":"feature/old","sha":"a"*40,"repo":{"full_name":REPO}},
                  "base":{"ref":"main","repo":{"full_name":REPO}}}
     assert branch_record(sample_branch,sample_pr,set(),cutoff)["name"] == BRANCH_ITEM
+    assert branch_name_ok("feat/merged-change") and branch_name_ok("ui/compact-layout")
+    assert RETAIN_COUNT == LEGACY_KEEP == 2 and LEGACY_BATCH_LIMIT == 50 and BRANCH_BATCH_LIMIT == 100
     assert branch_record(sample_branch,sample_pr,{"feature/old"},cutoff) is None
     assert branch_record(dict(sample_branch,protected=True),sample_pr,set(),cutoff) is None
     assert branch_record(dict(sample_branch,commit={"sha":"c"*40}),sample_pr,set(),cutoff) is None
@@ -830,6 +832,7 @@ def self_test():
     publish = {PUBLISH_PREFIX+v: {"name":PUBLISH_PREFIX+v, "commit":{"sha":str(i+1)*40}, "protected":False}
                for i,v in enumerate(versions)}
     first, second, terminal, independent = publish
+    assert newest_publish_names(publish) == {terminal, independent}
     anchors = lineage_anchors(publish, {first:[],second:["1"*40],terminal:["2"*40],independent:[]})
     assert anchors[first] == anchors[second] == anchors[terminal] == terminal
     assert anchors[independent] == independent
