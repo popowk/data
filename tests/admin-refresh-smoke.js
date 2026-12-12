@@ -93,16 +93,18 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   await failed;assert.equal([...timers.values()][0].ms,15000);assert.equal(feedback.textContent,'刷新失败，自动重试');
   context.document.visibilityState='hidden';scheduleGithubPoll();assert.equal(timers.size,0);
   context.document.visibilityState='visible';scheduleGithubPoll();assert.equal(timers.size,1);
-  const finished=pollGithubStatus(),ready=task('ready',123);
-  pending.shift()({ok:true,json:async()=>({ok:true,state:'ready',run:123,html:ready})});
-  // The production payload is a string; make the parser fixture resolve the
-  // rendered HTML string to the next simulated task node.
-  // (The simulated parser accepts an object in existing refresh tests.)
-  await finished;
-  assert.equal(githubTask.dataset.githubTaskState,'pending');
-  stopGithubTimer();
+  const running=task('pending',123),ready=task('ready',123);
+  let rendered=running;
+  context.DOMParser=class{parseFromString(){return {querySelector:()=>rendered};}};
+  const identified=pollGithubStatus();
+  pending.shift()({ok:true,json:async()=>({ok:true,state:'pending',run:123,html:'<div></div>'})});
+  await identified;assert.equal(githubTask,running);assert.equal([...timers.values()][0].ms,5000);
+  // A detached panel must not receive a late result.
+  const stale=pollGithubStatus();
+  const newer=task('pending',123);githubTask=newer;rendered=ready;
+  pending.shift()({ok:true,json:async()=>({ok:true,state:'ready',run:123,html:'<div></div>'})});
+  await stale;assert.equal(githubTask,newer);assert.equal(timers.size,1);
   const terminal=pollGithubStatus();
-  context.DOMParser=class{parseFromString(){return {querySelector:()=>ready};}};
   pending.shift()({ok:true,json:async()=>({ok:true,state:'ready',run:123,html:'<div></div>'})});
   await terminal;assert.equal(githubTask,ready);assert.equal(timers.size,0);
   githubTask=null;scheduleGithubPoll();assert.equal(timers.size,0);
