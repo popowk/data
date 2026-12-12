@@ -504,11 +504,11 @@ $activeNav=match($view) {
 ?>
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf" content="<?=h(csrf())?>"><title>PhoneHub 管理控制台</title><link rel="stylesheet" href="assets/app.css?v=<?=rawurlencode(app_version())?>"></head>
-<body><div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">P</span><strong>PhoneHub</strong></div>
+<body><a class="skip-link" href="#content">跳到主内容</a><div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">P</span><strong>PhoneHub</strong></div>
 <nav aria-label="后台主导航"><?php foreach ($nav as $route=>$label): if (!phonehub_role_can_view($adminRole,$route)) continue; ?><a class="<?= $activeNav===$route?'active':'' ?>" <?=$activeNav===$route?'aria-current="'.($view===$route?'page':'location').'"':''?> href="?view=<?=h($route)?>"><?=h($label)?></a><?php endforeach ?></nav>
 </aside>
 <div class="main"><header class="topbar"><div class="admin-context"><?=h(phonehub_role_label($adminRole))?> <small>v<?=h(app_version())?></small></div><div class="top-right"><div class="theme-choice" role="group" aria-label="界面主题"><button type="button" data-theme-choice="auto" aria-pressed="true" aria-label="跟随系统">系统</button><button type="button" data-theme-choice="light" aria-pressed="false" aria-label="浅色主题">浅色</button><button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="深色主题">深色</button></div><span class="admin-name"><?=h($_SESSION['admin_user']??'管理员')?></span><button class="text-button" data-action="logout">退出</button></div></header>
-<main id="content" class="content">
+<main id="content" class="content" tabindex="-1">
 <?php if ($view==='dashboard'): ?>
 <div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts">查看客户</a></div>
 <div class="stats"><div class="stat"><span>客户总数</span><strong><?=$total?></strong></div><div class="stat"><span>已启用账号</span><strong><?=$enabled?></strong></div><div class="stat"><span>在线电脑</span><strong><?=$devices?></strong></div><div class="stat"><span>客户分组</span><strong><?=$groupCount?></strong></div></div>
@@ -533,7 +533,8 @@ $activeNav=match($view) {
 <?php if(phonehub_role_can_action($adminRole,'account_save')): ?>
 <div class="card editor" id="account-editor" hidden><div class="card-head"><h2 id="editor-title">创建客户</h2><button class="text-button" data-action="close-editor">关闭</button></div>
 <form data-ajax="account_save"><input name="action" type="hidden" value="account_save"><input name="id" type="hidden" value="0">
-<div class="form-grid">
+<div class="form-grid account-editor-grid">
+<h3 class="form-section-heading">基础授权</h3>
 <div class="field span2" id="opening-plan-field"><label for="opening-plan">客户套餐</label><select id="opening-plan" name="opening_plan" required><option value="">请选择客户套餐</option><?php foreach($accountPlanTemplates as $code=>$plan): ?><option value="<?=h($code)?>" data-pc="<?=(int)$plan['device_limit']?>" data-mobile="<?=(int)$plan['mobile_limit']?>" data-enabled="<?=(int)$plan['enabled']?>" <?=$plan['enabled']?'':'disabled'?>><?=h($plan['label'])?><?=$plan['enabled']?'':'（已停用）'?> · <?=(int)$plan['device_limit']?> 台电脑 / <?=(int)$plan['mobile_limit']?> 台手机</option><?php endforeach ?><option value="custom">自定义授权额度</option></select><span class="footnote">切换套餐将更新电脑与手机额度，其他权限不变。</span></div>
 <div class="field"><label for="account-username">客户账号</label><input id="account-username" name="username" required minlength="3" maxlength="64"></div>
 <div class="field" id="customer-create-password-field"><label for="customer-create-password">初始密码（可选）</label>
@@ -544,12 +545,13 @@ $activeNav=match($view) {
 <div class="field"><label for="account-license_until">到期时间（留空永久，北京时间）</label><input id="account-license_until" name="license_until" type="datetime-local" step="1"></div>
 <div class="field"><label for="account-device_limit">电脑授权名额（1–100）</label><input id="account-device_limit" name="device_limit" type="number" min="1" max="100" value="3"></div>
 <div class="field"><label for="account-mobile_limit">安卓手机名额（0 表示禁止绑定）</label><input id="account-mobile_limit" name="mobile_limit" type="number" min="0" max="1000" value="1"></div>
+<h3 class="form-section-heading">使用权限</h3>
 <fieldset class="field span2 entitlement-field"><legend>平台与扩展权限</legend><?php phonehub_admin_entitlement_options(['douyin'],$adminRole==='admin'?['mcp','skill','mcp-codex','mcp-harness']:[]); ?><small class="muted">MCP / Skill 须同时开启全局权限。</small></fieldset>
 <div class="field"><label class="check-row"><input type="checkbox" name="enabled" checked> 启用账号</label></div>
 <div class="field"><label class="check-row"><input type="checkbox" name="ai_enabled" checked> 允许使用 AI</label></div>
-<div class="field"><label for="account-ai_daily_limit">AI 每日请求额度（0–5000）</label><input id="account-ai_daily_limit" name="ai_daily_limit" type="number" min="0" max="5000" value="100"></div>
-<div class="field span2"><label class="check-row"><input type="checkbox" name="allow_client_ai_key" <?=$adminRole==='admin'?'disabled':''?>> 允许该客户自带 Key（还需全局开关）</label></div>
-<div class="field span2"><label for="account-notes">内部备注</label><input id="account-notes" name="notes" maxlength="500" placeholder="可填写客户联系方式、购买产品等"></div>
+<div class="field"><label for="account-ai_daily_limit">AI 日额度（0–5000）</label><input id="account-ai_daily_limit" name="ai_daily_limit" type="number" min="0" max="5000" value="100"></div>
+<div class="field"><label class="check-row"><input type="checkbox" name="allow_client_ai_key" <?=$adminRole==='admin'?'disabled':''?>> 允许自带 Key（需全局开启）</label></div>
+<div class="field span2 account-notes-field"><label for="account-notes">内部备注</label><input id="account-notes" name="notes" maxlength="500" placeholder="可填写客户联系方式、购买产品等"></div>
 </div><div class="editor-actions"><button class="btn primary">保存授权</button></div></form></div>
 <?php endif ?>
 <div class="card account-filter-card">
