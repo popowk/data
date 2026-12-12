@@ -386,19 +386,35 @@ def open_branch_refs():
                 refs.add(entry["ref"])
     return refs
 
-def merged_branch_candidates(cutoff):
+def merged_branch_candidates(cutoff, diagnostics=None):
     refs = open_branch_refs()
     branches = api("branches?per_page=100", True)
     closed = api("pulls?state=closed&per_page=100", True)
+    by_ref = {}
+    for pr in closed:
+        by_ref.setdefault(pr.get("head", {}).get("ref"), []).append(pr)
+    counts = {"dev_total": 0, "dev_protected_or_open": 0, "dev_no_verified_merge": 0, "dev_batch_remaining": 0}
     result = []
     for branch in sorted(branches, key=lambda b: b["name"]):
-        for pr in closed:
+        name = branch["name"]
+        if not branch_name_ok(name):
+            continue
+        counts["dev_total"] += 1
+        if branch.get("protected") is not False or name in refs:
+            counts["dev_protected_or_open"] += 1
+            continue
+        if len(result) >= BRANCH_BATCH_LIMIT:
+            counts["dev_batch_remaining"] += 1
+            continue
+        for pr in by_ref.get(name, []):
             item = branch_record(branch, pr, refs, cutoff)
             if item and tag_ancestor(item["merge_sha"]):
                 result.append(item)
                 break
-        if len(result) >= BRANCH_BATCH_LIMIT:
-            break
+        else:
+            counts["dev_no_verified_merge"] += 1
+    if diagnostics is not None:
+        diagnostics.update(counts)
     return result
 
 PUBLISH_PREFIX = "phonehub-publish-"
@@ -460,10 +476,10 @@ def reachable_from(sha, anchor_sha):
     result = api("compare/" + sha + "..." + anchor_sha + "?per_page=1")
     return result.get("status") == "ahead" and result.get("behind_by") == 0
 
-def publication_candidates(oldest, cutoff, limit):
-    if limit <= 0:
-        return []
+def publication_candidates(oldest, cutoff, limit, diagnostics=None):
     branches = publish_branches(api("branches?per_page=100", True))
+    counts = {"publish_total": len(branches), "publish_current": 0, "publish_independent": 0,
+              "publish_protected_or_open": 0, "publish_no_verified_workflow": 0, "publish_batch_remaining": 0}
     protected = newest_publish_names(branches)
     refs = open_branch_refs()
     parents = {}
@@ -479,8 +495,17 @@ def publication_candidates(oldest, cutoff, limit):
     anchors = lineage_anchors(branches, parents)
     result = []
     for name in sorted(branches, key=publish_version):
-        if (anchors[name] == name or name in protected or name in refs or
-                publish_version(name) >= version_key(oldest) or branches[name].get("protected") is not False):
+        if name in protected or publish_version(name) >= version_key(oldest):
+            counts["publish_current"] += 1
+            continue
+        if name in refs or branches[name].get("protected") is not False:
+            counts["publish_protected_or_open"] += 1
+            continue
+        if anchors[name] == name:
+            counts["publish_independent"] += 1
+            continue
+        if len(result) >= limit:
+            counts["publish_batch_remaining"] += 1
             continue
         row = branches[name]
         runs = api("actions/runs?branch=" + name + "&head_sha=" + row["commit"]["sha"] + "&event=push&per_page=100")
@@ -489,8 +514,10 @@ def publication_candidates(oldest, cutoff, limit):
             if item and reachable_from(item["sha"], item["anchor_sha"]):
                 result.append(item)
                 break
-        if len(result) >= limit:
-            break
+        else:
+            counts["publish_no_verified_workflow"] += 1
+    if diagnostics is not None:
+        diagnostics.update(counts)
     return result
 
 def delete_publication_branch(item, plan):
@@ -534,14 +561,14 @@ def installer_status():
         reason = str(exc) if isinstance(exc, RuntimeError) else "Public installer URL: request unavailable"
         return None, reason
 
-def select_candidates(components, releases, protected, protected_tags, signed_tags, history, cutoff, blockers, download):
+def select_candidates(components, releases, protected, protected_tags, signed_tags, history, cutoff, blockers, download, diagnostics=None):
     # A catalog failure is still a global stop. An installer endpoint failure
     # permits ONLY independently verified branch references, never assets,
     # releases or tags, including orphan tags.
     if blockers:
         return [], protected_tags
-    development = merged_branch_candidates(cutoff)
-    candidates = development + publication_candidates(history[-1][0], cutoff, BRANCH_BATCH_LIMIT - len(development))
+    development = merged_branch_candidates(cutoff, diagnostics)
+    candidates = development + publication_candidates(history[-1][0], cutoff, BRANCH_BATCH_LIMIT - len(development), diagnostics)
     if download is None:
         return candidates, protected_tags
     candidates.extend(asset_record(COMPONENTS, item) for item in components
@@ -558,7 +585,7 @@ def plan_digest(plan):
     # permitted scope. The availability flag and all candidate metadata are
     # still bound to the confirmed digest. Recovery requires a new preview
     # if the scope expands.
-    stable = {key: value for key, value in plan.items() if key != "installer_warning"}
+    stable = {key: value for key, value in plan.items() if key not in ("installer_warning", "diagnostics")}
     return sha(json.dumps(stable, sort_keys=True, separators=(",", ":")).encode())
 
 def build_plan(directory):
@@ -619,15 +646,20 @@ def build_plan(directory):
         if not match or match[1] not in COVERED:
             protected[item["name"]] = (item.get("digest"), item["size"])
     cutoff = timestamp(current["updated_at"]) - dt.timedelta(hours=24)
+    diagnostics = {}
     candidates, protected_tags = select_candidates(components, releases, protected, protected_tags,
-        signed_tags, history, cutoff, blockers, download)
+        signed_tags, history, cutoff, blockers, download, diagnostics)
+    diagnostics.update({"component_total": len(components),
+                        "component_candidates": sum(a["tag"] == COMPONENTS for a in candidates),
+                        "bootstrap_total": sum(bool(BOOTSTRAP.fullmatch(r["tag_name"])) for r in releases),
+                        "bootstrap_candidates": sum(a["name"] == "PhoneHub.exe" for a in candidates)})
     now = latest_asset()
     require(now["id"] == current["id"] and now["digest"] == current["digest"] and pages_head() == head,
             "Catalog or Pages release changed during inventory")
     return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in history],
             "pages_head": head, "pages_history": [[v, r] for v, r, _ in history],
             "public_download_digest": sha(download.encode()) if download is not None else None,
-            "installer_warning": installer_warning,
+            "installer_warning": installer_warning, "diagnostics": diagnostics,
             "cutoff": cutoff.isoformat(),
             "protected_components": sorted(indexed if blockers or download is None else protected),
             "protected_bootstraps": protected_tags, "verified_versions": verified_versions,
@@ -866,6 +898,7 @@ def self_test():
                "candidates":[dev], "installer_warning":warning, "catalog_id":1, "catalog_digest":"a", "pages_head":"b"}
     assert plan_digest(partial) == plan_digest(dict(partial, installer_warning="Public installer URL: HTTP 522"))
     assert plan_digest(partial) != plan_digest(dict(partial, public_download_digest="a"*64))
+    assert plan_digest(partial) == plan_digest(dict(partial, diagnostics={"publish_total": 28}))
     with patch(__name__ + ".latest_asset", return_value={"id":1,"digest":"a"}), \
          patch(__name__ + ".pages_head", return_value="b"), \
          patch(__name__ + ".public_download", side_effect=AssertionError("branch-only execution must not query installer")):
@@ -905,6 +938,7 @@ def main():
     summary.extend("- Retained " + version + " at " + ref for version, ref in plan["pages_history"])
     summary.append("Covered component families: " + ", ".join(plan["covered_families"]))
     summary.append("Unknown component families, launchers and newest legacy installers remain protected.")
+    summary.extend("- " + key + ": " + str(value) for key, value in sorted(plan["diagnostics"].items()))
     summary.append("Legacy Releases to retire: " + str(sum(a["name"] == "PhoneHub.exe" for a in plan["candidates"])))
     summary.append("Orphan tags: " + str(sum(a["name"] == TAG_ITEM for a in plan["candidates"])))
     summary.append("Merged development branches: " + str(sum(a["name"] == BRANCH_ITEM and "publication_run" not in a for a in plan["candidates"])))
@@ -937,7 +971,7 @@ def main():
             Path(output).write_text(json.dumps({"digest": digest, "versions": plan["versions"],
                 "verified_versions": plan["verified_versions"], "signed_versions": plan["signed_versions"],
                 "covered_families": plan["covered_families"], "blockers": plan["blockers"],
-                "installer_warning": plan["installer_warning"],
+                "installer_warning": plan["installer_warning"], "diagnostics": plan["diagnostics"],
                 "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"]} for a in plan["candidates"]]},
                 separators=(",", ":")), encoding="utf-8")
         print("Dry run only: nothing deleted.")

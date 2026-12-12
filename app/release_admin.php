@@ -762,7 +762,11 @@ function gh_maint_report_validate(array $report): array {
                 throw new RuntimeException('清理附件超出已核对范围');
         }
     }
-    return ['digest'=>$digest,'versions'=>array_values($versions),'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,'installer_warning'=>$installerWarning,
+    $diagnostics=$report['diagnostics']??[];
+    $diagnosticKeys=['dev_total','dev_protected_or_open','dev_no_verified_merge','dev_batch_remaining','publish_total','publish_current','publish_independent','publish_protected_or_open','publish_no_verified_workflow','publish_batch_remaining','component_total','component_candidates','bootstrap_total','bootstrap_candidates'];
+    if(!is_array($diagnostics)||array_diff(array_keys($diagnostics),$diagnosticKeys))throw new RuntimeException('清理统计格式无效');
+    foreach($diagnostics as $value)if(!is_int($value)||$value<0||$value>1000000)throw new RuntimeException('清理统计数值无效');
+    return ['digest'=>$digest,'versions'=>array_values($versions),'diagnostics'=>$diagnostics,'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,'installer_warning'=>$installerWarning,
         'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes,'tag_count'=>$tagCount,'release_count'=>$releaseCount,'branch_count'=>$branchCount];
 }
 function gh_maint_read_artifact(string $token,int $run,string $name,string $filename): array {
@@ -993,6 +997,12 @@ function gh_maint_render(bool $configured,array $job): void {
           <div>附件、Release 和标签暂时保留。</div>
           <details class="help-details"><summary>错误详情</summary><p><?=h($report['installer_warning'])?></p></details>
         </div>
+      <?php endif ?>
+      <?php if(!empty($report['diagnostics'])): ?>
+        <details class="help-details" data-refresh-key="github-cleanup-diagnostics"><summary>扫描与保留原因</summary>
+          <?php $diagnosticLabels=['dev_total'=>'开发分支总数','dev_protected_or_open'=>'受保护或关联开放 PR','dev_no_verified_merge'=>'未核实合并或未过安全期','dev_batch_remaining'=>'开发分支待下批扫描','publish_total'=>'发布分支总数','publish_current'=>'当前及回退发布分支','publish_independent'=>'独立历史或无可证实后继','publish_protected_or_open'=>'受保护或关联开放 PR','publish_no_verified_workflow'=>'未核实发布成功或未过安全期','publish_batch_remaining'=>'发布分支待下批扫描','component_total'=>'组件附件总数','component_candidates'=>'可清理组件','bootstrap_total'=>'传统安装包总数','bootstrap_candidates'=>'可清理安装包']; ?>
+          <dl class="maintenance-metrics"><?php foreach($diagnosticLabels as $key=>$label): if(!isset($report['diagnostics'][$key]))continue; ?><div><dt><?=h($label)?></dt><dd><?=(int)$report['diagnostics'][$key]?></dd></div><?php endforeach ?></dl>
+        </details>
       <?php endif ?>
       <?php if($hasCandidates): ?>
         <details class="help-details" data-refresh-key="github-cleanup-files"><summary><?=is_array($receipt)?'原预览清单':'清理清单'?>（<?=count($report['candidates'])?> 项）</summary>
