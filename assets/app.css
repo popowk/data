@@ -195,3 +195,28 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 .entitlement-field{border:0;padding:0;min-inline-size:0;margin:0}
 .entitlement-field legend{padding:0;margin:0 0 8px;font-size:12px;font-weight:600;color:var(--secondary)}
 .entitlement-options label{min-height:30px;white-space:normal}
+
+/* Compact maintenance UI uses the shared theme and control tokens. */
+.maintenance-toolbar,.maintenance-result-head,.maintenance-actions,.maintenance-state,.maintenance-auth-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.maintenance-toolbar,.maintenance-result-head{justify-content:space-between}
+.maintenance-toolbar{margin-bottom:12px}
+.maintenance-link{color:var(--blue);font-size:13px;text-decoration:underline;text-underline-offset:2px}
+.maintenance-result{border:1px solid var(--border);border-radius:var(--control-radius);padding:12px;background:var(--surface-secondary)}
+.maintenance-result-head{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.maintenance-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 0}
+.maintenance-metrics div{min-width:0}
+.maintenance-metrics dt{color:var(--muted);font-size:12px;line-height:1.5}
+.maintenance-metrics dd{margin:4px 0 0;color:var(--strong);font-size:22px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.maintenance-note,.maintenance-warning{font-size:13px;line-height:1.6;margin:10px 0 0;overflow-wrap:anywhere}
+.maintenance-note{color:var(--muted)}
+.maintenance-warning{color:var(--danger-text);background:var(--danger-bg);padding:10px 12px;border-radius:var(--control-radius)}
+.maintenance-warning p{margin:4px 0}
+.maintenance-danger{color:var(--danger-text);border-color:var(--danger-text)}
+.maintenance-table{margin:10px 0 0;max-width:100%;border:1px solid var(--border);border-radius:var(--control-radius)}
+.maintenance-table table{min-width:0;width:100%;table-layout:fixed}
+.maintenance-table th,.maintenance-table td{padding:8px 10px;white-space:normal;overflow-wrap:anywhere}
+.maintenance-table th:first-child{width:60%}
+.maintenance-resource{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+.maintenance-authorization form{margin-top:10px}
+.maintenance-auth-links{margin-top:8px}
+@media(max-width:640px){.maintenance-actions{width:100%}.maintenance-actions .btn{flex:1 1 auto}.maintenance-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.maintenance-result{padding:10px}.maintenance-table th:first-child{width:50%}.maintenance-table th,.maintenance-table td{padding:6px}}

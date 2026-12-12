@@ -223,6 +223,13 @@ async function main(){
     assert.equal(await customerSearch.getByLabel('先查找客户').inputValue(),'ci_browser_customer');
     await noOverflow('expanded mobile binding');
     await goto('releases');await noOverflow('release and downloads');
+    assert.equal(await page.locator('[data-refresh-key="github-maintenance"]').count(),0);
+    const publicKey=page.locator('[data-refresh-key="release-public-key"]');
+    assert.equal(await publicKey.evaluate(el=>el.open),false);
+    await publicKey.locator(':scope > summary').focus();await page.keyboard.press('Enter');
+    assert.equal(await publicKey.evaluate(el=>el.open),true);
+    await noOverflow('expanded signing key');
+    await publicKey.locator(':scope > summary').click();
     for(const name of ['发布令牌状态','发布任务状态']){
       const nav=page.getByRole('navigation',{name});
       assert.equal(await nav.locator('[aria-current="page"]').count(),1);
