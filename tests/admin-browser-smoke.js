@@ -84,6 +84,10 @@ async function main(){
     assert.equal(await capability.getByRole('button',{name:'保存能力设置'}).count(),1);
     await noOverflow('unified capability settings');
     await goto('plans');
+    const planTable=page.locator('table').filter({has:page.getByRole('columnheader',{name:/模板额度/})});
+    assert.equal(await planTable.locator('thead th').count(),7);
+    assert.ok(await planTable.locator('tbody td.table-number').count()>0);
+    await noOverflow('compact plan table');
     const registration=page.locator('#client-registration');
     assert.equal(await registration.evaluate(el=>el.open),false);
     await registration.locator(':scope > summary').focus();await page.keyboard.press('Enter');
@@ -123,6 +127,8 @@ async function main(){
     assert.equal(await batchForm.getByRole('button',{name:'预览批量修改'}).count(),1);
     await noOverflow('compact group bulk form');
     await goto('accounts');await noOverflow('accounts list');
+    assert.equal(await page.locator('#customer-list .table-timezone').innerText(),'北京时间');
+    assert.equal(await page.locator('#customer-list').getByRole('columnheader',{name:'最后活跃（北京时间）'}).innerText(),'最后活跃');
     const filters=page.locator('form.account-filter-form');
     const extra=filters.locator('details');
     assert.equal(await extra.evaluate(el=>el.open),false);
@@ -242,6 +248,12 @@ async function main(){
       await page.keyboard.press('Space');assert.equal(await control.isChecked(),initial);
     }
     assert.equal(await capabilityForm.getByRole('button',{name:'保存能力设置'}).count(),1);
+    await page.goto(base+'/index.php?view=devices&device_tab=computers&device_q=ci_browser_customer');
+    const revoke=page.locator('[data-action="revoke-session"]').first();
+    assert.equal(await revoke.innerText(),'踢下线');
+    assert.equal(await revoke.getAttribute('aria-label'),'撤销该电脑全部会话');
+    assert.ok(await revoke.evaluate(el=>el.getBoundingClientRect().height>=36));
+    await noOverflow('compact computer device actions');
     await page.goto(base+'/index.php?view=devices&device_tab=mobiles&device_q=ci_browser_customer');
     await noOverflow('mobile devices');
     const mobileBinding=page.locator('details[data-refresh-key="mobile-bind"]');
