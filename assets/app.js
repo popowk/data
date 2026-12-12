@@ -237,7 +237,7 @@
   }
   // Poll only a pending GitHub task; never refresh unrelated forms or dispatch
   // another workflow automatically. A single in-flight status request is enough.
-  let githubTimer=null,githubBusy=false,githubPageActive=true,githubDelay=5000;
+  let githubTimer=null,githubBusy=false,githubPageActive=true,githubDelay=5000,githubUnchanged=0;
   function githubTask(){return $('[data-github-task-state]');}
   function stopGithubTimer(){
     if(githubTimer!==null){clearTimeout(githubTimer);githubTimer=null;}
@@ -269,11 +269,17 @@
           throw new Error('任务面板状态不一致');
         preserveDetails(task,next);
         task.replaceWith(next);
+        githubUnchanged=0;
+        githubDelay=5000;
         const remove=$('[data-action="github-cleanup-remove"]');
         if(remove){remove.hidden=result.state==='pending';remove.disabled=remove.hidden;}
-      }else if(feedback)feedback.textContent='自动刷新';
-      githubDelay=5000;
+      }else{
+        githubUnchanged++;
+        githubDelay=githubUnchanged>=6?15000:githubUnchanged>=3?10000:5000;
+        if(feedback)feedback.textContent='自动刷新';
+      }
     }catch(error){
+      githubUnchanged=0;
       if(githubTask()===task&&feedback)feedback.textContent='刷新失败，自动重试';
       githubDelay=Math.min(30000,Math.max(15000,githubDelay*2));
     }finally{
@@ -443,7 +449,7 @@
       submittingForms.delete(form);
       form.removeAttribute('aria-busy');
       setActionBusy(submit,false);
-      if(githubSave){githubBusy=false;githubDelay=5000;scheduleGithubPoll();}
+      if(githubSave){githubBusy=false;githubUnchanged=0;githubDelay=5000;scheduleGithubPoll();}
       if(action==='account_bulk')syncAccountSelection();
     }
   });
@@ -599,7 +605,7 @@
       githubBusy=true;stopGithubTimer();setActionBusy(trigger,true);
       try{const result=await request(action.replaceAll('-','_'),fields);toast(result.message);}
       catch(err){toast(err.message,true);}
-      finally{await refreshAfterSuccess();githubBusy=false;githubDelay=5000;setActionBusy(trigger,false);scheduleGithubPoll();}
+      finally{await refreshAfterSuccess();githubBusy=false;githubUnchanged=0;githubDelay=5000;setActionBusy(trigger,false);scheduleGithubPoll();}
       return;
     }
     if (action==='bulk-job-resume') {
