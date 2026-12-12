@@ -723,6 +723,22 @@ if(gh_maint_report_validate($ghReport)['bytes']!==1024)throw new RuntimeExceptio
  if($archiveValidated['archive_count']!==1||empty($archiveValidated['candidates'][0]['archive_required']))throw new RuntimeException('archive metadata lost');
  ob_start();gh_maint_render(true,['state'=>'ready','mode'=>'preview','report'=>$archiveValidated]);$archiveHtml=ob_get_clean();
  if(!str_contains($archiveHtml,'archive/phonehub-publications')||!str_contains($archiveHtml,'data-archive-count="1"')||!str_contains($archiveHtml,'先归档再清理'))throw new RuntimeException('archive warning missing');
+ $archiveReport['candidates'][0]['archive_sha']=str_repeat('c',40);
+ $archiveValidated=gh_maint_report_validate($archiveReport);
+ $archiveReceipt=['digest'=>$archiveValidated['digest'],'deleted'=>[],'complete'=>false,
+     'archive_head'=>str_repeat('d',40),'archived'=>[['tag'=>'phonehub-publish-0.17.50','sha'=>str_repeat('c',40)]]];
+ $archiveResult=gh_maint_receipt_validate($archiveReceipt,$archiveValidated);
+ if($archiveResult['count']!==0||$archiveResult['archived_count']!==1||$archiveResult['archive_head']!==str_repeat('d',40))
+     throw new RuntimeException('partial archive receipt mismatch');
+ ob_start();gh_maint_render(true,['state'=>'failed','mode'=>'apply','report'=>$archiveValidated,'receipt'=>$archiveResult]);$archiveHtml=ob_get_clean();
+ if(!str_contains($archiveHtml,'已核验归档 1 个分支')||!str_contains($archiveHtml,'/commit/'.str_repeat('c',40)))
+     throw new RuntimeException('archive recovery link missing');
+ $wrongArchive=$archiveReceipt;$wrongArchive['archived'][0]['sha']=str_repeat('e',40);
+ try{gh_maint_receipt_validate($wrongArchive,$archiveValidated);throw new LogicException('incorrect archive SHA accepted');}catch(RuntimeException $expected){}
+ $missingArchive=['digest'=>$archiveValidated['digest'],'deleted'=>[['tag'=>'phonehub-publish-0.17.50','name'=>'Git branch','size'=>0]],'complete'=>true];
+ try{gh_maint_receipt_validate($missingArchive,$archiveValidated);throw new LogicException('missing archive receipt accepted');}catch(RuntimeException $expected){}
+ $archiveReceipt['deleted']=$missingArchive['deleted'];$archiveReceipt['complete']=true;
+ if(gh_maint_receipt_validate($archiveReceipt,$archiveValidated)['count']!==1)throw new RuntimeException('complete archive receipt mismatch');
  $archiveReport['candidates'][0]['tag']='ui/not-publication';
  try{gh_maint_report_validate($archiveReport);throw new LogicException('invalid archive target accepted');}catch(RuntimeException $expected){}
  $archiveReport['candidates'][0]['tag']='phonehub-publish-0.17.67';
