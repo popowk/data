@@ -207,8 +207,7 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 .maintenance-metrics div{min-width:0}
 .maintenance-metrics dt{color:var(--muted);font-size:12px;line-height:1.5}
 .maintenance-metrics dd{margin:4px 0 0;color:var(--strong);font-size:22px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.maintenance-note,.maintenance-warning{font-size:13px;line-height:1.6;margin:10px 0 0;overflow-wrap:anywhere}
-.maintenance-note{color:var(--muted)}
+.maintenance-warning{font-size:13px;line-height:1.6;margin:10px 0 0;overflow-wrap:anywhere}
 .maintenance-warning{color:var(--danger-text);background:var(--danger-bg);padding:10px 12px;border-radius:var(--control-radius)}
 .maintenance-warning p{margin:4px 0}
 .maintenance-state .pill.danger{background:var(--danger-bg);color:var(--danger-text)}

@@ -71,7 +71,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
     updateStatus={textContent:''};updateButton={disabled:false,textContent:''};checkButton={disabled:false};
     return replacement;
   }});
-  await replace;assert.equal(updateStatus.textContent,'请重新检查更新');assert.equal(updateButton.disabled,true);assert.equal(checkButton.disabled,true);
+  await replace;assert.equal(updateStatus.textContent,'请重新检查更新');assert.equal(updateButton.disabled,true);assert.equal(checkButton.disabled,true);assert.equal(updateButton.hidden,true);
   pending.shift()({ok:true,json:async()=>({ok:true,available:true,signature_verified:true,current:'0.5.79',latest:'0.5.80'})});
   await staleCheck;assert.equal(updateButton.disabled,true);assert.equal(oldApply.disabled,true);assert.equal(checkButton.disabled,false);
   assert.equal(updateStatus.textContent,'请重新检查更新');assert.match(oldStatus.textContent,/正在从国内镜像/);
