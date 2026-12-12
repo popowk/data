@@ -394,11 +394,11 @@ function release_admin_view(): void {
     <div class="page-title"><div><h1>版本与操作包</h1></div></div>
     <?php if(admin_role()==='owner'): ?>
     <div class="card" id="release-cleanup">
-      <div class="card-head"><h2>旧版本清理</h2></div>
+      <div class="card-head"><h2>服务器旧版本清理</h2></div>
       <form class="inline-form" data-ajax="release_cleanup_apply">
         <input type="hidden" name="action" value="release_cleanup_apply">
         <select name="scope" aria-label="清理范围"><option value="all">操作包 + 核心</option><option value="packages">仅操作包</option><option value="core">仅核心 ZIP</option></select>
-        <button class="btn" type="submit">一键清理旧版</button>
+        <button class="btn" type="submit">预览清理</button>
       </form>
       <details class="help-details" data-refresh-key="release-cleanup-help"><summary>保留规则</summary><p>按包 ID / 核心渠道保留最新、当前可用和必要兼容版本；先预览再确认。</p></details>
     </div>
@@ -444,13 +444,13 @@ function release_admin_view(): void {
         <p>客户端必须使用预置公钥验证 Ed25519 签名、文件 SHA-256，并安全解压 ZIP；不能直接信任接口返回的公钥。</p>
       </details>
     </details>
-    <div class="card"><div class="card-head"><h2>签名公钥</h2></div>
+    <details class="card admin-disclosure" data-refresh-key="release-public-key"><summary>签名公钥</summary>
       <?php $pub=release_public_key(); ?>
       <?php if ($pub): ?>
-        <p class="muted">客户端须预置并固定信任该公钥。</p>
         <code class="public-key"><?=h($pub)?></code>
+        <p class="muted">客户端须预置并固定信任该公钥。</p>
       <?php else: ?><p class="muted">首次发布后显示签名公钥。</p><?php endif ?>
-    </div>
+    </details>
     <div class="card" id="release-history"><div class="card-head"><h2>已发布版本</h2><span class="count"><?=$releaseCount?> 个版本；每页 10 条</span></div>
       <form class="device-search-form admin-search-form" method="get" action="index.php">
         <input type="hidden" name="view" value="releases">
@@ -891,52 +891,103 @@ function gh_maint_action(string $action): never {
     try{$result=gh_maint_execute($action);}finally{sql('SELECT RELEASE_LOCK(?)',[$lock]);}
     json_response($result);
 }
+/** Presentation only: do not make network calls or expose stored credentials. */
 function gh_maint_view(): void {
     require_owner();
-    $configured=gh_maint_setting('github_cleanup_ciphertext')!=='';
-    $job=gh_maint_read_job();$state=$job['state']??'';$busy=$state==='pending';$report=$job['report']??[];
+    gh_maint_render(gh_maint_setting('github_cleanup_ciphertext')!=='',gh_maint_read_job());
+}
+function gh_maint_render(bool $configured,array $job): void {
+    $state=$job['state']??'';$busy=$state==='pending';$report=$job['report']??[];
+    $receipt=$job['receipt']??null;$hasCandidates=!empty($report['candidates']);
+    $canApply=$configured&&$state==='ready'&&$hasCandidates&&empty($report['blockers']);
+    $status=match($state){
+        'pending'=>($job['mode']??'')==='apply'?'清理进行中':'正在预览',
+        'ready'=>$hasCandidates?'待确认清理':'暂无可清理资源',
+        'blocked'=>'依赖未验证，禁止删除',
+        'success'=>'清理完成',
+        'unverified'=>'删除结果未核实',
+        'failed'=>'任务失败',
+        default=>$configured?'待预览':'未配置',
+    };
+    $statusStyle=match($state){'success'=>'ok','blocked','failed','unverified'=>'danger',default=>'off'};
+    // Prefer a verified execution receipt over the old preview. A failure
+    // without a receipt must never imply that the preview was deleted.
+    $metrics=is_array($receipt)?$receipt:($report?[
+        'count'=>count($report['candidates']),'tag_count'=>$report['tag_count']??0,
+        'release_count'=>$report['release_count']??0,'bytes'=>$report['bytes'],
+    ]:null);
+    $metricLabel=is_array($receipt)?'已确认删除':($state==='ready'||$state==='blocked'?'本次预览':'原预览（非删除结果）');
+    $versions=$report['versions']??[];
     ?>
-    <details class="card admin-disclosure" data-refresh-key="github-maintenance" <?=!empty($job)?'open':''?>>
+    <details class="card admin-disclosure github-maintenance" data-refresh-key="github-maintenance" <?=($configured||$job)?'open':''?>>
       <summary>GitHub 发布资源 <span class="pill <?=$configured?'ok':'off'?>"><?=$configured?'已授权':'未授权'?></span></summary>
-      <form class="settings-row" data-ajax="github_cleanup_save">
-        <div class="field"><label for="github-token">GitHub Token</label><input id="github-token" type="password" name="github_token" autocomplete="new-password" required maxlength="251" placeholder="<?=$configured?'已加密保存，填写以替换':'github_pat_…'?>"></div>
-        <div class="editor-actions"><button class="btn" type="submit">检测并保存</button></div>
-      </form>
       <?php if($configured): ?>
-        <div class="editor-actions">
-          <button class="btn" type="button" data-action="github-cleanup-preview" <?=$busy?'disabled':''?>>预览清理</button>
-          <?php if($busy): ?><button class="btn" type="button" data-action="github-cleanup-status">刷新状态</button><?php endif ?>
-          <button class="small-link danger-action" type="button" data-action="github-cleanup-remove" <?=$busy?'disabled':''?>>移除授权</button>
+        <div class="maintenance-toolbar">
+          <div class="maintenance-state" role="status">
+            <span class="pill <?=$statusStyle?>"><?=h($status)?></span>
+            <?php if(!empty($job['run'])): ?><a class="maintenance-link" href="https://github.com/popowk/data/actions/runs/<?=(int)$job['run']?>" target="_blank" rel="noopener">运行日志</a><?php endif ?>
+          </div>
+          <div class="maintenance-actions">
+            <?php if($busy): ?>
+              <button class="btn primary" type="button" data-action="github-cleanup-status">刷新状态</button>
+            <?php else: ?>
+              <button class="btn <?=$canApply?'':'primary'?>" type="button" data-action="github-cleanup-preview"><?=$job?'重新预览':'预览清理'?></button>
+              <?php if($canApply): ?><button class="btn danger-action maintenance-danger" type="button" data-action="github-cleanup-apply" data-digest="<?=h($report['digest'])?>">确认清理 <?=count($report['candidates'])?> 项</button><?php endif ?>
+            <?php endif ?>
+          </div>
         </div>
       <?php endif ?>
-      <?php if($job): ?>
-        <p class="muted" role="status"><?=h(match($state){'pending'=>'任务处理中或尚未确认，请刷新状态','ready'=>'预览已完成','blocked'=>'依赖验证不完整，已保护历史包，禁止删除','success'=>'清理已通过工作流验证','unverified'=>'工作流结束，删除结果尚未核实','failed'=>'任务未成功；请核对回执或工作流日志',default=>'状态未知'})?>
-          <?php if(!empty($job['run'])): ?> · <a href="https://github.com/popowk/data/actions/runs/<?=(int)$job['run']?>" target="_blank" rel="noopener">查看工作流</a><?php endif ?></p>
+      <?php if($metrics!==null): ?>
+        <section class="maintenance-result" aria-label="<?=h($metricLabel)?>">
+          <div class="maintenance-result-head"><strong><?=h($metricLabel)?></strong>
+            <?php if($versions): ?><span class="muted">保留 <?=h(implode(' / ',$versions))?></span><?php endif ?>
+          </div>
+          <dl class="maintenance-metrics">
+            <?php foreach(['附件'=>max(0,(int)$metrics['count']-(int)($metrics['tag_count']??0)),
+                '标签'=>(int)($metrics['tag_count']??0),'旧 Release'=>(int)($metrics['release_count']??0),
+                '空间 (MiB)'=>number_format((int)$metrics['bytes']/1048576,1)] as $label=>$value): ?>
+              <div><dt><?=h($label)?></dt><dd><?=h((string)$value)?></dd></div>
+            <?php endforeach ?>
+          </dl>
+        </section>
       <?php endif ?>
-      <?php if(!empty($job['report_error'])): ?><p class="muted"><?=h($job['report_error'])?></p><?php endif ?>
-      <?php if(isset($job['receipt'])): ?>
-        <p role="status">已确认删除 <?=(int)$job['receipt']['count']-(int)($job['receipt']['tag_count']??0)?> 个附件 · <?=(int)($job['receipt']['tag_count']??0)?> 个标签 · <?=(int)($job['receipt']['release_count']??0)?> 个旧 Release · <?=h(number_format($job['receipt']['bytes']/1048576,1))?> MiB</p>
-        <?php if($state!=='success'): ?><p class="muted">仅统计已记录的成功删除，实际剩余附件以重新预览为准。</p><?php endif ?>
+      <?php if($state==='pending'): ?><p class="maintenance-note">任务尚未结束，刷新状态查看结果。</p><?php endif ?>
+      <?php if(!empty($job['report_error'])): ?><p class="maintenance-warning" role="status"><?=h($job['report_error'])?></p><?php endif ?>
+      <?php if($state==='failed'&&is_array($receipt)): ?><p class="maintenance-warning" role="status">仅统计已确认的删除，重新预览核对剩余资源。</p><?php endif ?>
+      <?php if(!empty($report['blockers'])): ?>
+        <div class="maintenance-warning" role="status">
+          <strong>依赖核对未完成</strong>
+          <p>已核对 <?=h(implode(' / ',$report['verified_versions']??[]))?></p>
+          <?php foreach($report['blockers'] as $reason): ?><div><?=h($reason)?></div><?php endforeach ?>
+        </div>
       <?php endif ?>
-      <?php if($report): ?>
-        <?php if(!empty($report['blockers'])): ?>
-          <p class="muted">已核对版本：<?=h(implode(' / ',$report['verified_versions']??[]))?>。以下依赖未能验证：</p>
-          <div class="alert" role="status"><?php foreach($report['blockers'] as $reason): ?><div><?=h($reason)?></div><?php endforeach ?></div>
-        <?php endif ?>
-        <?php if(!empty($report['covered_families'])): ?>
-          <p class="muted">签名目录：<?=h(implode(' / ',$report['signed_versions']))?>；历史依赖自动读取最近四个 Git 发布清单。未覆盖组件和启动器保留；历史安装包每次最多清理 10 个，至少保留最新 3 个。</p>
-        <?php endif ?>
-        <p>保留 <?=h(implode(' / ',$report['versions']))?> · 原预览 <?=count($report['candidates'])-(int)($report['tag_count']??0)?> 个附件 · <?=(int)($report['tag_count']??0)?> 个标签 · <?=(int)($report['release_count']??0)?> 个旧 Release · <?=h(number_format($report['bytes']/1048576,1))?> MiB</p>
-        <?php if($report['candidates']): ?>
-          <details class="help-details" data-refresh-key="github-cleanup-files"><summary>本次预览附件与标签</summary>
-            <div class="table-scroll" tabindex="0" role="region" aria-label="待清理附件"><table><thead><tr><th>发布</th><th>文件</th><th>大小</th></tr></thead><tbody>
-              <?php foreach($report['candidates'] as $row): ?><tr><td><?=h($row['tag'])?></td><td><?=h($row['name'])?></td><td><?=h(number_format($row['size']/1048576,2))?> MiB</td></tr><?php endforeach ?>
-            </tbody></table></div>
-          </details>
-          <?php if($state==='ready'&&$configured): ?><div class="editor-actions"><button class="btn danger-action" type="button" data-action="github-cleanup-apply" data-digest="<?=h($report['digest'])?>">确认清理 <?=count($report['candidates'])?> 项</button></div><?php endif ?>
-        <?php endif ?>
+      <?php if($hasCandidates): ?>
+        <details class="help-details" data-refresh-key="github-cleanup-files"><summary><?=is_array($receipt)?'原预览清单':'清理清单'?>（<?=count($report['candidates'])?> 项）</summary>
+          <div class="table-scroll maintenance-table" tabindex="0" role="region" aria-label="清理资源明细"><table><thead><tr><th>资源</th><th>类型</th><th>大小</th></tr></thead><tbody>
+            <?php foreach($report['candidates'] as $row):
+              $type=match($row['name']){'Git tag'=>'标签','PhoneHub.exe'=>'安装包 / Release',default=>'组件'};
+              $resource=$type==='组件'?$row['name']:$row['tag'];
+            ?><tr><td class="maintenance-resource"><?=h($resource)?></td><td><?=h($type)?></td><td><?=$row['name']==='Git tag'?'—':h(number_format($row['size']/1048576,2)).' MiB'?></td></tr><?php endforeach ?>
+          </tbody></table></div>
+          <?php if(!empty($report['signed_versions'])): ?><p>签名目录 <?=h(implode(' / ',$report['signed_versions']))?></p><?php endif ?>
+        </details>
       <?php endif ?>
-      <details class="help-details" data-refresh-key="github-cleanup-help"><summary>授权与清理规则</summary><p>仅 popowk/data；使用 Fine-grained Token（Actions 读写、Contents 只读）。清理前暂停客户端发布任务；仅清理已核对且超出保留范围的旧标签；旧安装包及对应 Release 每次最多清理 10 个，下载地址无法判定时全部保留。旧安装包的原下载链接将失效。依赖、签名或预览摘要变化时停止。令牌过期可替换，保留在途任务。移除网站授权不会撤销 GitHub Token。<a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">创建令牌</a></p></details>
+      <details class="help-details maintenance-authorization" data-refresh-key="github-auth-<?=$configured?'saved':'new'?>" <?=$configured?'':'open'?>>
+        <summary><?=$configured?'授权设置':'配置授权'?></summary>
+        <form class="settings-row" data-ajax="github_cleanup_save">
+          <div class="field"><label for="github-token">GitHub Token</label><input id="github-token" type="password" name="github_token" autocomplete="new-password" required maxlength="251" placeholder="<?=$configured?'填写新令牌以替换':'github_pat_…'?>"></div>
+          <div class="editor-actions"><button class="btn <?=$configured?'':'primary'?>" type="submit">检测并保存</button></div>
+        </form>
+        <div class="maintenance-auth-links">
+          <a class="maintenance-link" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">创建令牌</a>
+          <?php if($configured&&!$busy): ?><button class="small-link danger-action" type="button" data-action="github-cleanup-remove">移除授权</button><?php endif ?>
+        </div>
+        <p>仓库 popowk/data · Actions 读写 · Contents 只读</p>
+      </details>
+      <details class="help-details" data-refresh-key="github-cleanup-help"><summary>保留规则</summary>
+        <p>保留当前及最近三个发布版本、未覆盖组件、启动器和至少三个最新传统安装包。每次最多清理十个旧安装包及对应 Release、Tags。</p>
+        <p>清理前暂停客户端发布；旧下载链接将失效。下载地址、依赖、签名或预览摘要无法核实时停止。令牌可替换，保留在途任务；移除网站授权不会撤销 GitHub Token。</p>
+      </details>
     </details>
     <?php
 }
