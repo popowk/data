@@ -743,6 +743,11 @@ function gh_maint_report_validate(array $report): array {
         throw new RuntimeException('清理预览依赖验证状态无效');
     foreach($blockers as $reason)if(!is_string($reason)||strlen($reason)>300||preg_match('/[\x00-\x1f\x7f]/',$reason))
         throw new RuntimeException('清理预览诊断无效');
+    $installerWarning=$report['installer_warning']??'';
+    if(!is_string($installerWarning)||strlen($installerWarning)>300||preg_match('/[\x00-\x1f\x7f]/',$installerWarning))
+        throw new RuntimeException('下载入口诊断无效');
+    if($installerWarning!==''&&$branchCount!==count($rows))
+        throw new RuntimeException('下载入口异常时只允许清理分支');
     $signed=$report['signed_versions']??$verified;$families=$report['covered_families']??[];
     if(!is_array($signed)||!array_is_list($signed)||array_diff($signed,$versions)||!is_array($families)||!array_is_list($families)||
         array_diff($families,['runtime','workbench','libraries','assets','agent']))
@@ -755,7 +760,7 @@ function gh_maint_report_validate(array $report): array {
                 throw new RuntimeException('清理附件超出已核对范围');
         }
     }
-    return ['digest'=>$digest,'versions'=>array_values($versions),'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,
+    return ['digest'=>$digest,'versions'=>array_values($versions),'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,'installer_warning'=>$installerWarning,
         'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']],$rows),'bytes'=>$bytes,'tag_count'=>$tagCount,'release_count'=>$releaseCount,'branch_count'=>$branchCount];
 }
 function gh_maint_read_artifact(string $token,int $run,string $name,string $filename): array {
@@ -920,7 +925,7 @@ function gh_maint_render(bool $configured,array $job): void {
     $canApply=$configured&&$state==='ready'&&$hasCandidates&&empty($report['blockers']);
     $status=match($state){
         'pending'=>($job['mode']??'')==='apply'?'清理进行中':'正在预览',
-        'ready'=>$hasCandidates?'待确认清理':'暂无可清理资源',
+        'ready'=>!empty($report['installer_warning'])?($hasCandidates?'仅清理分支':'安装包暂受保护'):($hasCandidates?'待确认清理':'暂无可清理资源'),
         'blocked'=>'依赖未验证，禁止删除',
         'success'=>'清理完成',
         'unverified'=>'删除结果未核实',
@@ -980,6 +985,13 @@ function gh_maint_render(bool $configured,array $job): void {
           <?php foreach($report['blockers'] as $reason): ?><div><?=h($reason)?></div><?php endforeach ?>
         </div>
       <?php endif ?>
+      <?php if(!empty($report['installer_warning'])): ?>
+        <div class="maintenance-warning" role="status">
+          <strong>官网下载接口异常，仅开放分支清理</strong>
+          <div>附件、Release 和标签暂时保留。</div>
+          <details class="help-details"><summary>错误详情</summary><p><?=h($report['installer_warning'])?></p></details>
+        </div>
+      <?php endif ?>
       <?php if($hasCandidates): ?>
         <details class="help-details" data-refresh-key="github-cleanup-files"><summary><?=is_array($receipt)?'原预览清单':'清理清单'?>（<?=count($report['candidates'])?> 项）</summary>
           <div class="table-scroll maintenance-table" tabindex="0" role="region" aria-label="清理资源明细"><table><thead><tr><th>资源</th><th>类型</th><th>大小</th></tr></thead><tbody>
@@ -1006,7 +1018,7 @@ function gh_maint_render(bool $configured,array $job): void {
       </details>
       <details class="help-details" data-refresh-key="github-cleanup-help"><summary>保留规则</summary>
         <p>保留当前及最近三个发布版本、未覆盖组件、启动器和至少三个最新传统安装包。每次最多清理十个旧安装包及对应 Release、Tags，以及四十个可安全退役的分支。保护 main、stable、当前及回退发布分支、独立发布历史和未合并代码。</p>
-        <p>清理前暂停客户端发布；旧下载链接将失效。下载地址、依赖、签名或预览摘要无法核实时停止。令牌可替换，保留在途任务；移除网站授权不会撤销 GitHub Token。</p>
+        <p>清理前暂停客户端发布；旧下载链接将失效。下载地址异常时只开放已核对分支；依赖、签名或预览摘要无法核实时停止。令牌可替换，保留在途任务；移除网站授权不会撤销 GitHub Token。</p>
       </details>
     </details>
     <?php

@@ -1,7 +1,7 @@
 {
   "name": "PhoneHub 授权管理",
-  "version": "0.5.97",
+  "version": "0.5.98",
   "channel": "stable",
   "released_at": "2026-12-13",
-  "notes": "GitHub 清理纳入已成功发布且提交历史由后续分支完整保留的旧发布分支，保护独立历史和当前回退窗口。"
+  "notes": "官网下载接口异常时隔离附件、Release、Tags，仅开放已核对分支清理；保留签名、依赖及执行保护。"
 }

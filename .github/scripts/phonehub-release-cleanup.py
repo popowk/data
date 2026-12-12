@@ -526,6 +526,41 @@ def delete_merged_branch(item, plan):
     require_branch_idle(name)
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + name)
 
+def installer_status():
+    try:
+        return public_download(), ""
+    except (RuntimeError, OSError) as exc:
+        # Do not disclose URLs, credentials or response bodies.
+        reason = str(exc) if isinstance(exc, RuntimeError) else "Public installer URL: request unavailable"
+        return None, reason
+
+def select_candidates(components, releases, protected, protected_tags, signed_tags, history, cutoff, blockers, download):
+    # A catalog failure is still a global stop. An installer endpoint failure
+    # permits ONLY independently verified branch references, never assets,
+    # releases or tags, including orphan tags.
+    if blockers:
+        return [], protected_tags
+    development = merged_branch_candidates(cutoff)
+    candidates = development + publication_candidates(history[-1][0], cutoff, BRANCH_BATCH_LIMIT - len(development))
+    if download is None:
+        return candidates, protected_tags
+    candidates.extend(asset_record(COMPONENTS, item) for item in components
+                      if eligible(COMPONENTS, item, protected, set(protected_tags), cutoff))
+    candidates.extend(orphan_tags(releases, set(protected_tags), history[-1][0], download))
+    legacy, legacy_protected = legacy_candidates(releases, signed_tags, history[-1][0], download, cutoff)
+    for item in legacy:
+        candidates.append(item)
+        candidates.append({"tag": item["tag"], "name": TAG_ITEM, "size": 0, "sha": item["sha"]})
+    return candidates, sorted(legacy_protected)
+
+def plan_digest(plan):
+    # Diagnostic text can vary (525, 522, timeout) without changing the
+    # permitted scope. The availability flag and all candidate metadata are
+    # still bound to the confirmed digest. Recovery requires a new preview
+    # if the scope expands.
+    stable = {key: value for key, value in plan.items() if key != "installer_warning"}
+    return sha(json.dumps(stable, sort_keys=True, separators=(",", ":")).encode())
+
 def build_plan(directory):
     current = latest_asset()
     digest = current.get("digest")
@@ -572,11 +607,9 @@ def build_plan(directory):
                 "Protected asset unavailable: " + name)
     releases = api("releases?per_page=100", True)
     protected_tags = sorted(signed_tags | {r["tag_name"] for r in releases if BOOTSTRAP.fullmatch(r["tag_name"])})
-    download = ""
-    try:
-        download = public_download()
-    except RuntimeError as exc:
-        blockers.append(str(exc))
+    download, installer_warning = installer_status()
+    if installer_warning:
+        print("Installer resources protected:", installer_warning, flush=True)
     # Historical signed envelopes were not retained. The independent Pages
     # inventory is a complete allowlist for its five families only. Never
     # infer dependencies for tools, updater-engine or unknown assets.
@@ -586,27 +619,17 @@ def build_plan(directory):
         if not match or match[1] not in COVERED:
             protected[item["name"]] = (item.get("digest"), item["size"])
     cutoff = timestamp(current["updated_at"]) - dt.timedelta(hours=24)
-    candidates = [] if blockers else [
-        asset_record(COMPONENTS, item) for item in components
-        if eligible(COMPONENTS, item, protected, set(protected_tags), cutoff)
-    ]
-    if not blockers:
-        candidates.extend(orphan_tags(releases, set(protected_tags), history[-1][0], download))
-        development = merged_branch_candidates(cutoff)
-        candidates.extend(development)
-        candidates.extend(publication_candidates(history[-1][0], cutoff, BRANCH_BATCH_LIMIT - len(development)))
-        legacy, legacy_protected = legacy_candidates(releases, signed_tags, history[-1][0], download, cutoff)
-        protected_tags = sorted(legacy_protected)
-        for item in legacy:
-            candidates.append(item)
-            candidates.append({"tag": item["tag"], "name": TAG_ITEM, "size": 0, "sha": item["sha"]})
+    candidates, protected_tags = select_candidates(components, releases, protected, protected_tags,
+        signed_tags, history, cutoff, blockers, download)
     now = latest_asset()
     require(now["id"] == current["id"] and now["digest"] == current["digest"] and pages_head() == head,
             "Catalog or Pages release changed during inventory")
     return {"catalog_id": current["id"], "catalog_digest": current["digest"], "versions": [x[0] for x in history],
-            "pages_head": head, "pages_history": [[v, r] for v, r, _ in history], "public_download_digest": sha(download.encode()),
+            "pages_head": head, "pages_history": [[v, r] for v, r, _ in history],
+            "public_download_digest": sha(download.encode()) if download is not None else None,
+            "installer_warning": installer_warning,
             "cutoff": cutoff.isoformat(),
-            "protected_components": sorted(indexed if blockers else protected),
+            "protected_components": sorted(indexed if blockers or download is None else protected),
             "protected_bootstraps": protected_tags, "verified_versions": verified_versions,
             "signed_versions": [history[0][0]], "covered_families": sorted(COVERED), "blockers": blockers,
             "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"] == TAG_ITEM, a["name"]))}
@@ -625,8 +648,11 @@ def check_current(plan):
     require(item["id"] == plan["catalog_id"] and item["digest"] == plan["catalog_digest"],
             "Current catalog changed; stop cleanup")
     require(pages_head() == plan["pages_head"], "Pages release changed; stop cleanup")
-    require(sha(public_download().encode()) == plan["public_download_digest"],
-            "Main program download changed; stop cleanup")
+    # Branch-only plans never rely on the external installer endpoint.
+    # Full-scope plans still recheck the original download before deletion.
+    if plan["public_download_digest"] is not None:
+        require(sha(public_download().encode()) == plan["public_download_digest"],
+                "Main program download changed; stop cleanup")
 
 def write_receipt(path, receipt):
     if not path:
@@ -639,6 +665,9 @@ def write_receipt(path, receipt):
 def apply_plan(plan, receipt=None, receipt_path=None):
     require(not plan.get("blockers") and plan.get("verified_versions") == plan.get("versions"),
             "Incomplete dependency verification; no deletion permitted")
+    if plan.get("public_download_digest") is None:
+        require(all(item["name"] == BRANCH_ITEM for item in plan["candidates"]),
+                "Installer URL unavailable; only verified branch cleanup permitted")
     # The operator must pause client publishers before applying. Recheck live
     # catalog identity and publisher state before each irreversible deletion.
     for item in plan["candidates"]:
@@ -744,7 +773,8 @@ def self_test():
     first = dict(old, id=1, size=100)
     second = dict(old, id=2, size=200, name="runtime-" + "b"*64 + ".zip", digest="sha256:"+"b"*64)
     candidates = [asset_record(COMPONENTS, item) for item in (first, second)]
-    plan = {"blockers": [], "verified_versions": ["a"], "versions": ["a"], "candidates": candidates}
+    plan = {"blockers": [], "verified_versions": ["a"], "versions": ["a"], "candidates": candidates,
+            "public_download_digest": "a"*64}
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "result.json"
         for interrupted in (True, False):
@@ -813,7 +843,44 @@ def self_test():
     assert publication_record(publish[first],publish[first],workflow,set(),set(),"0.17.67",cutoff) is None
     assert publication_record(publish[first],publish[terminal],dict(workflow,conclusion="failure"),set(),set(),"0.17.67",cutoff) is None
     assert publication_record(publish[first],publish[terminal],dict(workflow,head_sha="9"*40),set(),set(),"0.17.67",cutoff) is None
-    print("PASS: retention, protected assets, receipts, releases, tags and branch lineage guards")
+    # Reproduce HTTP 525 without live network I/O. Branch-only scope may
+    # not call any asset/tag/legacy selection or delete path.
+    with patch(__name__ + ".public_download", side_effect=RuntimeError("Public installer URL: curl exit 22, HTTP 525")):
+        download, warning = installer_status()
+    assert download is None and "525" in warning
+    dev = branch_record(sample_branch,sample_pr,set(),cutoff)
+    with patch(__name__ + ".merged_branch_candidates", return_value=[dev]) as merged, \
+         patch(__name__ + ".publication_candidates", return_value=[record]), \
+         patch(__name__ + ".orphan_tags", side_effect=AssertionError("tags must remain protected")), \
+         patch(__name__ + ".legacy_candidates", side_effect=AssertionError("legacy releases must remain protected")), \
+         patch(__name__ + ".eligible", side_effect=AssertionError("assets must remain protected")):
+        rows, tags = select_candidates([first], [], {}, ["keep"], set(), [("0.17.67",None,None)], cutoff, [], download)
+        assert rows == [dev, record] and tags == ["keep"]
+        merged.reset_mock()
+        assert select_candidates([first], [], {}, ["keep"], set(), [], cutoff, ["Missing catalog"], download)[0] == []
+        merged.assert_not_called()
+    partial = {"blockers": [], "verified_versions":["a"], "versions":["a"], "public_download_digest":None,
+               "candidates":[dev], "installer_warning":warning, "catalog_id":1, "catalog_digest":"a", "pages_head":"b"}
+    assert plan_digest(partial) == plan_digest(dict(partial, installer_warning="Public installer URL: HTTP 522"))
+    assert plan_digest(partial) != plan_digest(dict(partial, public_download_digest="a"*64))
+    with patch(__name__ + ".latest_asset", return_value={"id":1,"digest":"a"}), \
+         patch(__name__ + ".pages_head", return_value="b"), \
+         patch(__name__ + ".public_download", side_effect=AssertionError("branch-only execution must not query installer")):
+        check_current(partial)
+    with patch(__name__ + ".no_publisher", side_effect=AssertionError("must reject mixed scope before deleting")):
+        try:
+            apply_plan(dict(partial, candidates=[dev, candidates[0]]))
+        except RuntimeError as exc:
+            assert "only verified branch cleanup" in str(exc)
+        else:
+            raise AssertionError("mixed scope was allowed")
+    with patch(__name__ + ".no_publisher"), patch(__name__ + ".check_current"), \
+         patch(__name__ + ".delete_merged_branch") as delete, \
+         patch(__name__ + ".assets", return_value=[]), patch(__name__ + ".release"), \
+         patch(__name__ + ".api", return_value=[]):
+        apply_plan(partial)
+        delete.assert_called_once_with(dev, partial)
+    print("PASS: retention, branch lineage, receipts and HTTP 525 branch-only scope guards")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -826,7 +893,7 @@ def main():
     require(os.environ.get("GH_REPO") == REPO, "Wrong repository")
     with tempfile.TemporaryDirectory() as tmp:
         plan = build_plan(Path(tmp))
-    digest = sha(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode())
+    digest = plan_digest(plan)
     summary = ["## PhoneHub historical asset cleanup", "", "Retained catalog versions: " + ", ".join(plan["versions"]),
                "", "Plan SHA256: " + digest, "", "Candidates: " + str(len(plan["candidates"])),
                "Bytes: " + str(sum(a["size"] for a in plan["candidates"])), ""]
@@ -839,6 +906,9 @@ def main():
     summary.append("Orphan tags: " + str(sum(a["name"] == TAG_ITEM for a in plan["candidates"])))
     summary.append("Merged development branches: " + str(sum(a["name"] == BRANCH_ITEM and "publication_run" not in a for a in plan["candidates"])))
     summary.append("Retired publication branches: " + str(sum("publication_run" in a for a in plan["candidates"])))
+    if plan["installer_warning"]:
+        summary.append("Installer endpoint unavailable; all assets, Releases and tags retained. Only verified branches may be removed.")
+        summary.append(plan["installer_warning"])
     if plan["blockers"]:
         summary.append("Cleanup blocked; all possible dependencies retained.")
         summary.extend("- " + reason for reason in plan["blockers"])
@@ -864,6 +934,7 @@ def main():
             Path(output).write_text(json.dumps({"digest": digest, "versions": plan["versions"],
                 "verified_versions": plan["verified_versions"], "signed_versions": plan["signed_versions"],
                 "covered_families": plan["covered_families"], "blockers": plan["blockers"],
+                "installer_warning": plan["installer_warning"],
                 "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"]} for a in plan["candidates"]]},
                 separators=(",", ":")), encoding="utf-8")
         print("Dry run only: nothing deleted.")
