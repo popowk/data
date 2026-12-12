@@ -175,8 +175,12 @@ input[readonly]{background:var(--disabled-bg);color:var(--disabled-text)}
 /* Native disclosures keep low-frequency actions keyboard accessible without JS. */
 .admin-disclosure{min-width:0}.admin-disclosure>summary{cursor:pointer;font-size:16px;font-weight:700;line-height:1.5;min-height:32px;padding:4px 0;color:inherit}.admin-disclosure[open]>summary{margin-bottom:10px}.admin-disclosure:not(.card){border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:16px}.admin-disclosure .device-search-form{margin-top:0}
 
-/* Theme picker uses native keyboard and select behavior. */
-.theme-choice{min-height:var(--control-height);padding:6px 8px;border:1px solid var(--control-border);border-radius:var(--control-radius);background:var(--input);color:var(--text);max-width:100%;font-size:13px}
+/* Direct theme controls use native keyboard-operable buttons. */
+.theme-choice{display:inline-flex;align-items:center;gap:2px;padding:2px;background:var(--tab-bg);border-radius:var(--control-radius);max-width:100%;white-space:nowrap}
+.theme-choice button{border:0;border-radius:4px;padding:5px 8px;min-height:28px;background:transparent;color:var(--muted);font-size:12px;line-height:1.4}
+.theme-choice button[aria-pressed="true"]{background:var(--surface);color:var(--blue);font-weight:600;box-shadow:0 1px 3px #0001}
+.theme-choice button:hover{color:var(--blue)}
+@media(max-width:640px){.theme-choice button{min-height:36px;padding-inline:8px}.sidebar nav{scroll-padding-inline:4px;overscroll-behavior-inline:contain}}
 .auth-theme{display:flex;justify-content:flex-end;margin-bottom:12px}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 
