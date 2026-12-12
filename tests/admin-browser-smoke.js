@@ -307,7 +307,7 @@ async function main(){
       const css=fs.readFileSync(path.join(root,'assets/app.css'),'utf8');
       await fixture.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style></head><body><main class="content">'+markup+'</main></body></html>');
       const panel=fixture.locator('[data-refresh-key="github-maintenance"]');
-      assert.equal(await panel.locator('.maintenance-metrics dd').count(),4);
+      assert.equal(await panel.locator('.maintenance-metrics dd').count(),5);
       assert.equal(await panel.locator('[data-action="github-cleanup-apply"]').count(),1);
       assert.equal(await panel.locator('#github-token').isVisible(),false);
       const detail=panel.locator('[data-refresh-key="github-cleanup-files"]');
