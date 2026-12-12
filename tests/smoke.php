@@ -719,6 +719,23 @@ $legacyValidated=gh_maint_report_validate($legacyReport);
 if($legacyValidated['release_count']!==1||$legacyValidated['tag_count']!==1||$legacyValidated['bytes']!==1524)throw new RuntimeException('legacy release totals invalid');
 $legacyReport['candidates']=array_slice($legacyReport['candidates'],0,2);
 try{gh_maint_report_validate($legacyReport);throw new LogicException('legacy release without tag accepted');}catch(RuntimeException $expected){}
+// State-based maintenance layout: only the current operation and one metric strip.
+foreach(['pending','ready','success','failed','blocked','unverified'] as $uiState){
+    $uiJob=['state'=>$uiState,'mode'=>'preview','report'=>$legacyValidated,'run'=>123];
+    if(in_array($uiState,['success','failed'],true))$uiJob['receipt']=['count'=>2,'tag_count'=>1,'release_count'=>1,'bytes'=>500,'complete'=>$uiState==='success'];
+    if($uiState==='blocked'){$uiJob['report']['candidates']=[];$uiJob['report']['blockers']=['Missing dependency'];}
+    ob_start();gh_maint_render(true,$uiJob);$uiHtml=ob_get_clean();
+    if(substr_count($uiHtml,'class="maintenance-metrics"')!==1||
+       str_contains($uiHtml,'data-action="github-cleanup-apply"')!==($uiState==='ready')||
+       str_contains($uiHtml,'data-action="github-cleanup-status"')!==($uiState==='pending')||
+       str_contains($uiHtml,'data-action="github-cleanup-preview"')===($uiState==='pending')||
+       !str_contains($uiHtml,'data-refresh-key="github-auth-saved" >')||
+       ($uiState==='success'&&str_contains($uiHtml,'原预览（非删除结果）')))
+        throw new RuntimeException('maintenance state layout mismatch: '.$uiState);
+}
+ob_start();gh_maint_render(false,[]);$uiHtml=ob_get_clean();
+if(!str_contains($uiHtml,'data-refresh-key="github-auth-new" open')||str_contains($uiHtml,'data-action="github-cleanup-apply"'))
+    throw new RuntimeException('maintenance authorization layout mismatch');
 $blockedReport=$ghReport;$blockedReport['candidates']=[];$blockedReport['verified_versions']=['0.17.68'];
 $blockedReport['blockers']=['Historical catalog 0.17.67: curl exit 22, HTTP 404'];
 if(count(gh_maint_report_validate($blockedReport)['blockers'])!==1)throw new RuntimeException('GitHub blocked preview lost diagnostics');
