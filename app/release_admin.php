@@ -856,7 +856,15 @@ function gh_maint_execute(string $action): array {
     if($cipher==='')throw new RuntimeException('请先配置 GitHub 授权');
     $token=gh_maint_crypt($cipher,false);
     if($action==='github_cleanup_status'){
-        gh_maint_refresh($token,$job);return ['ok'=>true,'message'=>'已刷新任务状态'];
+        $job=gh_maint_refresh($token,$job);
+        $state=(string)($job['state']??'');$run=(int)($job['run']??0);
+        $result=['ok'=>true,'state'=>$state,'run'=>$run,'message'=>'已刷新任务状态'];
+        // Unchanged running jobs need only a small JSON response. Render the
+        // existing server-side panel when the run identity or state changes.
+        if(($_POST['known_state']??null)!==$state||($_POST['known_run']??null)!==(string)$run){
+            ob_start();gh_maint_render(true,$job);$result['html']=ob_get_clean();
+        }
+        return $result;
     }
     if(!in_array($action,['github_cleanup_preview','github_cleanup_apply'],true))throw new RuntimeException('未知清理操作');
     if($busy)throw new RuntimeException('有在途任务，请先刷新状态');
@@ -882,10 +890,14 @@ function gh_maint_execute(string $action): array {
     }
     $response=json_decode($raw,true);$run=$response['workflow_run_id']??0;
     if(is_int($run)&&$run>0){$new['run']=$run;gh_maint_write_job($new);}
-    return ['ok'=>true,'message'=>'任务已提交，点击刷新状态查看结果'];
+    return ['ok'=>true,'message'=>'任务已提交'];
 }
 function gh_maint_action(string $action): never {
     require_owner();
+    // Status polling does not change the admin session. Preserve CSRF and
+    // authorization checks, but do not block navigation during GitHub I/O.
+    if($action==='github_cleanup_status'&&session_status()===PHP_SESSION_ACTIVE&&!session_write_close())
+        throw new RuntimeException('无法释放登录会话，请重试');
     $lock=hash('sha256','phonehub-github-maintenance|'.db()->query('SELECT DATABASE()')->fetchColumn());
     if((int)sql('SELECT GET_LOCK(?,2)',[$lock])->fetchColumn()!==1)throw new RuntimeException('维护任务繁忙');
     try{$result=gh_maint_execute($action);}finally{sql('SELECT RELEASE_LOCK(?)',[$lock]);}
@@ -921,6 +933,7 @@ function gh_maint_render(bool $configured,array $job): void {
     ?>
     <details class="card admin-disclosure github-maintenance" data-refresh-key="github-maintenance" <?=($configured||$job)?'open':''?>>
       <summary>GitHub 发布资源 <span class="pill <?=$configured?'ok':'off'?>"><?=$configured?'已授权':'未授权'?></span></summary>
+      <div data-github-task-state="<?=h($state)?>" data-github-task-run="<?=(int)($job['run']??0)?>">
       <?php if($configured): ?>
         <div class="maintenance-toolbar">
           <div class="maintenance-state" role="status">
@@ -929,7 +942,8 @@ function gh_maint_render(bool $configured,array $job): void {
           </div>
           <div class="maintenance-actions">
             <?php if($busy): ?>
-              <button class="btn primary" type="button" data-action="github-cleanup-status">刷新状态</button>
+              <span class="maintenance-poll-feedback muted" data-github-poll-feedback aria-live="polite">自动刷新</span>
+              <button class="btn" type="button" data-action="github-cleanup-status">刷新</button>
             <?php else: ?>
               <button class="btn <?=$canApply?'':'primary'?>" type="button" data-action="github-cleanup-preview"><?=$job?'重新预览':'预览清理'?></button>
               <?php if($canApply): ?><button class="btn danger-action maintenance-danger" type="button" data-action="github-cleanup-apply" data-digest="<?=h($report['digest'])?>">确认清理 <?=count($report['candidates'])?> 项</button><?php endif ?>
@@ -971,6 +985,7 @@ function gh_maint_render(bool $configured,array $job): void {
           <?php if(!empty($report['signed_versions'])): ?><p>签名目录 <?=h(implode(' / ',$report['signed_versions']))?></p><?php endif ?>
         </details>
       <?php endif ?>
+      </div>
       <details class="help-details maintenance-authorization" data-refresh-key="github-auth-<?=$configured?'saved':'new'?>" <?=$configured?'':'open'?>>
         <summary><?=$configured?'授权设置':'配置授权'?></summary>
         <form class="settings-row" data-ajax="github_cleanup_save">
@@ -979,7 +994,7 @@ function gh_maint_render(bool $configured,array $job): void {
         </form>
         <div class="maintenance-auth-links">
           <a class="maintenance-link" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">创建令牌</a>
-          <?php if($configured&&!$busy): ?><button class="small-link danger-action" type="button" data-action="github-cleanup-remove">移除授权</button><?php endif ?>
+          <?php if($configured): ?><button class="small-link danger-action" type="button" data-action="github-cleanup-remove" <?=$busy?'hidden disabled':''?>>移除授权</button><?php endif ?>
         </div>
         <p>仓库 popowk/data · Actions 读写 · Contents 只读</p>
       </details>
