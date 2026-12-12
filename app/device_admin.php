@@ -162,7 +162,7 @@ function device_admin_view(): void {
     <?php if($tab==='computers'): ?>
     <section>
       <div class="card"><div class="card-head"><h2>电脑设备与会话</h2></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户账号</th><th>电脑 ID</th><th>会话数</th><th>会话到期</th><th>操作</th></tr></thead><tbody>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="computers"><table><thead><tr><th>客户账号</th><th>电脑 ID</th><th>会话数</th><th>会话到期</th><th>操作</th></tr></thead><tbody>
         <?php foreach($computers as $d): ?>
         <tr><td><b><?=h($d['username'])?></b></td>
           <td><div class="row-actions"><code><?=h(substr($d['device_id'],0,20))?>…</code>
@@ -187,7 +187,7 @@ function device_admin_view(): void {
     <?php if($tab==='mobiles'): ?>
     <section>
       <div class="card"><div class="card-head"><h2>安卓手机绑定</h2></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>操作</th></tr></thead><tbody>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="mobiles"><table><thead><tr><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>操作</th></tr></thead><tbody>
         <?php foreach($phones as $d): ?>
           <tr><td><b><?=h($d['username'])?></b></td><td><?=h($d['phone_model']?:'型号未上报')?><small class="device-subline"><?=h($d['display_name'])?></small></td>
           <td><code><?=h(substr($d['phone_id'],0,14))?>…</code></td>
@@ -240,7 +240,7 @@ function device_admin_view(): void {
         </form>
       </details><?php endif ?>
       <div class="card"><div class="card-head"><h2>有效禁止访问记录</h2><span class="count">筛选后共 <?=$total?> 条</span></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>禁止类型</th><th>标识摘要</th><th>原因</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="blacklist"><table><thead><tr><th>禁止类型</th><th>标识摘要</th><th>原因</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
         <?php foreach($blacklist as $b): $typeName=['computer_id'=>'电脑 ID','phone_id'=>'手机指纹'][$b['identifier_type']]??'其他'; ?>
           <tr><td><?=h($typeName)?></td><td><code><?=h(substr($b['identifier_hash'],0,16))?>…</code></td>
             <td class="table-wrap-cell"><?=h($b['reason'])?></td><td><?=h(utc_to_cn($b['created_at']))?></td>
