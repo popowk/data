@@ -1232,6 +1232,22 @@ sql("INSERT INTO phonehub_sessions(user_id,device_id,token_hash,expires_at) VALU
 revokeId=$(CLIENT_ACCOUNT_ID="$clientAccountId" php -r 'require "app/core.php";echo sql("SELECT MIN(id) FROM phonehub_sessions WHERE user_id=? AND device_id=?",
   [(int)getenv("CLIENT_ACCOUNT_ID"),str_repeat("9",64)])->fetchColumn();')
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=devices&device_tab=computers&device_q=phonehub_ci_user' -o "$adminHtml"
+# Combined summary query must retain the original independent predicates.
+deviceCounts=$(php -r '
+require "app/core.php";
+echo json_encode([
+    (int)sql("SELECT COUNT(DISTINCT user_id,device_id) FROM phonehub_sessions WHERE expires_at>UTC_TIMESTAMP()")->fetchColumn(),
+    (int)sql("SELECT COUNT(*) FROM phonehub_mobile_devices")->fetchColumn(),
+    (int)sql("SELECT COUNT(*) FROM phonehub_mobile_blacklist WHERE enabled=1 AND identifier_type IN (?,?)",["computer_id","phone_id"])->fetchColumn()
+],JSON_THROW_ON_ERROR);
+')
+DEVICE_COUNTS="$deviceCounts" python3 - "$adminHtml" <<'PY'
+import json, os, re, sys
+from pathlib import Path
+markup = Path(sys.argv[1]).read_text(encoding="utf-8")
+actual = [int(value) for value in re.findall(r'<div class="device-summary-card"><span>[^<]+</span><strong>(\d+)</strong>', markup)]
+assert actual == json.loads(os.environ["DEVICE_COUNTS"]), actual
+PY
 grep -q '撤销该电脑全部会话' "$adminHtml"
 revokeComputer=$(curl -sS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' \
   --data-urlencode "csrf=$CSRF" --data-urlencode 'action=revoke_session' --data-urlencode "id=$revokeId")
