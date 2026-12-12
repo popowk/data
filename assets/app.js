@@ -8,15 +8,18 @@
     if(!document.documentElement)return;
     if(mode==='auto')document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme',mode);
-    document.querySelectorAll('[data-theme-choice]').forEach(select=>{select.value=mode;});
+    document.querySelectorAll('button[data-theme-choice]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(button.dataset.themeChoice===mode));
+    });
   }
   if(document.documentElement){
     let preference='auto';
     try{preference=localStorage.getItem(themeKey);}catch{}
     applyTheme(preference);
-    document.addEventListener('change',event=>{
-      if(!event.target.matches('[data-theme-choice]'))return;
-      const mode=normalizeTheme(event.target.value);
+    document.addEventListener('click',event=>{
+      const choice=event.target.closest('button[data-theme-choice]');
+      if(!choice)return;
+      const mode=normalizeTheme(choice.dataset.themeChoice);
       applyTheme(mode);
       try{localStorage.setItem(themeKey,mode);}catch{}
     });
@@ -796,6 +799,20 @@
       if(meta)meta.textContent=event.target.value?(count+' 位客户将受到影响'):'尚未选择分组';
     }
   });
+  // Reveal the current navigation item on narrow screens without moving the
+  // document or stealing focus from the current form.
+  function revealActiveNavigation(){
+    const nav=$('.sidebar nav');
+    const active=nav?.querySelector('[aria-current]');
+    if(!active||nav.scrollWidth<=nav.clientWidth)return;
+    const bounds=nav.getBoundingClientRect(),item=active.getBoundingClientRect();
+    if(item.left<bounds.left)nav.scrollLeft+=item.left-bounds.left-4;
+    else if(item.right>bounds.right)nav.scrollLeft+=item.right-bounds.right+4;
+  }
+  if(typeof window!=='undefined'){
+    revealActiveNavigation();
+    window.addEventListener('resize',revealActiveNavigation);
+  }
   syncAccountSelection();
   scheduleGithubPoll();
   // Entering maintenance is intentionally idle: only an explicit click checks the mirror.
