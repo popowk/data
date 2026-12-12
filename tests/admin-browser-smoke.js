@@ -84,7 +84,7 @@ async function main(){
     assert.equal(await capability.getByRole('button',{name:'保存能力设置'}).count(),1);
     await noOverflow('unified capability settings');
     await goto('plans');
-    const planTable=page.locator('table').filter({has:page.getByRole('columnheader',{name:/模板额度/})});
+    const planTable=page.locator('#plan-list table');
     assert.equal(await planTable.locator('thead th').count(),7);
     assert.ok(await planTable.locator('tbody td.table-number').count()>0);
     await noOverflow('compact plan table');
