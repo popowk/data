@@ -397,6 +397,19 @@ if ($logs['q']!=='' || $logs['search_by']!=='all' || $logs['page']!==1 ||
 $logs=phonehub_client_log_filters(['q'=>str_repeat('a',400),'search_by'=>'username']);
 if (utf8_length($logs['q'])!==160) throw new RuntimeException('client log search is not bounded');
 
+// Log count/page-ID queries only join customer records for nonempty name searches.
+foreach([
+    [[],false],
+    [['user_id'=>'123'],false],
+    [['q'=>'abc','search_by'=>'error'],false],
+    [['search_by'=>'username'],false],
+    [['q'=>'abc','search_by'=>'username'],true],
+    [['q'=>'abc','search_by'=>'all'],true],
+] as [$query,$expectedJoin]){
+    $filter=phonehub_client_log_filters($query);
+    if($filter['needs_customer_join']!==$expectedJoin)
+        throw new RuntimeException('unexpected client log customer join requirement');
+}
 // Regression: editing/stopping an opening template must not mutate an existing
 // customer's stored quotas or opening label. Disabled plans must not be offered
 // to newly created customers, but historical template lookup must still work.
