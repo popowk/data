@@ -805,7 +805,7 @@ function phonehub_admin_pagination(int $page,int $pages,callable $link,string $l
         <?php if($edges): ?><a class="btn" href="<?=h($link(1))?>">首页</a><?php endif ?>
         <a class="btn" rel="prev" href="<?=h($link($page-1))?>">上一页</a>
       <?php endif ?>
-      <span><?=h($caption)?></span>
+      <span class="pagination-current" aria-current="page"><?=h($caption)?></span>
       <?php if($page<$pages): ?>
         <a class="btn" rel="next" href="<?=h($link($page+1))?>">下一页</a>
         <?php if($edges): ?><a class="btn" href="<?=h($link($pages))?>">末页</a><?php endif ?>
