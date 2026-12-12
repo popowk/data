@@ -737,6 +737,8 @@ function gh_maint_report_validate(array $report): array {
             if($row['archive_required']!==true||$name!=='Git branch'||!str_starts_with($tag,'phonehub-publish-'))throw new RuntimeException('归档分支预览无效');
             $archiveCount++;
         }
+        if(array_key_exists('archive_sha',$row)&&(!isset($row['archive_required'])||!is_string($row['archive_sha'])||
+            !preg_match('/\A[a-f0-9]{40}\z/D',$row['archive_sha'])))throw new RuntimeException('归档提交标识无效');
         $seen[$tag.'/'.$name]=true;$bytes+=$size;
     }
     if($releaseCount>50||$branchCount>100)throw new RuntimeException('单次清理超过限制');
@@ -767,11 +769,11 @@ function gh_maint_report_validate(array $report): array {
         }
     }
     $diagnostics=$report['diagnostics']??[];
-    $diagnosticKeys=['dev_total','dev_protected_or_open','dev_no_verified_merge','dev_batch_remaining','publish_total','publish_current','publish_independent','publish_protected_or_open','publish_no_verified_workflow','publish_batch_remaining','publish_archive_candidates','component_total','component_candidates','bootstrap_total','bootstrap_candidates'];
+    $diagnosticKeys=['dev_total','dev_protected_or_open','dev_no_verified_merge','dev_batch_remaining','publish_total','publish_current','publish_independent','publish_protected_or_open','publish_no_verified_workflow','publish_batch_remaining','publish_archive_candidates','publish_archive_unverified','component_total','component_candidates','bootstrap_total','bootstrap_candidates'];
     if(!is_array($diagnostics)||array_diff(array_keys($diagnostics),$diagnosticKeys))throw new RuntimeException('清理统计格式无效');
     foreach($diagnostics as $value)if(!is_int($value)||$value<0||$value>1000000)throw new RuntimeException('清理统计数值无效');
     return ['digest'=>$digest,'versions'=>array_values($versions),'diagnostics'=>$diagnostics,'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,'installer_warning'=>$installerWarning,
-        'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']]+(!empty($r['archive_required'])?['archive_required'=>true]:[]),$rows),'bytes'=>$bytes,'tag_count'=>$tagCount,'release_count'=>$releaseCount,'branch_count'=>$branchCount,'archive_count'=>$archiveCount];
+        'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']]+(!empty($r['archive_required'])?['archive_required'=>true]:[])+(isset($r['archive_sha'])?['archive_sha'=>$r['archive_sha']]:[]),$rows),'bytes'=>$bytes,'tag_count'=>$tagCount,'release_count'=>$releaseCount,'branch_count'=>$branchCount,'archive_count'=>$archiveCount];
 }
 function gh_maint_read_artifact(string $token,int $run,string $name,string $filename): array {
     $list=gh_maint_api('actions/runs/'.$run.'/artifacts?per_page=100',$token);
@@ -808,12 +810,29 @@ function gh_maint_receipt_validate(array $receipt,array $report): array {
     if(!is_string($digest)||!is_string($report['digest']??null)||!hash_equals($report['digest'],$digest)||
         !is_array($rows)||!array_is_list($rows)||!is_bool($complete)||count($rows)>count($report['candidates']))
         throw new RuntimeException('清理回执格式无效');
-    $allowed=[];$bytes=0;$tagCount=0;$releaseCount=0;$branchCount=0;
-    foreach($report['candidates'] as $row)$allowed[$row['tag'].'/'.$row['name']]=$row['size'];
+    $allowed=[];$archiveExpected=[];$archiveVerified=[];$archiveHead=null;$bytes=0;$tagCount=0;$releaseCount=0;$branchCount=0;
+    foreach($report['candidates'] as $row){
+        $allowed[$row['tag'].'/'.$row['name']]=$row['size'];
+        if(isset($row['archive_sha']))$archiveExpected[$row['tag']]=$row['archive_sha'];
+    }
+    if(array_key_exists('archived',$receipt)||array_key_exists('archive_head',$receipt)){
+        $archived=$receipt['archived']??null;$archiveHead=$receipt['archive_head']??null;
+        if(!is_array($archived)||!array_is_list($archived)||!$archived||!is_string($archiveHead)||
+            !preg_match('/\A[a-f0-9]{40}\z/D',$archiveHead))throw new RuntimeException('归档回执无效');
+        foreach($archived as $entry){
+            $tag=$entry['tag']??null;$sha=$entry['sha']??null;
+            if(!is_string($tag)||!is_string($sha)||!isset($archiveExpected[$tag])||
+                !hash_equals($archiveExpected[$tag],$sha)||isset($archiveVerified[$tag]))throw new RuntimeException('归档回执与预览不符');
+            $archiveVerified[$tag]=$sha;
+        }
+    }
+    if($complete&&count($archiveVerified)!==count($archiveExpected))throw new RuntimeException('归档回执不完整');
     foreach($rows as $row){
         if(!is_array($row)||!is_string($row['tag']??null)||!is_string($row['name']??null)||!is_int($row['size']??null))
             throw new RuntimeException('清理回执附件无效');
         $key=$row['tag'].'/'.$row['name'];
+        if($row['name']==='Git branch'&&isset($archiveExpected[$row['tag']])&&!isset($archiveVerified[$row['tag']]))
+            throw new RuntimeException('删除分支缺少归档回执');
         if(!isset($allowed[$key])||$allowed[$key]!==$row['size'])throw new RuntimeException('清理回执超出预览范围');
         if($row['name']==='Git tag')$tagCount++;
         elseif($row['name']==='PhoneHub.exe')$releaseCount++;
@@ -821,7 +840,9 @@ function gh_maint_receipt_validate(array $receipt,array $report): array {
         $bytes+=$row['size'];unset($allowed[$key]);
     }
     if($complete&&$allowed)throw new RuntimeException('清理回执缺少已确认附件');
-    return ['count'=>count($rows),'bytes'=>$bytes,'complete'=>$complete,'tag_count'=>$tagCount,'release_count'=>$releaseCount,'branch_count'=>$branchCount];
+    $result=['count'=>count($rows),'bytes'=>$bytes,'complete'=>$complete,'tag_count'=>$tagCount,'release_count'=>$releaseCount,'branch_count'=>$branchCount];
+    if($archiveHead!==null)$result+=['archive_head'=>$archiveHead,'archived_count'=>count($archiveVerified),'archived'=>$archiveVerified];
+    return $result;
 }
 function gh_maint_refresh(string $token,array $job): array {
     if(empty($job)||in_array($job['state']??'',['ready','blocked','failed','success','unverified'],true))return $job;
@@ -986,6 +1007,15 @@ function gh_maint_render(bool $configured,array $job): void {
           </dl>
         </section>
       <?php endif ?>
+      <?php if(!empty($receipt['archive_head'])&&!empty($receipt['archived_count'])): ?>
+        <details class="help-details" data-refresh-key="github-archive-receipt"><summary>已核验归档 <?=(int)$receipt['archived_count']?> 个分支</summary>
+          <p><a class="maintenance-link" href="https://github.com/popowk/data/commit/<?=h($receipt['archive_head'])?>" target="_blank" rel="noopener">查看归档提交</a> · <a class="maintenance-link" href="https://github.com/popowk/data/tree/archive/phonehub-publications" target="_blank" rel="noopener">归档分支</a></p>
+          <p class="muted">归档数量与已删除数量独立统计。恢复历史时可使用对应原始提交 SHA，不会自动重建发布分支。</p>
+          <div class="table-scroll maintenance-table"><table><thead><tr><th>原分支</th><th>原始提交</th></tr></thead><tbody>
+          <?php foreach($receipt['archived'] as $tag=>$sha): ?><tr><td><?=h($tag)?></td><td><a class="maintenance-link" href="https://github.com/popowk/data/commit/<?=h($sha)?>" target="_blank" rel="noopener"><?=h(substr($sha,0,12))?></a></td></tr><?php endforeach ?>
+          </tbody></table></div>
+        </details>
+      <?php endif ?>
       <?php if(!empty($job['report_error'])): ?><p class="maintenance-warning" role="status"><?=h($job['report_error'])?></p><?php endif ?>
       <?php if($state==='failed'&&is_array($receipt)): ?><p class="maintenance-warning" role="status">仅统计已确认的删除，重新预览核对剩余资源。</p><?php endif ?>
       <?php if(!empty($report['blockers'])): ?>
@@ -1004,7 +1034,7 @@ function gh_maint_render(bool $configured,array $job): void {
       <?php endif ?>
       <?php if(!empty($report['diagnostics'])): ?>
         <details class="help-details" data-refresh-key="github-cleanup-diagnostics"><summary>扫描与保留原因</summary>
-          <?php $diagnosticLabels=['dev_total'=>'开发分支总数','dev_protected_or_open'=>'受保护或关联开放 PR','dev_no_verified_merge'=>'未核实合并或未过安全期','dev_batch_remaining'=>'开发分支待下批扫描','publish_total'=>'发布分支总数','publish_current'=>'当前及回退发布分支','publish_independent'=>'独立历史或无可证实后继','publish_archive_candidates'=>'可先归档再清理','publish_protected_or_open'=>'受保护或关联开放 PR','publish_no_verified_workflow'=>'未核实发布成功或未过安全期','publish_batch_remaining'=>'发布分支待下批扫描','component_total'=>'组件附件总数','component_candidates'=>'可清理组件','bootstrap_total'=>'传统安装包总数','bootstrap_candidates'=>'可清理安装包']; ?>
+          <?php $diagnosticLabels=['dev_total'=>'开发分支总数','dev_protected_or_open'=>'受保护或关联开放 PR','dev_no_verified_merge'=>'未核实合并或未过安全期','dev_batch_remaining'=>'开发分支待下批扫描','publish_total'=>'发布分支总数','publish_current'=>'当前及回退发布分支','publish_independent'=>'独立历史或无可证实后继','publish_archive_candidates'=>'可先归档再清理','publish_archive_unverified'=>'尚未通过归档资格核验','publish_protected_or_open'=>'受保护或关联开放 PR','publish_no_verified_workflow'=>'未核实发布成功或未过安全期','publish_batch_remaining'=>'发布分支待下批扫描','component_total'=>'组件附件总数','component_candidates'=>'可清理组件','bootstrap_total'=>'传统安装包总数','bootstrap_candidates'=>'可清理安装包']; ?>
           <dl class="maintenance-metrics"><?php foreach($diagnosticLabels as $key=>$label): if(!isset($report['diagnostics'][$key]))continue; ?><div><dt><?=h($label)?></dt><dd><?=(int)$report['diagnostics'][$key]?></dd></div><?php endforeach ?></dl>
         </details>
       <?php endif ?>
