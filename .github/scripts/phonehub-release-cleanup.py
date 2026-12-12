@@ -476,13 +476,108 @@ def reachable_from(sha, anchor_sha):
     result = api("compare/" + sha + "..." + anchor_sha + "?per_page=1")
     return result.get("status") == "ahead" and result.get("behind_by") == 0
 
+ARCHIVE_BRANCH = "archive/phonehub-publications"
+
+def archive_publication_record(branch, commit, refs, protected, oldest, cutoff):
+    name = branch.get("name", "")
+    head = branch.get("commit", {}).get("sha", "")
+    version = publish_version(name)
+    if (version is None or version >= version_key(oldest) or name in protected or name in refs or
+            branch.get("protected") is not False or not COMMIT.fullmatch(head) or commit.get("sha") != head):
+        return None
+    try:
+        if timestamp(commit["committer"]["date"]) >= cutoff:
+            return None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head, "archive_required": True}
+
+def archive_head():
+    ref = "refs/heads/" + ARCHIVE_BRANCH
+    matches = [r for r in api("git/matching-refs/heads/" + ARCHIVE_BRANCH, True) if r.get("ref") == ref]
+    require(len(matches) <= 1, "Ambiguous archive branch")
+    if not matches:
+        return None
+    obj = matches[0].get("object", {})
+    require(obj.get("type") == "commit" and COMMIT.fullmatch(obj.get("sha", "")), "Invalid archive reference")
+    return obj["sha"]
+
+def git_write(method, path, payload):
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "request.json"
+        source.write_text(json.dumps(payload), encoding="utf-8")
+        return json.loads(run("gh", "api", "--method", method, "repos/" + REPO + "/" + path,
+                              "--input", str(source)))
+
+def verify_archive_item(item, plan):
+    name = item["tag"]
+    require(item.get("archive_required") is True and item["name"] == BRANCH_ITEM and
+            publish_version(name) is not None and item["size"] == 0, "Invalid archive target")
+    branches = publish_branches(api("branches?per_page=100", True))
+    commit = api("git/commits/" + item["sha"])
+    require(archive_publication_record(branches.get(name, {}), commit, open_branch_refs(),
+                newest_publish_names(branches), plan["versions"][-1], timestamp(plan["cutoff"])) == item,
+            "Archive target changed, protected or too recent")
+    require_branch_idle(name)
+
+def archive_publication_heads(plan):
+    items = [item for item in plan["candidates"] if item.get("archive_required") is True]
+    if not items:
+        return
+    # First preserve every selected head; no source ref is removed during this phase.
+    # Synthetic merge commits retain exact parent history and an explicit name/SHA map.
+    for item in items:
+        no_publisher()
+        check_current(plan)
+        verify_archive_item(item, plan)
+    for offset in range(0, len(items), 20):
+        chunk = items[offset:offset + 20]
+        no_publisher()
+        check_current(plan)
+        previous = archive_head()
+        base = previous
+        if base is None:
+            branches = publish_branches(api("branches?per_page=100", True))
+            require(bool(branches), "No publication history anchor")
+            newest = max(branches, key=publish_version)
+            base = branches[newest]["commit"]["sha"]
+        require(COMMIT.fullmatch(base), "Invalid archive base")
+        tree = api("git/commits/" + base).get("tree", {}).get("sha", "")
+        require(COMMIT.fullmatch(tree), "Invalid archive tree")
+        parents = list(dict.fromkeys([base] + [item["sha"] for item in chunk]))
+        message = "Archive PhoneHub publication refs (history only)\n\n" + "\n".join(
+            item["tag"] + " " + item["sha"] for item in chunk)
+        created = git_write("POST", "git/commits", {"message": message, "tree": tree, "parents": parents})
+        head = created.get("sha", "")
+        require(COMMIT.fullmatch(head) and created.get("tree", {}).get("sha") == tree and
+                [p.get("sha") for p in created.get("parents", [])] == parents, "Archive commit not verified")
+        require(archive_head() == previous, "Archive branch changed; preview again")
+        if previous is None:
+            git_write("POST", "git/refs", {"ref": "refs/heads/" + ARCHIVE_BRANCH, "sha": head})
+        else:
+            git_write("PATCH", "git/refs/heads/" + ARCHIVE_BRANCH, {"sha": head, "force": False})
+        require(archive_head() == head, "Archive reference not verified")
+        for item in chunk:
+            require(reachable_from(item["sha"], head), "Archived commit is not reachable")
+    head = archive_head()
+    require(head is not None and all(reachable_from(item["sha"], head) for item in items),
+            "Archive does not preserve every selected publication")
+
+def delete_archived_publication_branch(item, plan):
+    verify_archive_item(item, plan)
+    head = archive_head()
+    require(head is not None and reachable_from(item["sha"], head), "Verified archive required")
+    run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + item["tag"])
+
 def publication_candidates(oldest, cutoff, limit, diagnostics=None):
     branches = publish_branches(api("branches?per_page=100", True))
     counts = {"publish_total": len(branches), "publish_current": 0, "publish_independent": 0,
-              "publish_protected_or_open": 0, "publish_no_verified_workflow": 0, "publish_batch_remaining": 0}
+              "publish_protected_or_open": 0, "publish_no_verified_workflow": 0, "publish_batch_remaining": 0,
+              "publish_archive_candidates": 0}
     protected = newest_publish_names(branches)
     refs = open_branch_refs()
     parents = {}
+    commits = {}
     for name, row in branches.items():
         head = row["commit"]["sha"]
         require(COMMIT.fullmatch(head), "Invalid publication branch head")
@@ -492,6 +587,7 @@ def publication_candidates(oldest, cutoff, limit, diagnostics=None):
         links = [parent["sha"] for parent in commit["parents"]]
         require(all(COMMIT.fullmatch(link) for link in links), "Invalid publication parent")
         parents[name] = links
+        commits[name] = commit
     anchors = lineage_anchors(branches, parents)
     result = []
     for name in sorted(branches, key=publish_version):
@@ -501,8 +597,22 @@ def publication_candidates(oldest, cutoff, limit, diagnostics=None):
         if name in refs or branches[name].get("protected") is not False:
             counts["publish_protected_or_open"] += 1
             continue
-        if anchors[name] == name:
+        anchor = anchors[name]
+        if anchor == name:
             counts["publish_independent"] += 1
+        # If a lineage anchor is itself an old, unprotected reference, use
+        # archive preservation for its ancestors as well; never depend on a
+        # reference that could be retired in the same batch.
+        if anchor == name or (anchor not in protected and anchor not in refs and
+                              publish_version(anchor) < version_key(oldest) and
+                              branches[anchor].get("protected") is False):
+            if len(result) >= limit:
+                counts["publish_batch_remaining"] += 1
+                continue
+            item = archive_publication_record(branches[name], commits[name], refs, protected, oldest, cutoff)
+            if item:
+                result.append(item)
+                counts["publish_archive_candidates"] += 1
             continue
         if len(result) >= limit:
             counts["publish_batch_remaining"] += 1
@@ -700,13 +810,16 @@ def apply_plan(plan, receipt=None, receipt_path=None):
     if plan.get("public_download_digest") is None:
         require(all(item["name"] == BRANCH_ITEM for item in plan["candidates"]),
                 "Installer URL unavailable; only verified branch cleanup permitted")
+    archive_publication_heads(plan)
     # The operator must pause client publishers before applying. Recheck live
     # catalog identity and publisher state before each irreversible deletion.
     for item in plan["candidates"]:
         no_publisher()
         check_current(plan)
         if item["name"] == BRANCH_ITEM:
-            if "publication_run" in item:
+            if item.get("archive_required") is True:
+                delete_archived_publication_branch(item, plan)
+            elif "publication_run" in item:
                 delete_publication_branch(item, plan)
             else:
                 delete_merged_branch(item, plan)
@@ -916,7 +1029,46 @@ def self_test():
          patch(__name__ + ".api", return_value=[]):
         apply_plan(partial)
         delete.assert_called_once_with(dev, partial)
-    print("PASS: retention, branch lineage, receipts and HTTP 525 branch-only scope guards")
+    # Archive path preserves exact old heads, and must fail closed on any
+    # unverified history before the cleanup loop proceeds.
+    old_commit = {"sha": "1"*40, "committer": {"date": "2026-12-01T00:00:00Z"}}
+    archived = archive_publication_record(publish[first], old_commit, set(), set(), "0.17.67", cutoff)
+    assert archived and archived["archive_required"] is True
+    assert archive_publication_record(publish[first], old_commit, {first}, set(), "0.17.67", cutoff) is None
+    assert archive_publication_record(publish[first], old_commit, set(), {first}, "0.17.67", cutoff) is None
+    assert archive_publication_record(publish[first], old_commit, set(), set(), "0.17.50", cutoff) is None
+    assert archive_publication_record(publish[first], dict(old_commit, sha="9"*40), set(), set(), "0.17.67", cutoff) is None
+    assert archive_publication_record(publish[first], dict(old_commit, committer={"date":"2026-12-09T00:00:00Z"}), set(), set(), "0.17.67", cutoff) is None
+    arch_plan = dict(partial, candidates=[archived], versions=["0.17.67"], verified_versions=["0.17.67"], cutoff=cutoff.isoformat())
+    with patch(__name__ + ".no_publisher"), patch(__name__ + ".check_current"), \
+         patch(__name__ + ".verify_archive_item"), \
+         patch(__name__ + ".archive_head", side_effect=[None, None, "f"*40, "f"*40]), \
+         patch(__name__ + ".api", side_effect=[list(publish.values()), {"tree":{"sha":"e"*40}}]), \
+         patch(__name__ + ".git_write", side_effect=[{"sha":"f"*40,"tree":{"sha":"e"*40},"parents":[{"sha":"4"*40},{"sha":"1"*40}]}, {}]) as write, \
+         patch(__name__ + ".reachable_from", return_value=True), \
+         patch(__name__ + ".run", side_effect=AssertionError("archive phase must not remove source refs")):
+        archive_publication_heads(arch_plan)
+        assert write.call_count == 2
+        assert write.call_args_list[0].args[2]["parents"] == ["4"*40,"1"*40]
+        assert write.call_args_list[1].args[2] == {"ref":"refs/heads/"+ARCHIVE_BRANCH,"sha":"f"*40}
+    with patch(__name__ + ".archive_publication_heads", side_effect=RuntimeError("archive not verified")), \
+         patch(__name__ + ".delete_archived_publication_branch", side_effect=AssertionError("must not remove unarchived refs")):
+        try:
+            apply_plan(arch_plan)
+        except RuntimeError as exc:
+            assert str(exc) == "archive not verified"
+        else:
+            raise AssertionError("archive failure did not stop cleanup")
+    with patch(__name__ + ".verify_archive_item"), patch(__name__ + ".archive_head", return_value="f"*40), \
+         patch(__name__ + ".reachable_from", return_value=False), \
+         patch(__name__ + ".run", side_effect=AssertionError("must not remove unreachable history")):
+        try:
+            delete_archived_publication_branch(archived, arch_plan)
+        except RuntimeError as exc:
+            assert "archive required" in str(exc).lower()
+        else:
+            raise AssertionError("unreachable history accepted")
+    print("PASS: retention, verified archival, branch lineage, receipts and HTTP 525 branch-only scope guards")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -941,7 +1093,8 @@ def main():
     summary.extend("- " + key + ": " + str(value) for key, value in sorted(plan["diagnostics"].items()))
     summary.append("Legacy Releases to retire: " + str(sum(a["name"] == "PhoneHub.exe" for a in plan["candidates"])))
     summary.append("Orphan tags: " + str(sum(a["name"] == TAG_ITEM for a in plan["candidates"])))
-    summary.append("Merged development branches: " + str(sum(a["name"] == BRANCH_ITEM and "publication_run" not in a for a in plan["candidates"])))
+    summary.append("Merged development branches: " + str(sum(a["name"] == BRANCH_ITEM and "publication_run" not in a and not a.get("archive_required") for a in plan["candidates"])))
+    summary.append("Publication branches to archive first: " + str(sum(bool(a.get("archive_required")) for a in plan["candidates"])))
     summary.append("Retired publication branches: " + str(sum("publication_run" in a for a in plan["candidates"])))
     if plan["installer_warning"]:
         summary.append("Installer endpoint unavailable; all assets, Releases and tags retained. Only verified branches may be removed.")
@@ -972,7 +1125,8 @@ def main():
                 "verified_versions": plan["verified_versions"], "signed_versions": plan["signed_versions"],
                 "covered_families": plan["covered_families"], "blockers": plan["blockers"],
                 "installer_warning": plan["installer_warning"], "diagnostics": plan["diagnostics"],
-                "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"]} for a in plan["candidates"]]},
+                "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"],
+                    **({"archive_required": True} if a.get("archive_required") else {})} for a in plan["candidates"]]},
                 separators=(",", ":")), encoding="utf-8")
         print("Dry run only: nothing deleted.")
 
