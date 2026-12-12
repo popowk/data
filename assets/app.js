@@ -34,6 +34,45 @@
     if(busy)button.setAttribute?.('aria-busy','true');
     else button.removeAttribute?.('aria-busy');
   }
+  // One accessible confirmation for destructive customer operations. The server
+  // still validates the exact typed phrase and locked customer identities.
+  let confirmationOpen=false;
+  function confirmCustomerRemoval({names,expected}){
+    if(confirmationOpen)return Promise.resolve(null);
+    const dialog=document.createElement('dialog');
+    const titleText='永久删除 '+names.length+' 位客户';
+    const description='客户将无法登录，电脑会话及手机绑定将被清理。历史记录和黑名单保留。此操作不可撤销。';
+    if(typeof dialog.showModal!=='function'){
+      const typed=prompt(titleText+'\n'+names.join('、')+'\n'+description+'\n请输入「'+expected+'」确认：','');
+      return Promise.resolve(typed===expected?typed:null);
+    }
+    confirmationOpen=true;
+    return new Promise(resolve=>{
+      dialog.className='confirm-dialog';
+      dialog.setAttribute('aria-labelledby','customer-removal-title');
+      dialog.setAttribute('aria-describedby','customer-removal-description');
+      const title=document.createElement('h2');title.id='customer-removal-title';title.textContent=titleText;
+      const note=document.createElement('p');note.id='customer-removal-description';note.textContent=description;
+      const list=document.createElement('ul');list.className='confirm-customer-list';list.setAttribute('aria-label','待删除客户');
+      names.forEach(name=>{const li=document.createElement('li');li.textContent=name;list.append(li);});
+      const form=document.createElement('form');form.method='dialog';
+      const field=document.createElement('div');field.className='field';
+      const label=document.createElement('label');label.htmlFor='customer-removal-confirmation';label.textContent='输入「'+expected+'」确认';
+      const input=document.createElement('input');input.id='customer-removal-confirmation';input.type='text';input.autocomplete='off';input.spellcheck=false;input.maxLength=64;
+      const actions=document.createElement('div');actions.className='editor-actions';
+      const cancel=document.createElement('button');cancel.type='button';cancel.className='btn';cancel.textContent='取消';cancel.autofocus=true;
+      const remove=document.createElement('button');remove.type='submit';remove.className='btn danger-confirm';remove.textContent='永久删除';remove.disabled=true;
+      let result=null;
+      input.addEventListener('input',()=>{remove.disabled=input.value!==expected;});
+      cancel.addEventListener('click',()=>dialog.close());
+      form.addEventListener('submit',event=>{event.preventDefault();if(input.value===expected){result=input.value;dialog.close();}});
+      dialog.addEventListener('close',()=>{dialog.remove();confirmationOpen=false;resolve(result);},{once:true});
+      field.append(label,input);actions.append(cancel,remove);form.append(field,actions);dialog.append(title,note,list,form);
+      document.body.append(dialog);
+      try{dialog.showModal();cancel.focus();}
+      catch(error){dialog.remove();confirmationOpen=false;resolve(null);}
+    });
+  }
   function showSecret({titleText,description,value,copyLabel,closeLabel,copiedMessage,copyError}) {
     const previousFocus=document.activeElement;
     const overlay=document.createElement('div');overlay.className='secret-overlay';
@@ -286,10 +325,9 @@
           if(selected.length!==ids.length||selected.some(el=>!el.dataset.customerName||!ids.includes(el.value)))
             throw new Error('客户选择已变更，请重新选择');
           const names=selected.map(el=>el.dataset.customerName);
-          if(!confirm('永久删除以下 '+ids.length+' 位客户？\n'+names.join('、')+'\n将撤销电脑会话及手机绑定，历史记录与黑名单保留。'))return;
-          const typed=prompt('请输入「删除」确认批量删除 '+ids.length+' 位客户：','');
-          if(typed===null)return;
-          if(typed!=='删除'){toast('确认文字不一致，已取消删除',true);return;}
+          const typed=await confirmCustomerRemoval({names,expected:'删除'});
+          if(typed===null || !form.isConnected)return;
+          if(selected.some((el,i)=>!el.isConnected||!el.checked||el.dataset.customerName!==names[i]))throw new Error('客户选择已变更，请重新选择');
           fields.set('confirm_delete',typed);
           selected.forEach(el=>fields.set('confirm_names['+el.value+']',el.dataset.customerName));
         }else{
@@ -626,12 +664,11 @@
     }
     if (action==='delete-account') {
       const label=trigger.dataset.label||'';
-      if(!label || !confirm('永久删除客户【'+label+'】？\n客户将无法登录，所有电脑会话及手机绑定将被删除。历史记录及黑名单仍保留。'))return;
-      const typed=prompt('请输入完整客户账号确认删除：'+label,'');
-      if(typed===null)return;
-      if(typed!==label){toast('账号不一致，已取消删除',true);return;}
+      if(!label)return;
       setActionBusy(trigger,true);
       try {
+        const typed=await confirmCustomerRemoval({names:[label],expected:label});
+        if(typed===null || !trigger.isConnected)return;
         const result=await request('account_delete',{id,confirm_username:typed});
         toast(result.message||'客户已删除');await refreshAfterSuccess();
       }catch(err){toast(err.message,true);}
