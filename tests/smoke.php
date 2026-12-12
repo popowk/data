@@ -732,7 +732,9 @@ $branchValidated=gh_maint_report_validate($branchReport);
 if($branchValidated['branch_count']!==1||$branchValidated['bytes']!==1024)throw new RuntimeException('branch preview count invalid');
 $branchReceipt=['digest'=>$branchReport['digest'],'deleted'=>$branchReport['candidates'],'complete'=>true];
 if(gh_maint_receipt_validate($branchReceipt,$branchValidated)['branch_count']!==1)throw new RuntimeException('branch receipt count invalid');
-foreach(['main','stable','phonehub-publish-0.17.32','feature/../main'] as $protectedBranch){
+$branchReport['candidates'][1]['tag']='phonehub-publish-0.17.32';
+if(gh_maint_report_validate($branchReport)['branch_count']!==1)throw new RuntimeException('retired publication branch rejected');
+foreach(['main','stable','phonehub-publish-0.17.68','phonehub-publish-0.17.65','feature/../main'] as $protectedBranch){
     $branchReport['candidates'][1]['tag']=$protectedBranch;
     try{gh_maint_report_validate($branchReport);throw new LogicException('protected branch accepted');}catch(RuntimeException $expected){}
 }
