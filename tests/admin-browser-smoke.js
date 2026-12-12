@@ -162,6 +162,8 @@ async function main(){
     await row.locator('input[type=checkbox]').check();
     assert.equal(await execute.isEnabled(),true);
     assert.equal(await bulk.locator('output').innerText(),'已选 1 位');
+    assert.equal(await row.evaluate(el=>getComputedStyle(el).backgroundColor),await row.evaluate(el=>{const probe=document.createElement('span');probe.style.backgroundColor='var(--selected)';el.append(probe);const color=getComputedStyle(probe).backgroundColor;probe.remove();return color;}));
+    assert.equal(await row.locator('td.actions').evaluate(el=>getComputedStyle(el).display),'table-cell');
     assert.equal(await page.locator('[data-account-select-all]').isChecked(),true);
     await page.locator('[data-account-select-all]').uncheck();
     assert.equal(await execute.isDisabled(),true);
@@ -204,6 +206,8 @@ async function main(){
     assert.equal(feedback.status,201);
     await page.goto(base+'/index.php?view=communications&tab=feedback&q=CI%20browser%20feedback');await noOverflow('feedback');
     const feedbackRow=page.locator('details').filter({hasText:'CI browser feedback'}).first();
+    assert.equal(await feedbackRow.locator('summary .pill').innerText(),'待处理');
+    assert.equal(await feedbackRow.locator('.feedback-content').innerText(),'CI browser feedback');
     await feedbackRow.locator('[name="handled_note"]').fill('CI reviewed');
     await refreshed('feedback_handle',()=>feedbackRow.locator('form[data-ajax="feedback_handle"] button[type="submit"]').click());
     await goto('cloud_features');await noOverflow('client capabilities');
@@ -306,6 +310,12 @@ async function main(){
     assert.equal(controlSizes.height,34);
     for(const key of ['select','input','button'])assert.ok(Math.abs(controlSizes[key]-controlSizes.height)<=1,key+' height '+controlSizes[key]);
     assert.equal(controlSizes.padding,12);
+    const primaryFilterAlignment=await page.locator('.account-filter-form').evaluate(form=>{
+      const fields=[...form.querySelectorAll(':scope > .field')];
+      const button=form.querySelector('.account-filter-actions button');
+      return fields.every(field=>Math.abs(field.getBoundingClientRect().bottom-button.getBoundingClientRect().bottom)<=2);
+    });
+    assert.ok(primaryFilterAlignment,'desktop filters and query button must share one row');
     await theme.selectOption('light');assert.equal(await scheme(),'light');
     await noOverflow('desktop light');
     // Render production maintenance markup with inert fixtures: no GitHub
