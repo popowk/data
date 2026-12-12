@@ -588,7 +588,9 @@
       if(githubBusy)return;
       const fields={};
       if(action==='github-cleanup-apply'){
-        if(!confirm('确认已暂停客户端发布任务，并永久删除预览中的历史附件、Release、标签及已合并分支？旧安装包下载链接将失效。此操作不可撤销。'))return;
+        const archiveCount=Number(trigger.dataset.archiveCount||0);
+        const archiveNote=archiveCount>0?'\n其中 '+archiveCount+' 个旧发布分支将先保存完整提交历史到 archive/phonehub-publications，核实后再清理原分支。请勿删除归档分支。':'';
+        if(!confirm('确认已暂停客户端发布任务，并清理预览中的历史附件、Release、标签及已核验分支？旧安装包下载链接及原分支链接将失效。此操作不可撤销。'+archiveNote))return;
         fields.plan_sha256=trigger.dataset.digest;fields.confirmed='1';
       }
       if(action==='github-cleanup-remove'&&!confirm('移除网站保存的 GitHub 授权？令牌本身需在 GitHub 撤销。'))return;
