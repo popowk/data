@@ -274,7 +274,7 @@ function release_package_overview(): void {
         <button type="submit" class="btn">搜索</button>
         <?php if($pkgQ!==''): ?><a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>$packageView]).'#legacy-operation-packages')?>">清除</a><?php endif ?>
       </form>
-      <div class="table-scroll package-summary-table" tabindex="0" role="region" aria-label="操作包概览表格"><table><thead><tr><th>包 ID</th><th>最新版本</th><th>当前可下载版本</th><th>版本总数</th><th>累计下载</th><th>近 30 天</th><th>最后下载</th></tr></thead><tbody>
+      <div class="table-scroll package-summary-table" tabindex="0" role="region" aria-label="操作包概览表格" data-scroll-key="package-summary"><table><thead><tr><th>包 ID</th><th>最新版本</th><th>当前可下载版本</th><th>版本总数</th><th>累计下载</th><th>近 30 天</th><th>最后下载</th></tr></thead><tbody>
         <?php foreach ($categories as $category=>$packages): ?>
         <tr class="package-category-row"><td colspan="7"><strong><?=h($category)?></strong> <small class="muted">· <?=count($packages)?> 个独立操作包</small></td></tr>
         <?php foreach ($packages as $id=>$g): $c=$stats[$id]??[]; ?>
@@ -284,7 +284,7 @@ function release_package_overview(): void {
         <?php if (!$groups): ?><tr><td colspan="7" class="empty-result"><?=$pkgQ!==''?'没有符合条件的操作包':($canEdit?'尚无操作包，可以上传第一份加密封装 JSON':'尚无操作包')?></td></tr><?php endif ?>
       </tbody></table></div>
       <div class="card-head package-subsection-head package-history-head"><h2>历史版本与上下架</h2><span class="count">每页 10 条</span></div>
-      <div class="table-scroll package-history-table" tabindex="0" role="region" aria-label="操作包历史版本表格"><table><thead><tr><th>操作包</th><th>版本</th><th>状态</th><th>发布时间（UTC）</th><th>操作</th></tr></thead><tbody>
+      <div class="table-scroll package-history-table" tabindex="0" role="region" aria-label="操作包历史版本表格" data-scroll-key="package-history"><table><thead><tr><th>操作包</th><th>版本</th><th>状态</th><th>发布时间（UTC）</th><th>操作</th></tr></thead><tbody>
         <?php foreach ($rows as $p): ?>
         <tr><td><small class="muted"><?=h(phonehub_operation_package_category((string)$p['package_id']))?></small> · <?=h($p['package_id'])?></td><td>v<?=(int)$p['version']?></td><td><span class="pill <?=(int)$p['enabled']?'ok':'off'?>"><?=(int)$p['enabled']?'已启用':'已停用'?></span></td><td><?=h($p['created_at'])?></td><td>
           <?php if ($canEdit): ?><button class="small-link" data-action="package-toggle" data-id="<?=(int)$p['id']?>"><?=(int)$p['enabled']?'停用':'恢复'?></button>
@@ -335,7 +335,7 @@ function release_download_history_view(): void {
           value="<?=h($keyword)?>" placeholder="搜索客户或包 ID">
         <button class="btn" type="submit">查询</button>
       </form>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>下载时间（UTC）</th><th>客户账号</th><th>操作包 ID</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="download-history"><table><thead><tr><th>下载时间（UTC）</th><th>客户账号</th><th>操作包 ID</th></tr></thead><tbody>
         <?php foreach($rows as $row): ?>
         <tr><td><?=h($row['downloaded_at'])?></td><td><?=h($row['username']??'账号已删除')?></td><td><?=h($row['package_id'])?></td></tr>
         <?php endforeach ?>
@@ -458,7 +458,7 @@ function release_admin_view(): void {
         <input id="release-history-filter" name="release_q" maxlength="48" value="<?=h($releaseQ)?>" placeholder="core / stable / 1.0.0">
         <button type="submit" class="btn">筛选版本</button>
       </form>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>目标</th><th>渠道</th><th>版本</th><th title="最低客户端版本">最低版本</th><th>大小</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="releases"><table><thead><tr><th>目标</th><th>渠道</th><th>版本</th><th title="最低客户端版本">最低版本</th><th>大小</th><th>状态</th><th>操作</th></tr></thead><tbody>
         <?php foreach($list as $x): ?><tr><td><?=h($x['platform'])?></td><td><?=h($x['channel'])?></td><td><b><?=h($x['version'])?></b></td><td><?=h($x['min_client'])?></td><td><?=number_format((int)$x['size_bytes']/1024/1024,2)?> MB</td><td><span class="pill <?=(int)$x['enabled']?'ok':'off'?>"><?=(int)$x['enabled']?'已发布':'已停用'?></span></td><td><div class="row-actions"><button class="small-link" data-action="release-toggle" data-id="<?=(int)$x['id']?>"><?=(int)$x['enabled']?'暂停下载':'恢复下载'?></button>
         <?php if($canDeleteCore($x)): ?>
         <button class="small-link danger-action" data-action="release-delete"
