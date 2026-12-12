@@ -767,7 +767,7 @@ grep -q '没有符合条件的客户' "$adminHtml"
 # The account_save path remains usable for clients that omit opening_plan.
 planSwitchId=$(TEST_RESPONSE="$planCreated" python3 -c 'import os,json; print(json.loads(os.environ["TEST_RESPONSE"])["id"])')
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=accounts&q=ci_open_plan_user' -o "$adminHtml"
-grep -q '客户套餐（创建后可修改）' "$adminHtml"
+grep -q 'for="opening-plan">客户套餐</label>' "$adminHtml"
 grep -q 'opening_plan_code' "$adminHtml"
 switchedAccount=$(curl -sS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' \
   --data-urlencode "csrf=$CSRF" --data-urlencode "action=account_save" \
