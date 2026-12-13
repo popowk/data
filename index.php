@@ -510,7 +510,11 @@ foreach($navGroups as $group=>[$label,$routes]){
 </aside>
 <div class="main"><header class="topbar"><div class="admin-context"><?=h(phonehub_role_label($adminRole))?> <small>v<?=h(app_version())?></small></div><div class="top-right"><div class="theme-choice" role="group" aria-label="界面主题"><button type="button" data-theme-choice="auto" aria-pressed="true" aria-label="跟随系统">系统</button><button type="button" data-theme-choice="light" aria-pressed="false" aria-label="浅色主题">浅色</button><button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="深色主题">深色</button></div><span class="admin-name" title="<?=h($_SESSION['admin_user']??'管理员')?>"><?=h($_SESSION['admin_user']??'管理员')?></span><button class="text-button" data-action="logout">退出</button></div></header>
 <main id="content" class="content" tabindex="-1">
-<?php if(count($subNav)>1): ?><nav class="admin-section-nav" aria-label="功能分组导航"><?php foreach($subNav as $route=>$label): ?><a href="?view=<?=h($route)?>" <?=$view===$route?'aria-current="page"':''?>><?=h($label)?></a><?php endforeach ?></nav><?php endif ?>
+<?php if(count($subNav)>1):
+    $sectionTabs=[];
+    foreach($subNav as $route=>$label)$sectionTabs[$route]=[$label,'?view='.$route];
+    phonehub_admin_tabs('功能分组导航',$view,$sectionTabs);
+endif ?>
 
 <?php if ($view==='dashboard'): ?>
 <div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts">查看客户</a></div>
