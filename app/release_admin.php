@@ -872,8 +872,12 @@ function gh_maint_refresh(string $token,array $job): array {
     }else{
         $job['state']=$success?'success':'failed';
         try{
+            if($job['mode']==='auto'){
+                $job['report']=gh_maint_read_report($token,$run);
+                if(!empty($job['report']['blockers']))$job['state']='blocked';
+            }
             $job['receipt']=gh_maint_receipt_validate(gh_maint_read_artifact($token,$run,'phonehub-cleanup-result','result.json'),$job['report']);
-            if(!$job['receipt']['complete']||!$success)$job['state']='failed';
+            if($job['state']!=='blocked'&&(!$job['receipt']['complete']||!$success))$job['state']='failed';
         }catch(RuntimeException $e){
             // Old executions and interrupted runners may not have a receipt.
             // Never manufacture deletion counts from the preview.
@@ -913,9 +917,10 @@ function gh_maint_execute(string $action): array {
         }
         return $result;
     }
-    if(!in_array($action,['github_cleanup_preview','github_cleanup_apply'],true))throw new RuntimeException('未知清理操作');
+    if(!in_array($action,['github_cleanup_preview','github_cleanup_apply','github_cleanup_auto'],true))throw new RuntimeException('未知清理操作');
     if($busy)throw new RuntimeException('有在途任务，请先刷新状态');
-    $mode=$action==='github_cleanup_apply'?'apply':'preview';$digest='';
+    $mode=match($action){'github_cleanup_apply'=>'apply','github_cleanup_auto'=>'auto',default=>'preview'};$digest='';
+    if($mode==='auto'&&($_POST['confirmed']??'')!=='1')throw new RuntimeException('须先确认一键清理');
     if($mode==='apply'){
         $report=$job['report']??[];
         if(($job['state']??'')!=='ready'||($job['mode']??'')!=='preview'||empty($report['candidates'])||
@@ -960,13 +965,13 @@ function gh_maint_render(bool $configured,array $job): void {
     $receipt=$job['receipt']??null;$hasCandidates=!empty($report['candidates']);
     $canApply=$configured&&$state==='ready'&&$hasCandidates&&empty($report['blockers']);
     $status=match($state){
-        'pending'=>($job['mode']??'')==='apply'?'清理进行中':'正在预览',
+        'pending'=>match($job['mode']??''){'auto'=>'正在扫描并清理','apply'=>'清理进行中',default=>'正在预览'},
         'ready'=>!empty($report['installer_warning'])?($hasCandidates?'仅清理分支':'安装包暂受保护'):($hasCandidates?'待确认清理':'暂无可清理资源'),
         'blocked'=>'依赖未验证，禁止删除',
-        'success'=>'清理完成',
+        'success'=>is_array($receipt)&&(int)$receipt['count']===0?'暂无可清理资源':'清理完成',
         'unverified'=>'删除结果未核实',
         'failed'=>'任务失败',
-        default=>$configured?'待预览':'未配置',
+        default=>$configured?'待清理':'未配置',
     };
     $statusStyle=match($state){'success'=>'ok','blocked','failed','unverified'=>'danger',default=>'off'};
     // Prefer a verified execution receipt over the old preview. A failure
@@ -992,7 +997,8 @@ function gh_maint_render(bool $configured,array $job): void {
               <span class="maintenance-poll-feedback muted" data-github-poll-feedback aria-live="polite">自动刷新</span>
               <button class="btn" type="button" data-action="github-cleanup-status">刷新</button>
             <?php else: ?>
-              <button class="btn <?=$canApply?'':'primary'?>" type="button" data-action="github-cleanup-preview"><?=$job?'重新预览':'预览清理'?></button>
+              <button class="btn primary" type="button" data-action="github-cleanup-auto">一键清理</button>
+              <button class="btn" type="button" data-action="github-cleanup-preview"><?=$job?'重新预览':'预览清单'?></button>
               <?php if($canApply): ?><button class="btn danger-action maintenance-danger" type="button" data-action="github-cleanup-apply" data-digest="<?=h($report['digest'])?>" data-archive-count="<?=(int)($report['archive_count']??0)?>">确认清理 <?=count($report['candidates'])?> 项</button><?php endif ?>
             <?php endif ?>
           </div>
@@ -1085,7 +1091,7 @@ function gh_maint_render(bool $configured,array $job): void {
       </details>
       <details class="help-details" data-refresh-key="github-cleanup-help"><summary>保留规则</summary>
         <p>保留当前版及上一版、未覆盖组件、当前启动器及其必要引用和至少两个最新传统安装包。 不再按发布时间限制清理；仅按已验证版本、依赖和引用关系判断。每次最多清理 50 个旧安装包及对应 Release、Tags，以及 100 个已核对的分支。保护 main、stable、当前及回退发布分支、归档历史和未合并开发代码。独立历史分支须先归档且核实全部历史可达，才可清理原分支。</p>
-        <p>清理前暂停客户端发布；旧下载链接将失效。下载地址异常时只开放已核对分支；依赖、签名或预览摘要无法核实时停止。令牌可替换，保留在途任务；移除网站授权不会撤销 GitHub Token。</p>
+        <p>一键清理自动扫描并执行本批已核验资源；也可单独预览。清理前暂停客户端发布；旧下载链接将失效。下载地址异常时只开放已核对分支；依赖、签名或预览摘要无法核实时停止。令牌可替换，保留在途任务；移除网站授权不会撤销 GitHub Token。</p>
       </details>
     </details>
     <?php
