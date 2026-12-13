@@ -374,6 +374,10 @@ async function main(){
     assert.equal(updateRequests,0,'Entering maintenance must not contact update mirror');
     assert.equal(await page.getByRole('navigation',{name:'系统维护导航'}).getByRole('link',{name:'接口性能'}).count(),1);
     assert.equal(await page.getByRole('navigation',{name:'系统维护导航'}).getByRole('link',{name:'历史清理'}).getAttribute('href'),'#maintenance-history');
+    assert.equal(await page.locator('[data-action="history-cleanup-all"]').count(),1);
+    assert.equal(await page.locator('[data-action="history-cleanup-all"]').getAttribute('data-include-versions'),'0');
+    assert.equal(await page.locator('details[data-refresh-key="history-cleanup-custom"]').evaluate(el=>el.open),false);
+    assert.equal(await page.locator('details[data-refresh-key="history-cleanup-policy"]').count(),1);
     assert.equal(await page.locator('.maintenance-cleanup-grid').getByLabel('保留天数').count(),1);
     assert.equal(await page.locator('.version-label').count(),1);
     assert.equal(await page.locator('[data-action="diagnose-update"]').innerText(),'环境自检');
