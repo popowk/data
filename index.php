@@ -493,7 +493,7 @@ foreach($navGroups as $group=>[$label,$routes]){
     $allowed=array_filter($routes,static fn($name,$route)=>phonehub_role_can_view($adminRole,$route)&&
         !($route==='packages'&&phonehub_role_can_view($adminRole,'releases')),ARRAY_FILTER_USE_BOTH);
     if(!$allowed)continue;
-    $landing=array_key_first($allowed);$nav[$landing]=$label;
+    $landing=array_key_first($allowed);$nav[$landing]=$landing==='packages'?'历史操作包':$label;
     if(isset($allowed[$view])){
         $activeNav=$landing;$subNav=$allowed;$pageLabel=$allowed[$view];
     }
@@ -618,7 +618,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <?php phonehub_admin_pagination($accountPage,$accountPages,$accountPageLink,'客户列表分页',edges:true,caption:"第 $accountPage 页 / 共 $accountPages 页 · 每页 30 位"); ?></div>
 <?php elseif($view==='groups'): ?>
 <div class="page-title"><div><h1>客户分组</h1></div><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="btn primary" href="#group-bulk">批量配置授权</a><?php endif ?></div><?php if(phonehub_role_can_action($adminRole,'group_create')): ?><div class="card"><form class="inline-form" data-ajax="group_create"><input type="hidden" name="action" value="group_create"><input name="name" aria-label="新建分组名称" placeholder="新建分组名称" maxlength="100" required><button class="btn primary">创建分组</button></form></div><?php endif ?>
-<div class="card" id="group-list"><div class="card-head"><h2>分组列表</h2><span class="count">共 <?=count($groups)?> 组</span></div><div data-scroll-key="groups" class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?><?php if(!$groups): ?><tr><td colspan="3" class="empty-result">暂无分组</td></tr><?php endif ?></tbody></table></div></div>
+<div class="card" id="group-list"><div class="card-head"><h2>分组列表</h2><span class="count">共 <?=count($groups)?> 组</span></div><div data-scroll-key="groups" class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><a class="small-link" href="?view=accounts&amp;group=<?=(int)$g['id']?>"><?=(int)$g['users']?></a></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?><?php if(!$groups): ?><tr><td colspan="3" class="empty-result">暂无分组</td></tr><?php endif ?></tbody></table></div></div>
 <?php if(phonehub_role_can_view($adminRole,'group_bulk')): require_once __DIR__.'/app/features.php'; feature_view('group_bulk'); endif; ?>
 <?php elseif($view==='plans'): require_once __DIR__.'/app/features.php'; plan_admin_view(); ?>
 <?php elseif($view==='packages'): require_once __DIR__.'/app/release_admin.php'; ?>
