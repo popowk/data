@@ -535,7 +535,7 @@ function update_install_files(array $files,string $root,string $store,?callable 
     $backup=$store.'/backups/'.gmdate('Ymd-His').'-'.$nonce;
     if (!is_dir($store) || !mkdir($stage,0700))
         throw new RuntimeException('更新暂存目录不可写');
-    $installed=[];$changed=[];$createdDirs=[];$journalWritten=false;
+    $installed=[];$skipped=0;$changed=[];$createdDirs=[];$journalWritten=false;
     try {
         // Pre-stage and verify the full archive before any live replacement.
         foreach ($files as $path=>$bytes) {
@@ -613,6 +613,18 @@ function update_install_files(array $files,string $root,string $store,?callable 
             if ($beforeReplace!==null) $beforeReplace($path,count($installed));
             $dest=$root.'/'.$path;
             update_target_parent($root,$path,true,$createdDirs);
+            // Keep verified, already-correct regular files in place. The full
+            // pre-stage, backup and recovery journal still cover every path.
+            // Check permissions too: never skip an unsafe destination.
+            clearstatcache(true,$dest);
+            if (is_link($dest) || (file_exists($dest) && !is_file($dest)))
+                throw new RuntimeException('更新目标异常：'.$path);
+            if (is_file($dest) && (fileperms($dest)&0777)===0644 &&
+                filesize($dest)===strlen($bytes) &&
+                hash_equals(hash('sha256',$bytes),(string)hash_file('sha256',$dest))) {
+                $skipped++;
+                continue;
+            }
             $dir=dirname($dest);
             $tmp=tempnam($dir,'.phup-');
             if ($tmp===false) throw new RuntimeException('创建更新目标临时文件失败：'.$path);
@@ -639,7 +651,7 @@ function update_install_files(array $files,string $root,string $store,?callable 
         }
         if (!unlink($store.'/update-recovery.json')) throw new RuntimeException('无法提交更新恢复记录');
         $journalWritten=false;
-        return ['backup'=>basename($backup),'installed_count'=>count($installed)];
+        return ['backup'=>basename($backup),'installed_count'=>count($installed),'unchanged_count'=>$skipped];
     } catch(Throwable $e) {
         if (!$journalWritten) throw $e;
         try {update_recover_pending($root,$store);}
@@ -724,7 +736,7 @@ function apply_update(): array {
             ? '更新文件安装成功，但 PHP OPcache 未确认刷新；请重启 PHP-FPM 或 Web 服务'
             : '更新成功，已验证安装文件并保留备份';
         return ['message'=>$message,'version'=>$latest,'backup'=>$result['backup'],
-            'installed_count'=>$result['installed_count'],'cache_reset'=>$cacheReset,
+            'installed_count'=>$result['installed_count'],'unchanged_count'=>$result['unchanged_count'],'cache_reset'=>$cacheReset,
             'signature_verified'=>$archive['signed']];
     } finally {
         update_release_lock($lock);
