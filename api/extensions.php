@@ -336,7 +336,8 @@ function api_heartbeat_batch(array $batch,array $session,int $userId,array $quot
 /** Shared read-only status payload; login never performs heartbeat writes. */
 function api_license_snapshot(array $session,int $userId,array $quota,array $cloudFlags): array {
     $permitted=json_decode((string)$session['entitlements'],true)?:[];
-    $account=client_sql('SELECT u.device_limit,m.opening_plan_code,p.name AS plan_name
+    $account=client_sql('SELECT u.device_limit,m.opening_plan_code,p.name AS plan_name,
+        (SELECT COUNT(DISTINCT s.device_id) FROM phonehub_sessions s WHERE s.user_id=u.id AND s.expires_at>UTC_TIMESTAMP()) AS computer_used
         FROM phonehub_users u
         LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
         LEFT JOIN phonehub_plan_templates p ON p.plan_code=m.opening_plan_code
@@ -348,7 +349,7 @@ function api_license_snapshot(array $session,int $userId,array $quota,array $clo
         'custom'=>'自定义',
         default=>$account['plan_name']??'已停用或未知套餐',
     };
-    $pcUsed=(int)client_sql('SELECT COUNT(DISTINCT device_id) FROM phonehub_sessions WHERE user_id=? AND expires_at>UTC_TIMESTAMP()',[$userId])->fetchColumn();
+    $pcUsed=(int)($account['computer_used']??0);
     $features=api_true_features([
             'mobile_bind'=>true,'mobile_unbind'=>true,'package_requires_mobile_binding'=>true,
             'update_check'=>true,'update_download'=>true,'log_batch'=>true,'device_list'=>true,'device_revoke'=>true,
