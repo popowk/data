@@ -21,6 +21,8 @@ PUBLIC_KEY = "Su3zkY8m4VJjPs2sSwVSCvSU6WOzyHbLnVW4Y3Bk8bk="
 # be considered; retain all other families and every legacy installer.
 PAGES_REPO = "popowk/phonehub-downloads"
 RETAIN_COUNT = 2
+CLEANUP_AGE_HOURS = 24
+CUTOFF_POLICY = "utc-clock-24h-v1"
 MAX_HISTORY_COMMITS = 80
 COMMIT = re.compile(r"[a-f0-9]{40}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -588,7 +590,7 @@ def publication_candidates(oldest, cutoff, limit, diagnostics=None):
     branches = publish_branches(api("branches?per_page=100", True))
     counts = {"publish_total": len(branches), "publish_current": 0, "publish_independent": 0,
               "publish_protected_or_open": 0, "publish_no_verified_workflow": 0, "publish_batch_remaining": 0,
-              "publish_archive_candidates": 0, "publish_archive_unverified": 0}
+              "publish_archive_candidates": 0, "publish_archive_unverified": 0, "publish_waiting_age": 0}
     protected = newest_publish_names(branches)
     refs = open_branch_refs()
     parents = {}
@@ -624,6 +626,12 @@ def publication_candidates(oldest, cutoff, limit, diagnostics=None):
             if len(result) >= limit:
                 counts["publish_batch_remaining"] += 1
                 continue
+            try:
+                if timestamp(commits[name]["committer"]["date"]) >= cutoff:
+                    counts["publish_waiting_age"] += 1
+                    continue
+            except (KeyError, TypeError, ValueError, AttributeError):
+                pass
             item = archive_publication_record(branches[name], commits[name], refs, protected, oldest, cutoff)
             if item:
                 result.append(item)
@@ -707,12 +715,24 @@ def select_candidates(components, releases, protected, protected_tags, signed_ta
         candidates.append({"tag": item["tag"], "name": TAG_ITEM, "size": 0, "sha": item["sha"]})
     return candidates, sorted(legacy_protected)
 
+def cleanup_cutoff(now=None):
+    # Age is relative to the inventory time, not the last client publication.
+    # Without a new release, the old publication-based cutoff never advanced.
+    return (now if now is not None else dt.datetime.now(dt.timezone.utc)) - dt.timedelta(hours=CLEANUP_AGE_HOURS)
+
+
 def plan_digest(plan):
     # Diagnostic text can vary (525, 522, timeout) without changing the
     # permitted scope. The availability flag and all candidate metadata are
     # still bound to the confirmed digest. Recovery requires a new preview
     # if the scope expands.
-    stable = {key: value for key, value in plan.items() if key not in ("installer_warning", "diagnostics")}
+    ignored = {"installer_warning", "diagnostics"}
+    # Preview and apply run at different instants. Bind the age policy and
+    # exact eligible records, not the changing wall-clock cutoff. Any newly
+    # eligible candidate changes the digest and requires a fresh preview.
+    if plan.get("cutoff_policy") == CUTOFF_POLICY:
+        ignored.add("cutoff")
+    stable = {key: value for key, value in plan.items() if key not in ignored}
     return sha(json.dumps(stable, sort_keys=True, separators=(",", ":")).encode())
 
 def build_plan(directory):
@@ -772,11 +792,12 @@ def build_plan(directory):
         match = COMPONENT.fullmatch(item["name"])
         if not match or match[1] not in COVERED:
             protected[item["name"]] = (item.get("digest"), item["size"])
-    cutoff = timestamp(current["updated_at"]) - dt.timedelta(hours=24)
+    cutoff = cleanup_cutoff()
     diagnostics = {}
     candidates, protected_tags = select_candidates(components, releases, protected, protected_tags,
         signed_tags, history, cutoff, blockers, download, diagnostics)
     diagnostics.update({"component_total": len(components),
+                        "component_protected": len(protected),
                         "component_candidates": sum(a["tag"] == COMPONENTS for a in candidates),
                         "bootstrap_total": sum(bool(BOOTSTRAP.fullmatch(r["tag_name"])) for r in releases),
                         "bootstrap_candidates": sum(a["name"] == "PhoneHub.exe" for a in candidates)})
@@ -787,7 +808,7 @@ def build_plan(directory):
             "pages_head": head, "pages_history": [[v, r] for v, r, _ in history],
             "public_download_digest": sha(download.encode()) if download is not None else None,
             "installer_warning": installer_warning, "diagnostics": diagnostics,
-            "cutoff": cutoff.isoformat(),
+            "cutoff": cutoff.isoformat(), "cutoff_policy": CUTOFF_POLICY,
             "protected_components": sorted(indexed if blockers or download is None else protected),
             "protected_bootstraps": protected_tags, "verified_versions": verified_versions,
             "signed_versions": [history[0][0]], "covered_families": sorted(COVERED), "blockers": blockers,
@@ -1029,6 +1050,12 @@ def self_test():
     assert plan_digest(partial) == plan_digest(dict(partial, installer_warning="Public installer URL: HTTP 522"))
     assert plan_digest(partial) != plan_digest(dict(partial, public_download_digest="a"*64))
     assert plan_digest(partial) == plan_digest(dict(partial, diagnostics={"publish_total": 28}))
+    assert cleanup_cutoff(timestamp("2026-12-13T12:00:00Z")) == timestamp("2026-12-12T12:00:00Z")
+    rolling = dict(partial, cutoff_policy=CUTOFF_POLICY, cutoff="2026-12-12T12:00:00+00:00")
+    assert plan_digest(rolling) == plan_digest(dict(rolling, cutoff="2026-12-12T12:15:00+00:00"))
+    assert plan_digest(rolling) != plan_digest(dict(rolling, candidates=[]))
+    assert plan_digest(rolling) != plan_digest(dict(rolling, cutoff_policy="different-policy"))
+    assert plan_digest(rolling) != plan_digest(partial)
     with patch(__name__ + ".latest_asset", return_value={"id":1,"digest":"a"}), \
          patch(__name__ + ".pages_head", return_value="b"), \
          patch(__name__ + ".public_download", side_effect=AssertionError("branch-only execution must not query installer")):
@@ -1146,6 +1173,7 @@ def main():
     summary.append("Verified Pages inventories: " + ", ".join(plan["verified_versions"]))
     summary.extend("- Retained " + version + " at " + ref for version, ref in plan["pages_history"])
     summary.append("Covered component families: " + ", ".join(plan["covered_families"]))
+    summary.append("Minimum age: 24 hours before inventory UTC time; cutoff " + plan["cutoff"])
     summary.append("Unknown component families, launchers and newest legacy installers remain protected.")
     summary.extend("- " + key + ": " + str(value) for key, value in sorted(plan["diagnostics"].items()))
     summary.append("Legacy Releases to retire: " + str(sum(a["name"] == "PhoneHub.exe" for a in plan["candidates"])))
