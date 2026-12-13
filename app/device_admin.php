@@ -2,7 +2,59 @@
 declare(strict_types=1);
 require_once __DIR__.'/devices.php';
 
+/** Apply explicit current-page device selections in one bounded transaction. */
+function phonehub_device_bulk_revoke(array $input): array {
+    $kind=$input['kind']??null;
+    if(!in_array($kind,['computers','mobiles'],true))
+        throw new RuntimeException('设备类型无效');
+    phonehub_require_action($kind==='computers'?'revoke_session':'mobile_revoke');
+    $raw=$input['ids']??null;
+    if(($input['confirmed']??null)!=='1'||!is_array($raw)||!count($raw)||count($raw)>30)
+        throw new RuntimeException('请选择并确认 1–30 台设备');
+    $ids=[];
+    foreach($raw as $value){
+        $id=filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!is_int($id))throw new RuntimeException('设备记录无效');
+        $ids[]=$id;
+    }
+    if(count(array_unique($ids))!==count($ids))throw new RuntimeException('设备选择重复');
+    sort($ids,SORT_NUMERIC);
+    $table=$kind==='computers'?'phonehub_sessions':'phonehub_mobile_devices';
+    $key=$kind==='computers'?'device_id':'phone_id';
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    $pdo=db();$pdo->beginTransaction();
+    try{
+        $candidates=sql("SELECT id,user_id,$key FROM $table WHERE id IN ($slots) ORDER BY id",$ids)->fetchAll();
+        if(count($candidates)!==count($ids))throw new RuntimeException('设备记录已变化，请刷新后重选');
+        $users=array_values(array_unique(array_map('intval',array_column($candidates,'user_id'))));
+        sort($users,SORT_NUMERIC);
+        // Same customer-before-device lock order as the single-device operations.
+        $userSlots=implode(',',array_fill(0,count($users),'?'));
+        $locked=sql("SELECT id FROM phonehub_users WHERE id IN ($userSlots) ORDER BY id FOR UPDATE",$users)->fetchAll(PDO::FETCH_COLUMN);
+        if(count($locked)!==count($users))throw new RuntimeException('客户记录已变化，请刷新');
+        $condition=$kind==='computers'?'expires_at>UTC_TIMESTAMP()':'enabled=1';
+        $targets=sql("SELECT id,user_id,$key FROM $table WHERE id IN ($slots) AND $condition ORDER BY id FOR UPDATE",$ids)->fetchAll();
+        if($targets!==$candidates)throw new RuntimeException('设备状态已变化，请刷新后重选');
+        $pairs=[];
+        foreach($targets as $target)$pairs[$target['user_id'].':'.$target[$key]]=$target;
+        $changed=0;
+        foreach($pairs as $target){
+            if($kind==='computers')
+                $changed+=sql('DELETE FROM phonehub_sessions WHERE user_id=? AND device_id=?',[$target['user_id'],$target['device_id']])->rowCount();
+            else
+                $changed+=sql('UPDATE phonehub_mobile_devices SET enabled=0 WHERE id=? AND enabled=1',[$target['id']])->rowCount();
+        }
+        audit('device_bulk_revoke',$kind.' selected='.count($pairs).' changed='.$changed);
+        $pdo->commit();
+        return ['selected'=>count($pairs),'changed'=>$changed];
+    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+}
 function device_admin_action(string $action): never {
+    if($action==='device_bulk_revoke'){
+        phonehub_require_action($action);
+        $result=phonehub_device_bulk_revoke($_POST);
+        json_response(['ok'=>true,'message'=>'已处理 '.$result['selected'].' 台设备']+$result);
+    }
     require_admin();
     if ($action==='device_blacklist_add') {
         phonehub_require_action($action);
