@@ -1308,6 +1308,7 @@ def main():
                 "verified_versions": plan["verified_versions"], "signed_versions": plan["signed_versions"],
                 "covered_families": plan["covered_families"], "blockers": plan["blockers"],
                 "installer_warning": plan["installer_warning"], "diagnostics": plan["diagnostics"],
+                "protected_launchers": plan["protected_launchers"],
                 "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"],
                     **({"archive_required": True, "archive_sha": a["sha"]} if a.get("archive_required") else {})} for a in plan["candidates"]]},
                 separators=(",", ":")), encoding="utf-8")
