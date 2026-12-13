@@ -284,6 +284,28 @@ async function main(){
     await removal.waitFor({state:'detached'});
     assert.equal(await selectionRow.count(),1);
     await bulk.getByLabel('批量操作').selectOption('enable');
+    // Isolated disabled fixtures exercise a real two-page result, without modifying live customers.
+    execFileSync('php',['-r','require "app/core.php";for($i=1;$i<=31;$i++)sql("INSERT INTO phonehub_users(username,password_hash,enabled,entitlements) VALUES(?,?,0,?)",["ci_page_fixture_".$i,"disabled","[]"]);'],{cwd:root,stdio:'ignore'});
+    await goto('accounts&q=ci_page_fixture_');
+    const firstChoice=page.getByRole('checkbox',{name:'选择 ci_page_fixture_31',exact:true});
+    await firstChoice.check();
+    await page.getByRole('navigation',{name:'客户列表分页'}).getByRole('link',{name:'下一页'}).click();
+    const secondChoice=page.getByRole('checkbox',{name:'选择 ci_page_fixture_1',exact:true});
+    await secondChoice.waitFor();
+    assert.match(await bulk.locator('output').innerText(),/其他页 1 位/);
+    await secondChoice.check();
+    await bulk.getByLabel('批量操作').selectOption('delete');
+    await bulk.getByRole('button',{name:'删除所选',exact:true}).click();
+    await page.locator('dialog.confirm-dialog').waitFor();
+    assert.equal(await page.locator('dialog.confirm-dialog .confirm-customer-list li').count(),2);
+    await page.keyboard.press('Escape');
+    await page.locator('dialog.confirm-dialog').waitFor({state:'detached'});
+    await page.getByRole('navigation',{name:'客户列表分页'}).getByRole('link',{name:'上一页'}).click();
+    await firstChoice.waitFor();
+    assert.equal(await firstChoice.isChecked(),true);
+    await bulk.getByRole('button',{name:'取消选择'}).click();
+    assert.equal(await bulk.locator('output').innerText(),'已选 0 位');
+    assert.equal(await firstChoice.isChecked(),false);
     await goto('communications');await noOverflow('announcement list');
     const create=page.locator('details[data-refresh-key="new-announcement"]');
     await create.locator('summary').focus();await page.keyboard.press('Enter');
