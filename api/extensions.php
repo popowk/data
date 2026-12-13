@@ -162,30 +162,37 @@ function api_latest_release(string $platform,string $channel): ?array {
  * This never returns a package envelope, content key, upstream API key, or
  * mobile identity HMAC/encrypted original.
  */
-function api_heartbeat_batch(array $batch,array $session,int $userId,array $quota,array $cloudFlags=[],?string $clientVersion=null): array {
+function api_heartbeat_batch(array $batch,array $session,int $userId,array $quota,array $cloudFlags=[],?string $clientVersion=null,bool $refresh=true): array {
     global $pdo;
+    // Optional login snapshots must not terminate an already committed login.
+    $reject=static function(string $code,string $message) use ($refresh): never {
+        if(!$refresh)throw new RuntimeException($code);
+        api_problem($code,$message);
+    };
     if (array_diff(array_keys($batch),['phones','package_versions']))
-        api_problem('INVALID_HEARTBEAT_BATCH','批量心跳包含未知字段');
+        $reject('INVALID_HEARTBEAT_BATCH','批量心跳包含未知字段');
     $phones=$batch['phones']??[];
     $versions=$batch['package_versions']??[];
     if (!is_array($phones) || !array_is_list($phones) || count($phones)>8)
-        api_problem('HEARTBEAT_BATCH_LIMIT','单次最多检查 8 台手机');
+        $reject('HEARTBEAT_BATCH_LIMIT','单次最多检查 8 台手机');
     if (!is_array($versions) || count($versions)>16 ||
         ($versions!==[] && array_is_list($versions)))
-        api_problem('HEARTBEAT_BATCH_LIMIT','单次最多提交 16 个包版本');
+        $reject('HEARTBEAT_BATCH_LIMIT','单次最多提交 16 个包版本');
     foreach ($versions as $packageId=>$version) {
         if (!is_string($packageId) || !preg_match('/^[a-z0-9-]{1,32}$/D',$packageId) ||
             !(is_int($version) && $version>=0 && $version<=2147483647))
-            api_problem('INVALID_PACKAGE_VERSION','客户端包版本格式错误');
+            $reject('INVALID_PACKAGE_VERSION','客户端包版本格式错误');
     }
     $requests=[];$ids=[];
     foreach ($phones as $phone) {
         if (!is_array($phone) || array_is_list($phone) ||
             array_diff(array_keys($phone),['phone_id','imei','phone_number']) ||
             !is_string($phone['phone_id']??null))
-            api_problem('INVALID_HEARTBEAT_PHONE','手机检查项结构不正确');
-        $id=api_phone($phone['phone_id']);
-        if (isset($requests[$id])) api_problem('DUPLICATE_PHONE_ID','不能重复检查同一手机');
+            $reject('INVALID_HEARTBEAT_PHONE','手机检查项结构不正确');
+        $id=strtolower($phone['phone_id']);
+        if(!preg_match('/^[a-f0-9]{64}$/D',$id))
+            $reject('INVALID_PHONE_ID','手机标识必须为 SHA-256 小写十六进制文本');
+        if (isset($requests[$id])) $reject('DUPLICATE_PHONE_ID','不能重复检查同一手机');
         // Legacy identity fields are deliberately ignored for old clients.
         // They are no longer validated, hashed, stored, or returned.
         $requests[$id]=true;
@@ -250,7 +257,7 @@ function api_heartbeat_batch(array $batch,array $session,int $userId,array $quot
         if ($bound) $refreshIds[]=(int)$record['id'];
         $results[]=['phone_id'=>$phoneId,'bound'=>$bound,'status'=>$status];
     }
-    if ($refreshIds) {
+    if ($refresh && $refreshIds) {
         $slots=implode(',',array_fill(0,count($refreshIds),'?'));
         client_sql('UPDATE phonehub_mobile_devices SET last_seen=UTC_TIMESTAMP()
             WHERE user_id=? AND enabled=1 AND id IN ('.$slots.')',
@@ -261,7 +268,7 @@ function api_heartbeat_batch(array $batch,array $session,int $userId,array $quot
     $allowed=json_decode((string)$session['entitlements'],true);
     $permitted=array_values(array_unique(array_filter(is_array($allowed)?$allowed:[],
         static fn($id)=>is_string($id) && preg_match('/^[a-z0-9-]{1,32}$/D',$id))));
-    if (count($permitted)>16) api_problem('HEARTBEAT_BATCH_LIMIT','客户操作包授权数量超过批量上限');
+    if (count($permitted)>16) $reject('HEARTBEAT_BATCH_LIMIT','客户操作包授权数量超过批量上限');
     // Douyin notification is a distinct package, but shares the parent
     // Douyin entitlement. Expand only this explicit ID, never a prefix.
     if (in_array('douyin',$permitted,true) && !in_array('douyin-notification',$permitted,true))
@@ -313,6 +320,55 @@ function api_heartbeat_batch(array $batch,array $session,int $userId,array $quot
     ];
 }
 
+/** Shared read-only status payload; login never performs heartbeat writes. */
+function api_license_snapshot(array $session,int $userId,array $quota,array $cloudFlags): array {
+    $permitted=json_decode((string)$session['entitlements'],true)?:[];
+    $account=client_sql('SELECT u.device_limit,m.opening_plan_code,p.name AS plan_name
+        FROM phonehub_users u
+        LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
+        LEFT JOIN phonehub_plan_templates p ON p.plan_code=m.opening_plan_code
+        WHERE u.id=?',[$userId])->fetch();
+    // Match the admin's display labels. Stopping new use of a template
+    // does not remove the name from accounts already assigned to it.
+    $planName=match ($account['opening_plan_code']??null) {
+        null,''=>'原有授权',
+        'custom'=>'自定义',
+        default=>$account['plan_name']??'已停用或未知套餐',
+    };
+    $pcUsed=(int)client_sql('SELECT COUNT(DISTINCT device_id) FROM phonehub_sessions WHERE user_id=? AND expires_at>UTC_TIMESTAMP()',[$userId])->fetchColumn();
+    $features=api_true_features([
+            'mobile_bind'=>true,'mobile_unbind'=>true,'package_requires_mobile_binding'=>true,
+            'update_check'=>true,'update_download'=>true,'log_batch'=>true,'device_list'=>true,'device_revoke'=>true,
+            'mcp_available'=>($cloudFlags['mcp']??false) && in_array('mcp',$permitted,true),
+            'skill_available'=>($cloudFlags['skill']??false) && in_array('skill',$permitted,true),
+            'mcp_codex_available'=>($cloudFlags['mcp-codex']??false) && in_array('mcp',$permitted,true) && in_array('mcp-codex',$permitted,true),
+            'mcp_harness_available'=>($cloudFlags['mcp-harness']??false) && in_array('mcp',$permitted,true) && in_array('mcp-harness',$permitted,true)
+    ]);
+    $response=[
+        'ok'=>true,'username'=>$session['username'],'server_time'=>time(),
+        'session_expires_at'=>strtotime($session['expires_at'].' UTC'),
+        'license_until'=>$session['license_until'],'plan_name'=>$planName,'entitlements'=>$permitted,
+        'mobile'=>$quota,
+        'computer'=>['device_limit'=>(int)($account['device_limit']??0),'used'=>$pcUsed],
+        'features'=>$features,
+        'settings'=>['session_check_seconds'=>120,'mobile_heartbeat_seconds'=>300,'log_batch_max'=>50]
+    ];
+    return $response;
+}
+/** Opt-in startup snapshot. All fields are advisory, never an authorization grant. */
+function api_login_bootstrap(array $input,array $session,int $userId): ?array {
+    $requested=$input['login_bootstrap']??null;
+    if($requested!==true && (!is_array($requested)||($requested!==[]&&array_is_list($requested))))return null;
+    $batch=$requested===true?[]:$requested;
+    $clientVersion=$input['client_version']??null;
+    if(array_key_exists('client_version',$input)&&(!is_string($clientVersion)||!valid_version($clientVersion)))return null;
+    $quota=api_mobile_quota($userId);
+    $flags=api_cloud_feature_flags();
+    $response=api_license_snapshot($session,$userId,$quota,$flags);
+    $response['settings']['client_heartbeat_seconds']=120;
+    $response['batch']=api_heartbeat_batch($batch,$session,$userId,$quota,$flags,$clientVersion,false);
+    return $response;
+}
 function api_extra(string $action,array $input,array $session,int $userId): void {
     global $pdo;
     $device=(string)$session['device_id'];
@@ -327,37 +383,7 @@ function api_extra(string $action,array $input,array $session,int $userId): void
     if (in_array($action,['license_status','capabilities','client_config','client_heartbeat'],true)) {
         $quota=api_mobile_quota($userId);
         $cloudFlags=api_cloud_feature_flags();
-        $permitted=json_decode((string)$session['entitlements'],true)?:[];
-        $account=client_sql('SELECT u.device_limit,m.opening_plan_code,p.name AS plan_name
-            FROM phonehub_users u
-            LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
-            LEFT JOIN phonehub_plan_templates p ON p.plan_code=m.opening_plan_code
-            WHERE u.id=?',[$userId])->fetch();
-        // Match the admin's display labels. Stopping new use of a template
-        // does not remove the name from accounts already assigned to it.
-        $planName=match ($account['opening_plan_code']??null) {
-            null,''=>'原有授权',
-            'custom'=>'自定义',
-            default=>$account['plan_name']??'已停用或未知套餐',
-        };
-        $pcUsed=(int)client_sql('SELECT COUNT(DISTINCT device_id) FROM phonehub_sessions WHERE user_id=? AND expires_at>UTC_TIMESTAMP()',[$userId])->fetchColumn();
-        $features=api_true_features([
-                'mobile_bind'=>true,'mobile_unbind'=>true,'package_requires_mobile_binding'=>true,
-                'update_check'=>true,'update_download'=>true,'log_batch'=>true,'device_list'=>true,'device_revoke'=>true,
-                'mcp_available'=>($cloudFlags['mcp']??false) && in_array('mcp',$permitted,true),
-                'skill_available'=>($cloudFlags['skill']??false) && in_array('skill',$permitted,true),
-                'mcp_codex_available'=>($cloudFlags['mcp-codex']??false) && in_array('mcp',$permitted,true) && in_array('mcp-codex',$permitted,true),
-                'mcp_harness_available'=>($cloudFlags['mcp-harness']??false) && in_array('mcp',$permitted,true) && in_array('mcp-harness',$permitted,true)
-        ]);
-        $response=[
-            'ok'=>true,'username'=>$session['username'],'server_time'=>time(),
-            'session_expires_at'=>strtotime($session['expires_at'].' UTC'),
-            'license_until'=>$session['license_until'],'plan_name'=>$planName,'entitlements'=>$permitted,
-            'mobile'=>$quota,
-            'computer'=>['device_limit'=>(int)($account['device_limit']??0),'used'=>$pcUsed],
-            'features'=>$features,
-            'settings'=>['session_check_seconds'=>120,'mobile_heartbeat_seconds'=>300,'log_batch_max'=>50]
-        ];
+        $response=api_license_snapshot($session,$userId,$quota,$cloudFlags);
         // Only an opt-in client_heartbeat includes batch results.
         if ($action==='client_heartbeat') {
             // Coalesce heartbeat writes to at most one per five minutes per
