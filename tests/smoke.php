@@ -34,6 +34,42 @@ try {
     rmdir($lockDir);
 }
 
+// Only old, recognized update staging trees can be reclaimed; never backups.
+$stageStore=sys_get_temp_dir().'/phonehub-stage-prune-'.bin2hex(random_bytes(8));
+if(!mkdir($stageStore,0700))throw new RuntimeException('cannot create staging fixture');
+$now=time();$old=$now-90000;
+$stages=['update-stage-aaaaaaaaaaaa','update-stage-bbbbbbbbbbbb','update-stage-cccccccccccc','update-stage-dddddddddddd'];
+try {
+    foreach($stages as $name)mkdir($stageStore.'/'.$name,0700);
+    file_put_contents($stageStore.'/'.$stages[0].'/version.json','old stage');
+    file_put_contents($stageStore.'/'.$stages[1].'/version.json','recent stage');
+    file_put_contents($stageStore.'/'.$stages[2].'/unknown.txt','unknown content');
+    symlink($stageStore.'/'.$stages[0].'/version.json',$stageStore.'/'.$stages[3].'/version.json');
+    mkdir($stageStore.'/backups',0700);
+    file_put_contents($stageStore.'/backups/keep.txt','retained backup');
+    foreach([0,2] as $i){
+        touch($stageStore.'/'.$stages[$i].'/'.($i===0?'version.json':'unknown.txt'),$old);
+        touch($stageStore.'/'.$stages[$i],$old);
+    }
+    touch($stageStore.'/'.$stages[3],$old);
+    $lock=update_acquire_lock($stageStore);
+    try {
+        file_put_contents($stageStore.'/update-recovery.json','pending');
+        if(update_prune_stale_stages($stageStore,$now)!==0||!is_dir($stageStore.'/'.$stages[0]))
+            throw new RuntimeException('staging cleanup ignored pending recovery');
+        unlink($stageStore.'/update-recovery.json');
+        if(update_prune_stale_stages($stageStore,$now)!==1||is_dir($stageStore.'/'.$stages[0]))
+            throw new RuntimeException('abandoned staging cleanup failed');
+        foreach(array_slice($stages,1) as $name)
+            if(!is_dir($stageStore.'/'.$name))throw new RuntimeException('unsafe or recent staging tree removed');
+        if(!is_file($stageStore.'/backups/keep.txt'))throw new RuntimeException('backup was removed');
+    } finally {update_release_lock($lock);}
+} finally {
+    $iter=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageStore,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+    foreach($iter as $item){if($item->isDir()&&!$item->isLink())rmdir($item->getPathname());else unlink($item->getPathname());}
+    rmdir($stageStore);
+}
+
 // Shared pagination preserves the caller's query and anchor, escapes HTML, and
 // retains the existing single-page, edge-link and page-caption conventions.
 $pagerLink=static fn(int $n):string=>'index.php?view=accounts&q=a%26b&page='.$n.'#list';
