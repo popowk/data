@@ -251,17 +251,24 @@ function phonehub_bulk_job_step(int $id): array {
             $values[]=$key==='entitlements'
                 ?json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):$value;
         }
-        $revokeLookup=array_fill_keys($impact['revoke_ids'],true);
-        foreach($okIds as $userId) {
+        // All members and pending items are already locked. Use one bounded
+        // update, one snapshot read and one completion update per batch.
+        if($okIds){
+            $okSlots=implode(',',array_fill(0,count($okIds),'?'));
             sql('UPDATE phonehub_users u INNER JOIN phonehub_user_meta m ON m.user_id=u.id
-                SET '.implode(',',$set).' WHERE u.id=? AND m.group_id=?',
-                array_merge($values,[$userId,(int)$job['group_id']]));
-            if(isset($revokeLookup[$userId]))
-                sql('DELETE FROM phonehub_sessions WHERE user_id=?',[$userId]);
-            $after=phonehub_account_history_snapshots([$userId])[$userId]??[];
-            phonehub_account_history_record($userId,'group_bulk',$goodStates[$userId],$after);
-            sql("UPDATE phonehub_bulk_job_items SET state='done' WHERE job_id=? AND user_id=?",
-                [$id,$userId]);
+                SET '.implode(',',$set).' WHERE m.group_id=? AND u.id IN ('.$okSlots.')',
+                array_merge($values,[(int)$job['group_id']],$okIds));
+            if($impact['revoke_ids']){
+                $revokeSlots=implode(',',array_fill(0,count($impact['revoke_ids']),'?'));
+                sql('DELETE FROM phonehub_sessions WHERE user_id IN ('.$revokeSlots.')',$impact['revoke_ids']);
+            }
+            $after=phonehub_account_history_snapshots($okIds);
+            if(count($after)!==count($okIds))throw new RuntimeException('批量授权更新后客户状态不完整');
+            foreach($okIds as $userId)
+                phonehub_account_history_record($userId,'group_bulk',$goodStates[$userId],$after[$userId]);
+            $done=sql("UPDATE phonehub_bulk_job_items SET state='done' WHERE job_id=? AND state='pending' AND user_id IN ($okSlots)",
+                array_merge([$id],$okIds))->rowCount();
+            if($done!==count($okIds))throw new RuntimeException('批量任务状态已变化');
         }
         $processed=count($okIds);
         $doneTotal=(int)$job['processed_count']+$processed+(int)$job['conflict_count']+$conflicts;
@@ -1049,7 +1056,7 @@ function phonehub_performance_view(): void {
     </div>
     <?php
 }
-function feature_view(string $view): void {
+function feature_view(string $view,?array $groupRows=null): void {
     phonehub_require_view($view);
     if ($view==='performance') { phonehub_performance_view(); return; }
     if ($view==='communications') { phonehub_communications_view(); return; }
@@ -1079,13 +1086,18 @@ function feature_view(string $view): void {
         <form data-ajax="owner_password" class="inline-form"><input name="action" type="hidden" value="owner_password"><input type="password" name="old_password" required aria-label="当前密码" autocomplete="current-password" placeholder="当前密码"><input type="password" name="new_password" required minlength="9" aria-label="新密码（至少9位）" autocomplete="new-password" placeholder="新密码（至少9位）"><button class="btn primary">修改密码</button></form></div><?php endif; ?>
         <?php
     } elseif ($view==='group_bulk') {
-        $groups=sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=g.id) AS cnt FROM phonehub_groups g ORDER BY name')->fetchAll();
+        // Reuse the group list already loaded by the page.
+        $groups=$groupRows===null?sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=g.id) AS users FROM phonehub_groups g ORDER BY name')->fetchAll():$groupRows;
+        usort($groups,static fn($a,$b)=>strcmp($a['name'],$b['name']));
+        $selectedGroup=filter_var($_GET['bulk_group']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $selectedMembers=null;
+        foreach($groups as $g)if((int)$g['id']===$selectedGroup)$selectedMembers=(int)$g['users'];
         ?>
         <div class="page-title" id="group-bulk"><div><h2>批量授权</h2></div><a class="btn" href="#group-list">返回分组列表</a></div>
         <form id="group-bulk-form" data-ajax="group_bulk">
         <input name="action" type="hidden" value="group_bulk">
         <section class="card bulk-target-card">
-          <div class="field"><label for="bulk-group">目标客户分组</label><select id="bulk-group" name="group_id" required><option value="">请选择客户分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>" data-members="<?=(int)$g['cnt']?>"><?=h($g['name'])?>（<?=(int)$g['cnt']?> 位客户）</option><?php endforeach ?></select><div class="bulk-group-meta"><span id="bulk-member-count">尚未选择分组</span></div></div>
+          <div class="field"><label for="bulk-group">目标客户分组</label><select id="bulk-group" name="group_id" required><option value="">请选择客户分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>" data-members="<?=(int)$g['users']?>" <?=((int)$g['id']===$selectedGroup)?'selected':''?>><?=h($g['name'])?>（<?=(int)$g['users']?> 位客户）</option><?php endforeach ?></select><div class="bulk-group-meta"><span id="bulk-member-count"><?=$selectedMembers===null?'尚未选择分组':$selectedMembers.' 位客户将受到影响'?></span></div></div>
         </section>
         <div class="bulk-section-title"><h2>修改字段</h2><span class="bulk-tip">未勾选 = 保持原值</span></div>
         <div class="bulk-grid">
