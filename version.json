@@ -3,5 +3,5 @@
   "version": "0.5.128",
   "channel": "stable",
   "released_at": "2026-12-13",
-  "notes": "登录接口支持可选 beta/stable 签名核心清单 login_core，以及只读初始化权限快照 login_bootstrap；复用授权与批量心跳校验，限制可选响应大小，兼容旧客户端，保留独立下载和实时校验。"
+  "notes": "登录接口支持可选 beta/stable 签名核心清单 login_core，以及只读初始化权限快照 login_bootstrap；复用授权与批量心跳校验，限制可选响应大小，兼容旧客户端，保留独立下载和实时校验。 优化手机额度合并查询和核心版本轻量排序，仅读取目标版本完整签名清单；修正超长清单回退测试。"
 }
