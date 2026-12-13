@@ -435,3 +435,10 @@ button[aria-busy="true"]::after{content:"";position:absolute;left:15%;right:15%;
 .record-disclosure form[data-ajax="announcement_save"] .field{margin-bottom:0}
 .record-disclosure form[data-ajax="announcement_save"] .check-row{margin:6px 0}
 @media(max-width:640px){.admin-create-form select{flex:1 1 auto;min-width:0}.admin-create-form>.btn{flex:1 1 auto}.admin-row-controls .row-actions{gap:6px}}
+
+/* Align AI configuration with the compact capability and release forms. */
+.ai-settings-grid .field{margin-bottom:0;min-width:0}
+.field-note{font-size:11px;font-weight:400;color:var(--muted);margin-left:4px}
+.ai-settings-actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px}
+.ai-settings-actions .check-row{margin:0}
+@media(max-width:640px){.ai-settings-actions>.btn{flex:1 1 auto}.ai-settings-actions>.check-row{flex:1 1 100%}}
