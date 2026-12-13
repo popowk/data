@@ -448,3 +448,5 @@ button[aria-busy="true"]::after{content:"";position:absolute;left:15%;right:15%;
 /* Final compact shell: retain full names in accessible text/title, avoid widening the top bar. */
 .top-right .admin-name{max-width:clamp(72px,18vw,180px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:640px){.top-right{gap:6px 8px}.toast-dismiss{flex-basis:40px;height:40px}.toast{bottom:max(12px,env(safe-area-inset-bottom))}.sidebar nav a{min-height:40px;flex-shrink:0}}
+
+.history-cleanup-result{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:13px}.history-cleanup-result:not(:empty){padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--control-radius);margin:8px 0}.history-cleanup-result:empty{display:none}
