@@ -1035,8 +1035,8 @@ function gh_maint_render(bool $configured,array $job): void {
       <?php if(!empty($report['diagnostics'])): ?>
         <details class="help-details" data-refresh-key="github-cleanup-diagnostics"><summary>扫描与保留原因</summary>
           <?php $diagnosticGroups=[
-            '发布分支'=>['publish_total'=>'总数','publish_current'=>'当前及回退','publish_independent'=>'独立历史或无可证实后继','publish_archive_candidates'=>'可先归档再清理','publish_archive_unverified'=>'尚未通过归档资格核验','publish_waiting_age'=>'未满24小时','publish_protected_or_open'=>'受保护或关联开放 PR','publish_no_verified_workflow'=>'未核实发布成功或未过安全期','publish_batch_remaining'=>'待下批扫描'],
-            '开发分支'=>['dev_total'=>'总数','dev_protected_or_open'=>'受保护或关联开放 PR','dev_no_verified_merge'=>'未核实合并或未过安全期','dev_batch_remaining'=>'待下批扫描'],
+            '发布分支'=>['publish_total'=>'总数','publish_current'=>'当前及回退','publish_independent'=>'独立历史或无可证实后继','publish_archive_candidates'=>'可先归档再清理','publish_archive_unverified'=>'尚未通过归档资格核验','publish_waiting_age'=>'旧预览：时间保护','publish_protected_or_open'=>'受保护或关联开放 PR','publish_no_verified_workflow'=>'未核实发布成功','publish_batch_remaining'=>'待下批扫描'],
+            '开发分支'=>['dev_total'=>'总数','dev_protected_or_open'=>'受保护或关联开放 PR','dev_no_verified_merge'=>'未核实合并','dev_batch_remaining'=>'待下批扫描'],
             '组件附件'=>['component_total'=>'总数','component_protected'=>'依赖或类型受保护','component_candidates'=>'可清理'],
             '传统安装包'=>['bootstrap_total'=>'总数','bootstrap_candidates'=>'可清理'],
           ]; ?>
@@ -1078,7 +1078,7 @@ function gh_maint_render(bool $configured,array $job): void {
         <p>仓库 popowk/data · Actions 读写 · Contents 只读</p>
       </details>
       <details class="help-details" data-refresh-key="github-cleanup-help"><summary>保留规则</summary>
-        <p>保留当前版及上一版、未覆盖组件、启动器和至少两个最新传统安装包。 安全期按扫描时的 UTC 时间向前计算 24 小时，无需等待新客户端版本发布。每次最多清理 50 个旧安装包及对应 Release、Tags，以及 100 个已核对的分支。保护 main、stable、当前及回退发布分支、归档历史和未合并开发代码。独立历史分支须先归档且核实全部历史可达，才可清理原分支。</p>
+        <p>保留当前版及上一版、未覆盖组件、启动器和至少两个最新传统安装包。 不再按发布时间限制清理；仅按已验证版本、依赖和引用关系判断。每次最多清理 50 个旧安装包及对应 Release、Tags，以及 100 个已核对的分支。保护 main、stable、当前及回退发布分支、归档历史和未合并开发代码。独立历史分支须先归档且核实全部历史可达，才可清理原分支。</p>
         <p>清理前暂停客户端发布；旧下载链接将失效。下载地址异常时只开放已核对分支；依赖、签名或预览摘要无法核实时停止。令牌可替换，保留在途任务；移除网站授权不会撤销 GitHub Token。</p>
       </details>
     </details>
