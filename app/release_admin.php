@@ -393,16 +393,8 @@ function release_admin_view(): void {
     ?>
     <div class="page-title"><div><h1>版本与操作包</h1></div><nav class="section-links" aria-label="版本页面导航"><a href="#release-history">已发布版本</a><a href="#legacy-operation-packages">操作包</a><a href="#automation-release-tasks">发布任务</a></nav></div>
     <?php if(admin_role()==='owner'): ?>
-    <details class="card admin-disclosure" id="release-cleanup" data-refresh-key="release-cleanup-panel">
-      <summary>服务器旧版本清理</summary>
-      <form class="inline-form" data-ajax="release_cleanup_apply">
-        <input type="hidden" name="action" value="release_cleanup_apply">
-        <select name="scope" aria-label="清理范围"><option value="all">操作包 + 核心</option><option value="packages">仅操作包</option><option value="core">仅核心 ZIP</option></select>
-        <button class="btn" type="submit">预览清理</button>
-      </form>
-      <details class="help-details" data-refresh-key="release-cleanup-help"><summary>保留规则</summary><p>按包 ID / 核心渠道保留最新、当前可用和必要兼容版本；单次最多清理 300 个，先预览再确认。</p></details>
-    </details>
-    <?php gh_maint_view(); endif ?>
+      <div class="card compact-maintenance-link" id="release-cleanup"><div class="card-head"><h2>历史版本清理</h2><a class="btn" href="?view=update#maintenance-history">前往系统维护</a></div></div>
+    <?php endif ?>
     <details class="card admin-disclosure" id="download-settings" data-refresh-key="download-settings-panel">
       <summary>下载地址</summary>
       <section id="scrcpy-download-settings">
