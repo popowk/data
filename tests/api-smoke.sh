@@ -573,7 +573,7 @@ for page in dashboard groups packages releases cloud_features update admins audi
 done
 ordinaryExport=$(curl -sS -b "$normalCookies" -o "$normalHtml" -w '%{http_code}'  'http://127.0.0.1:18765/index.php?view=account_history&user_id=1&export=csv')
 test "$ordinaryExport" = 403
-for action in account_delete account_bulk announcement_delete feedback_delete group_rename group_create group_bulk_preview group_bulk_job_status group_bulk_job_step group_bulk_job_cancel release_publish release_toggle package_publish package_toggle logs_purge release_delete release_cleanup_preview release_cleanup_apply scrcpy_url_save main_program_url_save history_cleanup_preview history_cleanup_apply admin_create backup_key_generate update_apply cloud_features_save; do
+for action in account_delete account_bulk announcement_delete feedback_delete group_rename group_create group_bulk_preview group_bulk_job_status group_bulk_job_step group_bulk_job_cancel release_publish release_toggle package_publish package_toggle logs_purge release_delete release_cleanup_preview release_cleanup_apply scrcpy_url_save main_program_url_save history_cleanup_preview history_cleanup_apply history_cleanup_all admin_create backup_key_generate update_apply cloud_features_save; do
   status=$(curl -sS -b "$normalCookies" -o "$normalHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$normalCsrf" --data-urlencode "action=$action")
   test "$status" = 403 || { echo "ordinary POST allowed $action ($status)" >&2; exit 1; }
 done
@@ -1205,6 +1205,19 @@ $newLogs=(int)sql("SELECT COUNT(*) FROM phonehub_client_logs WHERE event=?",["ci
 $oldDownloads=(int)sql("SELECT COUNT(*) FROM phonehub_package_downloads WHERE package_id=? AND downloaded_at=?",["ci-cleanup","2020-01-01 00:00:00"])->fetchColumn();
 $newDownloads=(int)sql("SELECT COUNT(*) FROM phonehub_package_downloads WHERE package_id=? AND downloaded_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY)",["ci-cleanup"])->fetchColumn();
 if($oldLogs!==5 || $newLogs!==1 || $oldDownloads!==5 || $newDownloads!==1)exit(9);
+'
+# One-click history cleanup uses the defaults, never deletes current records,
+# and never gives a global admin owner-only audit or release cleanup access.
+unconfirmed=$(curl -sS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=history_cleanup_all')
+TEST_RESPONSE="$unconfirmed" python3 -c 'import os,json;assert not json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+sweep=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=history_cleanup_all' --data-urlencode 'confirmed=1')
+TEST_RESPONSE="$sweep" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);r={x["kind"]:x for x in j["results"]};assert j["ok"] and j["errors"]==0 and j["versions"] is None and "admin_audit" not in r and r["client_logs"]["removed"]>=5 and r["replacement_events"]["removed"]>=5 and r["package_downloads"]["removed"]>=5,j'
+php -r '
+require "app/core.php";
+if((int)sql("SELECT COUNT(*) FROM phonehub_client_logs WHERE event=?",["ci_old"])->fetchColumn()!==0 ||
+   (int)sql("SELECT COUNT(*) FROM phonehub_client_logs WHERE event=?",["ci_new"])->fetchColumn()!==1 ||
+   (int)sql("SELECT COUNT(*) FROM phonehub_package_downloads WHERE package_id=? AND downloaded_at=?",["ci-cleanup","2020-01-01 00:00:00"])->fetchColumn()!==0 ||
+   (int)sql("SELECT COUNT(*) FROM phonehub_package_downloads WHERE package_id=?",["ci-cleanup"])->fetchColumn()!==1)exit(9);
 sql("DELETE FROM phonehub_client_logs WHERE event IN (?,?)",["ci_old","ci_new"]);
 sql("DELETE FROM phonehub_package_downloads WHERE package_id=?",["ci-cleanup"]);
 '
