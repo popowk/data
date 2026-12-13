@@ -419,6 +419,12 @@ async function main(){
       return route.continue();
     });
     await goto('update');await noOverflow('maintenance');
+    const taskCenter=page.locator('#maintenance-tasks');
+    const sharedHistory=page.locator('#bulk-job-history');
+    assert.equal(await taskCenter.locator('a[href="#bulk-job-history"]').count(),1);
+    assert.equal(await sharedHistory.getByRole('heading',{name:'分批任务'}).count(),1);
+    assert.equal(await sharedHistory.locator('[data-action="bulk-job-pause"]').isVisible(),false);
+    assert.equal(await sharedHistory.locator('#bulk-job-live').getAttribute('aria-live'),'polite');
     assert.equal(updateRequests,0,'Entering maintenance must not contact update mirror');
     assert.equal(await page.getByRole('navigation',{name:'系统维护导航'}).getByRole('link',{name:'接口性能'}).count(),1);
     assert.equal(await page.getByRole('navigation',{name:'系统维护导航'}).getByRole('link',{name:'历史清理'}).getAttribute('href'),'#maintenance-history');
