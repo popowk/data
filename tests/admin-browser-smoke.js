@@ -112,6 +112,12 @@ async function main(){
     }
     assert.equal(await capability.getByRole('button',{name:'保存能力设置'}).count(),1);
     await noOverflow('unified capability settings');
+    const aiForm=page.locator('form[data-ajax="ai_settings_save"]');
+    assert.equal(await aiForm.getByLabel('默认模型（DeepSeek）',{exact:true}).count(),1);
+    assert.equal(await aiForm.locator('input[name="api_key"]').getAttribute('type'),'password');
+    assert.equal(await aiForm.locator('input[name="api_key"]').inputValue(),'');
+    assert.equal(await page.locator('[data-scroll-key="ai-usage"]').count(),1);
+    await noOverflow('compact AI settings');
     await goto('plans');
     const planTable=page.locator('#plan-list table');
     assert.equal(await planTable.locator('thead th').count(),7);
@@ -323,6 +329,7 @@ async function main(){
       await panel.locator(':scope > summary').focus();await page.keyboard.press('Enter');
       assert.equal(await form.isVisible(),true);
       assert.equal(await form.locator('button[data-confirm-submit]').count(),1);
+      assert.equal(await form.getByLabel(action==='release_publish'?'更新 ZIP':'加密封装 JSON（最多 12 MiB）',{exact:true}).count(),1);
       await noOverflow(action);
       await panel.locator(':scope > summary').click();
     }
