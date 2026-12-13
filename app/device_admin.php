@@ -99,9 +99,9 @@ function device_admin_view(): void {
               SUM(e.replaced_count) AS displaced_total,MAX(e.created_at) AS latest_at
             FROM phonehub_computer_replacement_events e
             JOIN phonehub_users u ON u.id=e.user_id
-            WHERE e.created_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)
+            WHERE e.created_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)".($customerId?" AND e.user_id=?":"")."
             GROUP BY e.user_id,u.username HAVING COUNT(*)>=5
-            ORDER BY event_count DESC LIMIT 10")->fetchAll();
+            ORDER BY event_count DESC LIMIT 10",$customerId?[$customerId]:[])->fetchAll();
     } elseif ($tab==='mobiles') {
         $from=" FROM phonehub_mobile_devices d JOIN phonehub_users u ON u.id=d.user_id
             WHERE 1=1".$where;
@@ -144,7 +144,7 @@ function device_admin_view(): void {
     };
     ?>
     <div class="page-title"><div><h1>设备管理</h1></div></div>
-    <div class="device-summary">
+    <div class="device-summary" aria-label="全站设备统计">
       <div class="device-summary-card"><span>有效电脑会话</span><strong><?=$computerCount?></strong><small>不是实时在线数</small></div>
       <div class="device-summary-card"><span>手机记录</span><strong><?=$mobileCount?></strong><small>包含已解绑</small></div>
       <div class="device-summary-card"><span>黑名单</span><strong><?=$blacklistCount?></strong></div>
