@@ -519,7 +519,32 @@ try {
         } catch (Throwable $e) {
             error_log('PhoneHub login attempt cleanup: '.get_class($e));
         }
-        api_out(['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$locked['username'],
+        // Optional signed offer only. The download endpoint still checks this
+        // session, computer and release. Keep I/O outside the account lock.
+        $loginExtra=[];
+        $channel=$input['login_core_channel']??null;
+        if (in_array($channel,['stable','beta'],true)) {
+            try {
+                $release=api_latest_release('core',$channel);
+                if ($release===null) {
+                    $loginExtra['login_core']=['ok'=>false,'error_code'=>'CORE_UNAVAILABLE'];
+                } else {
+                    $public=public_release($release);
+                    $offer=['ok'=>true,'latest_version'=>$release['version'],
+                        'release'=>array_intersect_key($public,array_flip([
+                            'id','platform','channel','version','min_client','manifest',
+                            'signature','sha256','size_bytes','filename'
+                        ]))];
+                    // Leave room for identity fields on the bounded launcher pipe.
+                    if (strlen(json_encode($offer,JSON_THROW_ON_ERROR))<=8192)
+                        $loginExtra['login_core']=$offer;
+                }
+            } catch (Throwable $e) {
+                // Older deployments and large offers use the normal update_check.
+                error_log('PhoneHub login release lookup: '.get_class($e));
+            }
+        }
+        api_out($loginExtra+['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$locked['username'],
             'license_until'=>$locked['license_until'],'entitlements'=>json_decode($locked['entitlements'],true),
             'replaced_devices'=>$replacedDevices,
             'frequent_replacement'=>$frequentReplacement]);
