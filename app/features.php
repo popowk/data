@@ -853,7 +853,9 @@ function feature_action(string $action): never {
             'mcp_harness_enabled'=>isset($_POST['mcp_harness_enabled'])?'1':'0',
             'skill_enabled'=>isset($_POST['skill_enabled'])?'1':'0'
         ];
-        foreach($values as $key=>$value) sql('INSERT INTO phonehub_feature_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,$value]);
+        $params=[];
+        foreach($values as $key=>$value)array_push($params,$key,$value);
+        sql('INSERT INTO phonehub_feature_settings(setting_key,setting_value) VALUES '.implode(',',array_fill(0,count($values),'(?,?)')).' ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',$params);
         audit('cloud_features_save','mcp='.$values['mcp_enabled'].', codex='.$values['mcp_codex_enabled'].', harness='.$values['mcp_harness_enabled'].', skill='.$values['skill_enabled']);
         json_response(['ok'=>true,'message'=>'客户端扩展总开关已保存']);
     }
