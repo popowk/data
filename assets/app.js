@@ -360,6 +360,9 @@
       pause.textContent=bulkJobPauseRequested?'正在暂停…':'暂停执行';
     }
   }
+  function requestBulkJobPause(){
+    if(bulkJobRunning){bulkJobPauseRequested=true;syncBulkJobControls();}
+  }
   async function continueBulkJob(jobId) {
     if(bulkJobRunning){toast('当前已有分批任务正在执行');return;}
     bulkJobRunning=true;
@@ -770,10 +773,7 @@
       finally{await refreshAfterSuccess();githubBusy=false;githubUnchanged=0;githubDelay=5000;setActionBusy(trigger,false);scheduleGithubPoll();}
       return;
     }
-    if (action==='bulk-job-pause') {
-      if(bulkJobRunning){bulkJobPauseRequested=true;syncBulkJobControls();}
-      return;
-    }
+    if (action==='bulk-job-pause') {requestBulkJobPause();return;}
     if (action==='bulk-job-resume') {
       const jobId=Number(trigger.dataset.jobId);
       if(!Number.isSafeInteger(jobId)||jobId<1)return;
