@@ -579,12 +579,17 @@ function phonehub_bulk_job_history_view(): void {
             j.processed_count,j.changed_count,j.conflict_count,j.revoked_sessions,
             j.last_error,j.created_at,g.name AS group_name
             FROM phonehub_bulk_jobs j LEFT JOIN phonehub_groups g ON g.id=j.group_id";
-        $jobParams=[];
-        if(admin_role()!=='owner') {
-            $jobSql.=" WHERE j.actor_id=?";
-            $jobParams[] = admin_id();
+        $owner=admin_role()==='owner';
+        $scope=$owner?'':' AND j.actor_id=?';
+        $params=$owner?[]:[admin_id()];
+        // The unique active_group_id index already separates live jobs from history.
+        // Avoid sorting the complete history by a computed active-first expression.
+        $jobs=sql($jobSql." WHERE j.active_group_id IS NOT NULL AND j.status IN ('pending','running')".$scope." ORDER BY j.id DESC LIMIT 12",$params)->fetchAll();
+        $remaining=12-count($jobs);
+        if($remaining>0){
+            $recent=sql($jobSql." WHERE j.status NOT IN ('pending','running')".$scope." ORDER BY j.id DESC LIMIT ".$remaining,$params)->fetchAll();
+            $jobs=array_merge($jobs,$recent);
         }
-        $jobs=sql($jobSql." ORDER BY (j.status IN ('pending','running')) DESC,j.id DESC LIMIT 12",$jobParams)->fetchAll();
         $jobStates=['pending'=>'等待执行','running'=>'进行中（可恢复）',
             'completed'=>'全部完成','partial'=>'完成（存在冲突）','cancelled'=>'已取消'];
         ?>
@@ -626,15 +631,31 @@ function phonehub_cleanup_cron_text(array $receipt): string {
     }
     return $text;
 }
+/** Read once for the current maintenance page; never reuse across requests or operators. */
+function phonehub_maintenance_cleanup_snapshot(): array {
+    require_global_admin();
+    $owner=admin_role()==='owner';
+    $manualKey='local_cleanup_'.admin_id();
+    $keys=$owner?[$manualKey,'local_cleanup_schedule','local_cleanup_cron_result']:[$manualKey];
+    $slots=implode(',',array_fill(0,count($keys),'?'));
+    $values=sql('SELECT setting_key,setting_value FROM phonehub_ai_settings WHERE setting_key IN ('.$slots.')',$keys)->fetchAll(PDO::FETCH_KEY_PAIR);
+    $decode=static function($value): array {
+        $row=json_decode((string)$value,true);
+        return is_array($row)?$row:[];
+    };
+    return ['manual'=>$decode($values[$manualKey]??''),'scheduled'=>$owner&&($values['local_cleanup_schedule']??'')==='1',
+        'cron'=>$owner?$decode($values['local_cleanup_cron_result']??''):[]];
+}
 /** Read-only summary; no background dispatch or network calls. */
-function phonehub_maintenance_task_view(): void {
+function phonehub_maintenance_task_view(?array $cleanup=null): void {
     require_global_admin();
     $owner=admin_role()==='owner';
     $scope=$owner?'':' AND actor_id=?';
     $params=$owner?[]:[admin_id()];
-    $bulk=(int)sql("SELECT COUNT(*) FROM phonehub_bulk_jobs WHERE status IN ('pending','running')".$scope,$params)->fetchColumn();
+    $bulk=(int)sql("SELECT COUNT(*) FROM phonehub_bulk_jobs WHERE active_group_id IS NOT NULL AND status IN ('pending','running')".$scope,$params)->fetchColumn();
     $releases=(int)sql("SELECT COUNT(*) FROM phonehub_automation_releases WHERE status='prepared'")->fetchColumn();
-    $last=phonehub_local_cleanup_record();
+    $cleanup=$cleanup??phonehub_maintenance_cleanup_snapshot();
+    $last=$cleanup['manual'];
     $localState=match($last['state']??''){
         'running'=>'结果未核实','remaining'=>'尚有剩余','partial'=>'部分失败','complete'=>'已完成',default=>'暂无记录'
     };
@@ -644,7 +665,7 @@ function phonehub_maintenance_task_view(): void {
         ['本地清理',$localState,'#maintenance-history']
     ];
     if($owner){
-        $cronText=(phonehub_cleanup_schedule()?'已启用':'已关闭').' · '.phonehub_cleanup_cron_text(phonehub_cleanup_cron_record());
+        $cronText=($cleanup['scheduled']?'已启用':'已关闭').' · '.phonehub_cleanup_cron_text($cleanup['cron']);
         $rows[]=['定时清理',$cronText,'#maintenance-history'];
         $job=gh_maint_read_job();
         $remoteState=match($job['state']??''){
@@ -664,13 +685,14 @@ function phonehub_maintenance_task_view(): void {
     <?php
     phonehub_bulk_job_history_view();
 }
-function history_cleanup_admin_view(): void {
+function history_cleanup_admin_view(?array $cleanup=null): void {
     require_global_admin();
     $targets=phonehub_history_cleanup_targets();
     $owner=admin_role()==='owner';
     $githubReady=$owner&&function_exists('gh_maint_setting')&&gh_maint_setting('github_cleanup_ciphertext')!=='';
     $githubPending=$githubReady&&(gh_maint_read_job()['state']??'')==='pending';
-    $lastCleanup=phonehub_local_cleanup_record();
+    $cleanup=$cleanup??phonehub_maintenance_cleanup_snapshot();
+    $lastCleanup=$cleanup['manual'];
     $lastResult=$lastCleanup['result']??[];
     $lastState=$lastCleanup['state']??'';
     $lastText='';
@@ -689,10 +711,10 @@ function history_cleanup_admin_view(): void {
       <div id="history-cleanup-result" class="history-cleanup-result" role="status" aria-live="polite"><?=h($lastText)?></div>
       <?php if($owner): ?>
       <details class="help-details" data-refresh-key="history-cleanup-schedule"><summary>定时清理</summary>
-        <p class="muted"><?=h(phonehub_cleanup_cron_text(phonehub_cleanup_cron_record()))?></p>
+        <p class="muted"><?=h(phonehub_cleanup_cron_text($cleanup['cron']))?></p>
         <form class="inline-form" data-ajax="history_cleanup_schedule">
           <input type="hidden" name="action" value="history_cleanup_schedule">
-          <label class="check-row"><input type="checkbox" name="enabled" <?=phonehub_cleanup_schedule()?'checked':''?>>允许每天自动清理历史记录</label>
+          <label class="check-row"><input type="checkbox" name="enabled" <?=$cleanup['scheduled']?'checked':''?>>允许每天自动清理历史记录</label>
           <button class="btn" type="submit">保存</button>
         </form>
         <p class="muted">需在服务器计划任务中每日执行 <code>php <?=h(APP_ROOT.'/index.php')?> --maintenance-cron</code>。仅清理历史记录，不自动删除 GitHub 或版本文件。</p>
