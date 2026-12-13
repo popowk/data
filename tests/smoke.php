@@ -790,6 +790,14 @@ if(gh_maint_report_validate($ghReport)['bytes']!==1024)throw new RuntimeExceptio
  if($diagnosticValidated['diagnostics']!==$diagnosticReport['diagnostics'])throw new RuntimeException('cleanup diagnostics lost');
  ob_start();gh_maint_render(true,['state'=>'ready','mode'=>'preview','report'=>$diagnosticValidated]);$diagnosticHtml=ob_get_clean();
  if(!str_contains($diagnosticHtml,'扫描与保留原因')||!str_contains($diagnosticHtml,'独立历史或无可证实后继')||!str_contains($diagnosticHtml,'旧预览：时间保护')||!str_contains($diagnosticHtml,'依赖或类型受保护'))throw new RuntimeException('cleanup diagnostics UI missing');
+ $launcherReport=$twoVersionReport;
+ $launcherReport['protected_launchers']=['phonehub-launcher-'.str_repeat('a',16)];
+ $oldLauncher='phonehub-launcher-'.str_repeat('b',16);
+ $launcherReport['candidates']=[['tag'=>$oldLauncher,'name'=>'PhoneHub.exe','size'=>100],['tag'=>$oldLauncher,'name'=>'Git tag','size'=>0],['tag'=>'phonehub-compatible-xhs-packages-0567','name'=>'Git branch','size'=>0]];
+ $launcherValidated=gh_maint_report_validate($launcherReport);
+ if($launcherValidated['release_count']!==1||$launcherValidated['branch_count']!==1)throw new RuntimeException('launcher retirement validation failed');
+ $launcherReport['protected_launchers']=[$oldLauncher];
+ try{gh_maint_report_validate($launcherReport);throw new LogicException('protected launcher accepted');}catch(RuntimeException $expected){}
  $archiveReport=$twoVersionReport;
  $archiveReport['candidates']=[['tag'=>'phonehub-publish-0.17.50','name'=>'Git branch','size'=>0,'archive_required'=>true]];
  $archiveValidated=gh_maint_report_validate($archiveReport);

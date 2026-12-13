@@ -716,19 +716,24 @@ function gh_maint_report_validate(array $report): array {
     foreach($versions as $v)if(!is_string($v)||!preg_match('/\A\d+\.\d+\.\d+\z/D',$v))throw new RuntimeException('预览版本无效');
     for($i=1;$i<count($versions);$i++)if(!version_compare($versions[$i-1],$versions[$i],'>'))throw new RuntimeException('预览保留版本顺序无效');
     $oldest=$versions[count($versions)-1];
+    $protectedLaunchers=$report['protected_launchers']??[];
+    if(!is_array($protectedLaunchers)||!array_is_list($protectedLaunchers)||count($protectedLaunchers)>100)throw new RuntimeException('启动器保护清单无效');
+    foreach($protectedLaunchers as $tag)if(!is_string($tag)||!preg_match('/\Aphonehub-launcher-[a-f0-9]{16}\z/D',$tag))throw new RuntimeException('启动器保护标识无效');
     $bytes=0;$seen=[];$tagCount=0;$releaseCount=0;$branchCount=0;$archiveCount=0;
     foreach($rows as $row){
         $tag=$row['tag']??null;$name=$row['name']??null;$size=$row['size']??null;
         if(!is_string($tag)||!is_string($name)||!is_int($size)||$size<0||$size>2147483648||
             !(($tag==='phonehub-components'&&preg_match('/\A(runtime|workbench|libraries|assets|agent|updater-engine|tools)-[a-f0-9]{64}\.zip\z/D',$name))||
-              (preg_match('/\Aphonehub-bootstrap-\d+\.\d+\.\d+\z/D',$tag)&&($name==='PhoneHub.exe'||($name==='Git tag'&&$size===0)))||
-              ($name==='Git branch'&&$size===0&&((preg_match('~\A(?:feature|feat|fix|docs|maintenance|perf|refactor|ui)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}\z~D',$tag)
+              (preg_match('/\A(?:phonehub-bootstrap-\d+\.\d+\.\d+|phonehub-launcher-[a-f0-9]{16})\z/D',$tag)&&($name==='PhoneHub.exe'||($name==='Git tag'&&$size===0)))||
+              ($name==='Git branch'&&$size===0&&((preg_match('~\A(?:(?:feature|feat|fix|docs|maintenance|perf|refactor|ui)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}|phonehub-(?:compatible-|feedback-|retire-|v\d)[A-Za-z0-9._-]{1,120})\z~D',$tag)
                 &&!str_contains($tag,'..')&&!str_contains($tag,'//')&&!str_ends_with($tag,'/')&&!str_ends_with($tag,'.')&&!str_ends_with($tag,'.lock'))
                 ||(preg_match('/\Aphonehub-publish-(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z/D',$tag)
                 &&version_compare(substr($tag,strlen('phonehub-publish-')),$oldest,'<')))))||
             isset($seen[$tag.'/'.$name]))throw new RuntimeException('清理预览附件无效');
         if($name==='Git tag'||$name==='PhoneHub.exe'){
-            if(version_compare(substr($tag,strlen('phonehub-bootstrap-')),$oldest,'>='))throw new RuntimeException('保留版本发布资源不可删除');
+            if(str_starts_with($tag,'phonehub-launcher-')){
+                if(!$protectedLaunchers||in_array($tag,$protectedLaunchers,true))throw new RuntimeException('当前或受引用启动器不可删除');
+            }elseif(version_compare(substr($tag,strlen('phonehub-bootstrap-')),$oldest,'>='))throw new RuntimeException('保留版本发布资源不可删除');
             if($name==='Git tag')$tagCount++;
             else $releaseCount++;
         }
@@ -769,10 +774,10 @@ function gh_maint_report_validate(array $report): array {
         }
     }
     $diagnostics=$report['diagnostics']??[];
-    $diagnosticKeys=['dev_total','dev_protected_or_open','dev_no_verified_merge','dev_batch_remaining','publish_total','publish_current','publish_independent','publish_protected_or_open','publish_no_verified_workflow','publish_batch_remaining','publish_archive_candidates','publish_archive_unverified','publish_waiting_age','component_total','component_protected','component_candidates','bootstrap_total','bootstrap_candidates'];
+    $diagnosticKeys=['dev_total','dev_protected_or_open','dev_no_verified_merge','dev_batch_remaining','dev_main_ancestor','launcher_total','launcher_candidates','publish_total','publish_current','publish_independent','publish_protected_or_open','publish_no_verified_workflow','publish_batch_remaining','publish_archive_candidates','publish_archive_unverified','publish_waiting_age','component_total','component_protected','component_candidates','bootstrap_total','bootstrap_candidates'];
     if(!is_array($diagnostics)||array_diff(array_keys($diagnostics),$diagnosticKeys))throw new RuntimeException('清理统计格式无效');
     foreach($diagnostics as $value)if(!is_int($value)||$value<0||$value>1000000)throw new RuntimeException('清理统计数值无效');
-    return ['digest'=>$digest,'versions'=>array_values($versions),'diagnostics'=>$diagnostics,'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,'installer_warning'=>$installerWarning,
+    return ['digest'=>$digest,'versions'=>array_values($versions),'protected_launchers'=>$protectedLaunchers,'diagnostics'=>$diagnostics,'verified_versions'=>$verified,'signed_versions'=>$signed,'covered_families'=>$families,'blockers'=>$blockers,'installer_warning'=>$installerWarning,
         'candidates'=>array_map(static fn($r)=>['tag'=>$r['tag'],'name'=>$r['name'],'size'=>$r['size']]+(!empty($r['archive_required'])?['archive_required'=>true]:[])+(isset($r['archive_sha'])?['archive_sha'=>$r['archive_sha']]:[]),$rows),'bytes'=>$bytes,'tag_count'=>$tagCount,'release_count'=>$releaseCount,'branch_count'=>$branchCount,'archive_count'=>$archiveCount];
 }
 function gh_maint_read_artifact(string $token,int $run,string $name,string $filename): array {
@@ -1036,9 +1041,10 @@ function gh_maint_render(bool $configured,array $job): void {
         <details class="help-details" data-refresh-key="github-cleanup-diagnostics"><summary>扫描与保留原因</summary>
           <?php $diagnosticGroups=[
             '发布分支'=>['publish_total'=>'总数','publish_current'=>'当前及回退','publish_independent'=>'独立历史或无可证实后继','publish_archive_candidates'=>'可先归档再清理','publish_archive_unverified'=>'尚未通过归档资格核验','publish_waiting_age'=>'旧预览：时间保护','publish_protected_or_open'=>'受保护或关联开放 PR','publish_no_verified_workflow'=>'未核实发布成功','publish_batch_remaining'=>'待下批扫描'],
-            '开发分支'=>['dev_total'=>'总数','dev_protected_or_open'=>'受保护或关联开放 PR','dev_no_verified_merge'=>'未核实合并','dev_batch_remaining'=>'待下批扫描'],
+            '开发分支'=>['dev_total'=>'总数','dev_protected_or_open'=>'受保护或关联开放 PR','dev_no_verified_merge'=>'未核实合并','dev_batch_remaining'=>'待下批扫描','dev_main_ancestor'=>'已纳入 main 历史'],
             '组件附件'=>['component_total'=>'总数','component_protected'=>'依赖或类型受保护','component_candidates'=>'可清理'],
             '传统安装包'=>['bootstrap_total'=>'总数','bootstrap_candidates'=>'可清理'],
+            '启动器'=>['launcher_total'=>'总数','launcher_candidates'=>'可清理'],
           ]; ?>
           <div class="maintenance-diagnostic-grid">
           <?php foreach($diagnosticGroups as $group=>$labels):
@@ -1057,7 +1063,7 @@ function gh_maint_render(bool $configured,array $job): void {
         <details class="help-details" data-refresh-key="github-cleanup-files"><summary><?=is_array($receipt)?'原预览清单':'清理清单'?>（<?=count($report['candidates'])?> 项）</summary>
           <div class="table-scroll maintenance-table" tabindex="0" role="region" aria-label="清理资源明细"><table><thead><tr><th>资源</th><th>类型</th><th>大小</th></tr></thead><tbody>
             <?php foreach($report['candidates'] as $row):
-              $type=match($row['name']){'Git tag'=>'标签','Git branch'=>!empty($row['archive_required'])?'先归档再清理':(str_starts_with($row['tag'],'phonehub-publish-')?'发布分支':'开发分支'),'PhoneHub.exe'=>'安装包 / Release',default=>'组件'};
+              $type=match($row['name']){'Git tag'=>'标签','Git branch'=>!empty($row['archive_required'])?'先归档再清理':(str_starts_with($row['tag'],'phonehub-publish-')?'发布分支':'开发分支'),'PhoneHub.exe'=>str_starts_with($row['tag'],'phonehub-launcher-')?'启动器 / Release':'安装包 / Release',default=>'组件'};
               $resource=$type==='组件'?$row['name']:$row['tag'];
             ?><tr><td class="maintenance-resource"><?=h($resource)?></td><td><?=h($type)?></td><td><?=in_array($row['name'],['Git tag','Git branch'],true)?'—':h(number_format($row['size']/1048576,2)).' MiB'?></td></tr><?php endforeach ?>
           </tbody></table></div>
@@ -1078,7 +1084,7 @@ function gh_maint_render(bool $configured,array $job): void {
         <p>仓库 popowk/data · Actions 读写 · Contents 只读</p>
       </details>
       <details class="help-details" data-refresh-key="github-cleanup-help"><summary>保留规则</summary>
-        <p>保留当前版及上一版、未覆盖组件、启动器和至少两个最新传统安装包。 不再按发布时间限制清理；仅按已验证版本、依赖和引用关系判断。每次最多清理 50 个旧安装包及对应 Release、Tags，以及 100 个已核对的分支。保护 main、stable、当前及回退发布分支、归档历史和未合并开发代码。独立历史分支须先归档且核实全部历史可达，才可清理原分支。</p>
+        <p>保留当前版及上一版、未覆盖组件、当前启动器及其必要引用和至少两个最新传统安装包。 不再按发布时间限制清理；仅按已验证版本、依赖和引用关系判断。每次最多清理 50 个旧安装包及对应 Release、Tags，以及 100 个已核对的分支。保护 main、stable、当前及回退发布分支、归档历史和未合并开发代码。独立历史分支须先归档且核实全部历史可达，才可清理原分支。</p>
         <p>清理前暂停客户端发布；旧下载链接将失效。下载地址异常时只开放已核对分支；依赖、签名或预览摘要无法核实时停止。令牌可替换，保留在途任务；移除网站授权不会撤销 GitHub Token。</p>
       </details>
     </details>
