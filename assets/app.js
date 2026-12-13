@@ -31,6 +31,10 @@
   let updateAvailable = false;
   let updateCheckRunning=false;
   const submittingForms=new WeakSet();
+  // Selection lives in this page only; no customer identity in browser storage.
+  const selectedAccounts=new Map();
+  const accountSelectionLimit=100;
+  let accountPageLoading=false,accountPagingUsed=false;
   function setActionBusy(button,busy){
     if(!button)return;
     button.disabled=busy;
@@ -256,6 +260,7 @@
       const restoreScroll=tableScrollRestore(root,updated);
       const focusTarget=refreshFocusTarget(root,updated,document.activeElement);
       root.replaceWith(updated);
+      selectedAccounts.clear();
       restoreScroll();
       // Refreshing maintenance replaces the verification controls. Never carry
       // the old page's approval into a new set of controls.
@@ -411,19 +416,19 @@
     try {
       const fields=new FormData(form);
       if(action==='account_bulk'){
-        const ids=fields.getAll('ids[]');
+        if(accountPageLoading)return;
+        const selected=[...selectedAccounts];
+        const ids=selected.map(([id])=>id);
         if(!ids.length){toast('请先选择客户',true);return;}
+        fields.delete('ids[]');
+        for(const [id,name] of selected){fields.append('ids[]',id);fields.set('confirm_names['+id+']',name);}
         const op=fields.get('operation');
         if(op==='delete'){
-          const selected=[...document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]:checked')];
-          if(selected.length!==ids.length||selected.some(el=>!el.dataset.customerName||!ids.includes(el.value)))
-            throw new Error('客户选择已变更，请重新选择');
-          const names=selected.map(el=>el.dataset.customerName);
+          const names=selected.map(([,name])=>name);
           const typed=await confirmCustomerRemoval({names,expected:'删除'});
           if(typed===null || !form.isConnected)return;
-          if(selected.some((el,i)=>!el.isConnected||!el.checked||el.dataset.customerName!==names[i]))throw new Error('客户选择已变更，请重新选择');
+          if(selectedAccounts.size!==selected.length||selected.some(([id,name])=>selectedAccounts.get(id)!==name))throw new Error('客户选择已变更，请重新选择');
           fields.set('confirm_delete',typed);
-          selected.forEach(el=>fields.set('confirm_names['+el.value+']',el.dataset.customerName));
         }else{
           const label=op==='move'?'移至 '+(form.elements.group_id.selectedOptions[0]?.textContent||'未分组'):op==='enable'?'启用':'停用并撤销会话';
           if(!confirm('确认对所选 '+ids.length+' 位客户执行：'+label+'？'))return;
@@ -487,6 +492,7 @@
         await continueBulkJob(result.job_id);
         return;
       }
+      if(action==='account_bulk')selectedAccounts.clear();
       toast(result.message || '保存成功',!!result.file_cleanup_pending);
       // Reveal one-time credentials before refreshing page content. If the refresh
       // fails after the server committed the password reset, the secret must not be lost.
@@ -917,17 +923,22 @@
   function syncAccountSelection() {
     const form=$('#customer-bulk-form');if(!form)return;
     const rows=[...document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]')];
-    const count=rows.filter(el=>el.checked).length;
+    for(const el of rows){
+      if(selectedAccounts.has(el.value)&&selectedAccounts.get(el.value)!==el.dataset.customerName)selectedAccounts.delete(el.value);
+      el.checked=selectedAccounts.get(el.value)===el.dataset.customerName;
+    }
+    const visible=rows.filter(el=>el.checked).length;
+    const count=selectedAccounts.size;
     const all=$('[data-account-select-all]');
-    if(all){all.checked=rows.length>0&&count===rows.length;all.indeterminate=count>0&&count<rows.length;all.disabled=rows.length===0;}
+    if(all){all.checked=rows.length>0&&visible===rows.length;all.indeterminate=visible>0&&visible<rows.length;all.disabled=rows.length===0;}
     const output=$('[data-account-selection-count]',form);
-    if(output)output.textContent='已选 '+count+' 位';
+    if(output)output.textContent='已选 '+count+' 位'+(count>visible?'（其他页 '+(count-visible)+' 位）':'');
     const clear=$('[data-account-clear]',form);
     if(clear){clear.hidden=count===0;clear.disabled=submittingForms.has(form);}
     const submit=$('button[type="submit"]',form);
     if(submit){
       const deleting=form.elements.operation.value==='delete';
-      submit.disabled=count===0||submittingForms.has(form);
+      submit.disabled=count===0||accountPageLoading||submittingForms.has(form);
       submit.textContent=deleting?'删除所选':'执行';
       submit.classList.toggle('danger-action',deleting);
     }
@@ -939,9 +950,47 @@
     if(!clear||clear.disabled)return;
     const form=clear.closest('form');
     if(!form||submittingForms.has(form))return;
-    document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]').forEach(el=>{el.checked=false;});
+    selectedAccounts.clear();
     syncAccountSelection();
   });
+  // Intercept only customer pagination when selection must survive. The server
+  // still renders the actual page, preserving its filter and permission checks.
+  document.addEventListener('click',async event=>{
+    const link=event.target.closest('nav[aria-label="客户列表分页"] a[href]');
+    if(!link||!selectedAccounts.size||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    const list=$('#customer-list'),form=$('#customer-bulk-form');
+    if(!list||!form)return;
+    event.preventDefault();
+    if(accountPageLoading||submittingForms.has(form))return;
+    accountPageLoading=true;
+    syncAccountSelection();
+    list.setAttribute('aria-busy','true');
+    try{
+      const response=await fetch(link.href,{credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)throw new Error('客户列表加载失败');
+      const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+      const next=$('#customer-list',doc),nextForm=$('#customer-bulk-form',doc);
+      if(!next||!nextForm||response.redirected)throw new Error('客户列表已变化，请刷新页面');
+      if(!list.isConnected||submittingForms.has(form))return;
+      nextForm.elements.operation.value=form.elements.operation.value;
+      nextForm.elements.group_id.value=form.elements.group_id.value;
+      history.pushState(null,'',link.href);
+      accountPagingUsed=true;
+      list.replaceWith(next);
+      syncAccountSelection();
+      next.querySelector('h2')?.scrollIntoView({block:'nearest'});
+    }catch(error){toast(error.message,true);}
+    finally{accountPageLoading=false;list.removeAttribute('aria-busy');syncAccountSelection();}
+  });
+  window.addEventListener('popstate',()=>{if(accountPagingUsed)location.reload();});
+  window.addEventListener('pageshow',event=>{if(event.persisted){selectedAccounts.clear();syncAccountSelection();}});
+  function setAccountSelected(el,checked){
+    if(!checked){selectedAccounts.delete(el.value);return true;}
+    if(!el.dataset.customerName)return false;
+    if(!selectedAccounts.has(el.value)&&selectedAccounts.size>=accountSelectionLimit)return false;
+    selectedAccounts.set(el.value,el.dataset.customerName);
+    return true;
+  }
   // Draft filter changes never trigger a request until the user clicks 查询.
   function onFilterDraft(event){
     const form=event.target.closest?.('form[data-preserve-customer-filters]');
@@ -952,11 +1001,14 @@
   // Keep bulk controls aligned with actual row selection; preserve group bulk behavior.
   document.addEventListener('change',event=>{
     if(event.target.matches('[data-account-select-all]')){
-      document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]').forEach(el=>{el.checked=event.target.checked;});
+      let limited=false;
+      document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]').forEach(el=>{if(!setAccountSelected(el,event.target.checked))limited=true;});
+      if(limited)toast('每次最多选择 100 位客户',true);
       syncAccountSelection();
       return;
     }
     if(event.target.matches('input[form="customer-bulk-form"][name="ids[]"],#customer-bulk-form select[name="operation"]')){
+      if(event.target.matches('input[type="checkbox"]')&&!setAccountSelected(event.target,event.target.checked))toast('每次最多选择 100 位客户',true);
       syncAccountSelection();
       return;
     }
