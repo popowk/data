@@ -623,9 +623,9 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <div class="page-title"><div><h1>历史操作包</h1></div></div>
 <?php release_package_overview(); ?>
 <?php elseif($view==='update'): ?>
-<div class="page-title"><div><h1>系统维护</h1></div><nav class="section-links" aria-label="系统维护导航"><?php if($adminRole==='owner'): ?><a href="#github-maintenance">发布资源</a><?php endif ?><a href="?view=performance">接口性能</a><a href="?view=audit">操作记录</a><?php if($adminRole==='owner'): ?><a href="#maintenance-backup">备份密钥</a><?php endif ?></nav></div>
+<div class="page-title"><div><h1>系统维护</h1></div><nav class="section-links" aria-label="系统维护导航"><?php if($adminRole==='owner'): ?><a href="#github-maintenance">发布资源</a><?php endif ?><a href="#maintenance-history">历史清理</a><a href="?view=performance">接口性能</a><a href="?view=audit">操作记录</a><?php if($adminRole==='owner'): ?><a href="#maintenance-backup">备份密钥</a><?php endif ?></nav></div>
 <div class="card update-card" id="maintenance-update">
-<div class="card-head"><h2>当前版本 v<?=h(app_version())?></h2><div class="maintenance-actions"><button class="btn primary" data-action="check-update">检查更新</button><button class="btn" data-action="diagnose-update">运行环境自检</button><?php if($adminRole==='owner'): ?><button class="btn" id="apply-update" data-action="apply-update" disabled hidden>安装更新</button><?php endif ?></div></div>
+<div class="card-head"><h2>程序更新 <span class="version-label">v<?=h(app_version())?></span></h2><div class="maintenance-actions"><button class="btn primary" data-action="check-update">检查更新</button><button class="btn" data-action="diagnose-update" aria-label="运行环境自检">环境自检</button><?php if($adminRole==='owner'): ?><button class="btn" id="apply-update" data-action="apply-update" disabled hidden>安装更新</button><?php endif ?></div></div>
 <p id="update-status" class="update-status" role="status" aria-live="polite">尚未检查</p><div id="update-diagnostics" class="update-status" role="status" aria-live="polite"></div></div>
 <?php
 $signingModuleReady=is_file(__DIR__.'/app/signing_admin.php');
@@ -677,9 +677,9 @@ $archiveRows=sql('SELECT user_id,username,deleted_at FROM phonehub_deleted_custo
 $archiveLink=static fn($page)=>'index.php?'.http_build_query(['view'=>'account_history','q'=>$archiveQ,'page'=>$page]);
 ?>
 <div class="page-title"><div><h1>已删除客户</h1></div><a class="btn" href="?view=accounts">返回客户列表</a></div>
-<div class="card"><form class="inline-form admin-search-form" method="get" aria-label="搜索已删除客户"><input type="hidden" name="view" value="account_history"><input aria-label="原客户账号" name="q" value="<?=h($archiveQ)?>" placeholder="搜索原客户账号"><button class="btn">查询</button></form>
+<div class="card"><div class="card-head"><h2>删除档案</h2><span class="table-timezone">北京时间</span><span class="count">共 <?=$archiveTotal?> 位</span></div><form class="inline-form admin-search-form compact-search" method="get" aria-label="搜索已删除客户"><input type="hidden" name="view" value="account_history"><input aria-label="原客户账号" name="q" value="<?=h($archiveQ)?>" placeholder="搜索原客户账号"><button class="btn primary">查询</button><?php if($archiveQ!==''): ?><a class="btn" href="?view=account_history">重置</a><?php endif ?></form>
 <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="deleted-customers"><table><thead><tr><th>原账号</th><th>删除时间</th><th>历史记录</th></tr></thead><tbody>
-<?php foreach($archiveRows as $row): ?><tr><td><?=h($row['username'])?> #<?=(int)$row['user_id']?></td><td><?=h(utc_to_cn($row['deleted_at']))?></td><td><a class="small-link" href="?view=account_history&amp;user_id=<?=(int)$row['user_id']?>">授权明细</a> · <a class="small-link" href="?view=client_logs&amp;user_id=<?=(int)$row['user_id']?>">运行日志</a></td></tr><?php endforeach ?>
+<?php foreach($archiveRows as $row): ?><tr><td><?=h($row['username'])?> #<?=(int)$row['user_id']?></td><td><?=h(utc_to_cn($row['deleted_at']))?></td><td><div class="row-actions"><a class="small-link" href="?view=account_history&amp;user_id=<?=(int)$row['user_id']?>">授权明细</a><a class="small-link" href="?view=client_logs&amp;user_id=<?=(int)$row['user_id']?>">运行日志</a></div></td></tr><?php endforeach ?>
 <?php if(!$archiveRows): ?><tr><td colspan="3">暂无删除档案</td></tr><?php endif ?></tbody></table></div>
 <?php phonehub_admin_pagination($archivePage,$archivePages,$archiveLink,'已删除客户分页',edges:true,caption:"$archivePage / $archivePages"); ?></div>
 <?php elseif($view==='account_history'):
@@ -774,14 +774,14 @@ $auditPageLink=static fn(int $id):string=>'index.php?'.http_build_query([
 ?>
 <div class="page-title"><div><h1>操作记录</h1></div><?php if($before>0): ?><a class="btn" href="<?=h($auditPageLink(0))?>">返回最新记录</a><?php endif ?></div>
 <div class="card">
-<form class="device-search-form admin-search-form" method="get" action="index.php"><input type="hidden" name="view" value="audit">
-<label for="admin-audit-q">客户账号、操作名称或目标摘要</label>
-<input id="admin-audit-q" name="audit_q" maxlength="80" value="<?=h($auditQ)?>" placeholder="请输入关键词">
-<button type="submit" class="btn">查询审计记录</button>
+<div class="card-head"><h2>审计列表</h2><span class="table-timezone">北京时间</span><span class="count">每页最多 50 条</span></div>
+<form class="inline-form admin-search-form compact-search" method="get" action="index.php"><input type="hidden" name="view" value="audit">
+<input id="admin-audit-q" aria-label="客户账号、操作名称或目标摘要" name="audit_q" maxlength="80" value="<?=h($auditQ)?>" placeholder="搜索账号、操作或目标">
+<button type="submit" class="btn primary" aria-label="查询审计记录">查询</button>
 <?php if($auditQ!==''): ?><a class="btn" href="?view=audit">清除筛选</a><?php endif ?>
 </form>
-<p class="footnote">旧记录可能只有概要，无法还原字段差异。</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>时间（北京时间）</th><th>管理员</th><th>操作</th><th>目标</th><th>IP</th></tr></thead><tbody><?php foreach($audits as $a): ?><tr><td><?=h(utc_to_cn($a['created_at']))?></td><td><?=h($a['username'])?></td><td><?=h($a['action'])?></td><td><?=h($a['target'])?></td><td><?=h($a['ip'])?></td></tr><?php endforeach ?></tbody></table></div><?php if($hasOlder && $nextBefore>0): ?><div class="editor-actions"><a class="btn" href="<?=h($auditPageLink($nextBefore))?>">更早记录</a></div><?php endif ?></div>
+<details class="help-details" data-refresh-key="audit-help"><summary>记录说明</summary><p>旧记录可能只有概要，无法还原字段差异。</p></details>
+<div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th aria-label="时间（北京时间）" title="时间（北京时间）">时间</th><th>管理员</th><th>操作</th><th>目标</th><th>IP</th></tr></thead><tbody><?php foreach($audits as $a): ?><tr><td><?=h(utc_to_cn($a['created_at']))?></td><td><?=h($a['username'])?></td><td><?=h($a['action'])?></td><td class="table-wrap-cell"><?=h($a['target'])?></td><td><?=h($a['ip'])?></td></tr><?php endforeach ?><?php if(!$audits): ?><tr><td colspan="5" class="empty-result">没有符合条件的操作记录</td></tr><?php endif ?></tbody></table></div><?php if($hasOlder && $nextBefore>0): ?><div class="editor-actions"><a class="btn" href="<?=h($auditPageLink($nextBefore))?>">更早记录</a></div><?php endif ?></div>
 <?php elseif ($view==='releases'): require __DIR__.'/app/release_admin.php'; release_admin_view(); ?>
 <?php elseif (in_array($view,['admins','devices','client_logs','cloud_features','performance','communications'],true)): require __DIR__.'/app/features.php'; feature_view($view); ?>
 <?php endif ?>
