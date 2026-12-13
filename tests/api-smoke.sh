@@ -1764,13 +1764,23 @@ loginCombined=$(login_offer ",\"login_core_channel\":\"beta\",\"client_version\"
 TEST_LOGIN="$loginCombined" PHONE_ID="$PHONE" BETA_ID="$betaId" php -r '
 require "app/core.php";require "app/releases.php";
 $j=json_decode(getenv("TEST_LOGIN"),true);$o=$j["login_core"]??[];$r=$o["release"]??[];$b=$j["login_bootstrap"]??[];
-if(!$j["ok"]||!($o["ok"]??false)||$o["latest_version"]!=="0.8.0"||(int)$r["id"]!==(int)getenv("BETA_ID")||$r["channel"]!=="beta"||count($r)!==9||isset($r["public_key"]))exit(1);
+$keys=array_keys($r);sort($keys);$expected=["id","platform","channel","version","min_client","manifest","signature","sha256","size_bytes","filename"];sort($expected);
+if(!$j["ok"]||!($o["ok"]??false)||$o["latest_version"]!=="0.8.0"||(int)$r["id"]!==(int)getenv("BETA_ID")||$r["channel"]!=="beta"||$keys!==$expected){fwrite(STDERR,"Login core offer contract mismatch\n");exit(1);}
 if(!sodium_crypto_sign_verify_detached(base64_decode($r["signature"],true),base64_decode($r["manifest"],true),base64_decode(release_public_key(),true)))exit(2);
 if(empty($b["plan_name"])||!isset($b["computer"]["device_limit"],$b["mobile"]["mobile_limit"],$b["features"],$b["batch"]["ai"]))exit(3);
 $p=$b["batch"]["phones"][0]??[];if(($p["phone_id"]??null)!==getenv("PHONE_ID")||empty($p["bound"]))exit(4);
 $pk=array_column($b["batch"]["packages"],null,"package_id");if(empty($pk["douyin"]["download_allowed"])||!$pk["douyin"]["update_available"])exit(5);
 if(sql("SELECT last_seen FROM phonehub_mobile_devices WHERE phone_id=?",[getenv("PHONE_ID")])->fetchColumn()!=="2020-01-01 00:00:00")exit(6);
 '
+TOKEN=$(TEST_LOGIN="$loginCombined" python3 -c 'import os,json;print(json.loads(os.environ["TEST_LOGIN"])["token"])')
+freshLicense=$(api license_status "{\"device_id\":\"$DEVICE\"}")
+TEST_LOGIN="$loginCombined" TEST_RESPONSE="$freshLicense" python3 -c 'import os,json;b=json.loads(os.environ["TEST_LOGIN"])["login_bootstrap"];f=json.loads(os.environ["TEST_RESPONSE"]);assert f["ok"];assert all(b[k]==f[k] for k in ("plan_name","license_until","computer","mobile","entitlements","features","session_expires_at"))'
+# A login offer does not replace authenticated release download checks.
+wrongDevice=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$BASE""update_download" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" --data "{\"device_id\":\"$(printf 'f%.0s' {1..64})\",\"release_id\":$betaId}")
+test "$wrongDevice" = 403
+curl -fsS -X POST "$BASE""update_download" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" --data "{\"device_id\":\"$DEVICE\",\"release_id\":$betaId}" -o /tmp/phonehub-ci-login-beta.zip
+test "$(sha256sum /tmp/phonehub-ci-login-beta.zip | cut -d ' ' -f1)" = "$betaHash"
+rm -f /tmp/phonehub-ci-login-beta.zip
 loginStable=$(login_offer ',"login_core_channel":"stable","login_bootstrap":true')
 TEST_LOGIN="$loginStable" python3 -c 'import os,json;j=json.loads(os.environ["TEST_LOGIN"]);assert j["ok"] and j["login_core"]["release"]["channel"]=="stable" and all(not p["download_allowed"] for p in j["login_bootstrap"]["batch"]["packages"])'
 # An oversized signed beta manifest must omit the core offer (fallback).
