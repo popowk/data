@@ -55,8 +55,20 @@ function phonehub_bulk_snapshot(array $ids,array $snapshots,array $targets): str
         JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
 }
 function phonehub_bulk_impact(array $ids,array $before,array $targets): array {
-    $sessionCounts=[];
-    foreach(array_chunk($ids,200) as $chunk) {
+    // Only customers whose access may actually be restricted need session counts.
+    $sessionCounts=[];$risk=[];$utcNow=gmdate('Y-m-d H:i:s');
+    foreach($ids as $id){
+        $id=(int)$id;$state=$before[$id]??[];
+        if(!$state)throw new RuntimeException('预览期间客户授权数据不完整，请刷新重试');
+        $force=(array_key_exists('enabled',$targets)&&(int)$targets['enabled']===0&&$state['enabled']!==$targets['enabled'])||
+            (array_key_exists('license_until',$targets)&&$targets['license_until']!==null&&
+             (string)$targets['license_until']<=$utcNow&&
+             ($state['license_until']===null||(string)$state['license_until']>$utcNow))||
+            (array_key_exists('entitlements',$targets)&&array_diff((array)$state['entitlements'],(array)$targets['entitlements']));
+        $quota=array_key_exists('device_limit',$targets)&&(int)$targets['device_limit']<(int)$state['device_limit'];
+        if($force||$quota)$risk[$id]=$force?'force':'quota';
+    }
+    foreach(array_chunk(array_keys($risk),200) as $chunk) {
         if(!$chunk) continue;
         $slots=implode(',',array_fill(0,count($chunk),'?'));
         $rows=sql('SELECT user_id,COUNT(*) AS sessions,COUNT(DISTINCT device_id) AS computers
@@ -65,7 +77,7 @@ function phonehub_bulk_impact(array $ids,array $before,array $targets): array {
         foreach($rows as $row) $sessionCounts[(int)$row['user_id']]=[
             'sessions'=>(int)$row['sessions'],'computers'=>(int)$row['computers']];
     }
-    $counts=[];$changed=0;$revokeIds=[];$revokeSessions=0;$examples=[];$utcNow=gmdate('Y-m-d H:i:s');
+    $counts=[];$changed=0;$revokeIds=[];$revokeSessions=0;$examples=[];
     foreach($ids as $id) {
         $id=(int)$id;$state=$before[$id]??[];
         if(!$state) throw new RuntimeException('预览期间客户授权数据不完整，请刷新重试');
@@ -80,16 +92,8 @@ function phonehub_bulk_impact(array $ids,array $before,array $targets): array {
         if(!$diff) continue;
         $changed++;
         $usage=$sessionCounts[$id]??['sessions'=>0,'computers'=>0];
-        $revoke=false;
-        if(in_array('enabled',$diff,true) && (int)$targets['enabled']===0)$revoke=true;
-        if(in_array('device_limit',$diff,true) &&
-           (int)$targets['device_limit']<(int)$state['device_limit'] &&
-           $usage['computers']>(int)$targets['device_limit']) $revoke=true;
-        if(in_array('license_until',$diff,true) && $targets['license_until']!==null &&
-           (string)$targets['license_until']<=$utcNow &&
-           ($state['license_until']===null || (string)$state['license_until']>$utcNow))$revoke=true;
-        if(in_array('entitlements',$diff,true) &&
-           array_diff((array)$state['entitlements'],(array)$targets['entitlements']))$revoke=true;
+        $revoke=($risk[$id]??'')==='force'||
+            (($risk[$id]??'')==='quota'&&$usage['computers']>(int)$targets['device_limit']);
         if($revoke && $usage['sessions']>0) {
             $revokeIds[]=$id;$revokeSessions+=$usage['sessions'];
         }
@@ -188,6 +192,36 @@ function phonehub_bulk_job_start(int $group,array $targets,string $preview): arr
         throw $e;
     }
 }
+/** Apply validated changes to an explicitly locked group membership snapshot. */
+function phonehub_apply_group_authorization(int $group,array $ids,array $before,array $targets,array $impact): void {
+    if(!db()->inTransaction())throw new RuntimeException('批量授权必须在事务内执行');
+    if(!$ids)return;
+    $set=[];$values=[];
+    foreach($targets as $key=>$value){
+        $column=match($key){
+            'device_limit'=>'u.device_limit','mobile_limit'=>'m.mobile_limit',
+            'enabled'=>'u.enabled','license_until'=>'u.license_until',
+            'entitlements'=>'u.entitlements',
+            default=>throw new RuntimeException('批量任务包含未授权字段')
+        };
+        $set[]=$column.'=?';
+        $values[]=$key==='entitlements'?json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):$value;
+    }
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    sql('UPDATE phonehub_users u INNER JOIN phonehub_user_meta m ON m.user_id=u.id
+        SET '.implode(',',$set).' WHERE m.group_id=? AND u.id IN ('.$slots.')',
+        array_merge($values,[$group],$ids));
+    if($impact['revoke_ids']){
+        $revokeSlots=implode(',',array_fill(0,count($impact['revoke_ids']),'?'));
+        sql('DELETE FROM phonehub_sessions WHERE user_id IN ('.$revokeSlots.')',$impact['revoke_ids']);
+    }
+    $after=phonehub_account_history_snapshots($ids);
+    if(count($after)!==count($ids))throw new RuntimeException('批量授权更新后客户状态不完整');
+    foreach($ids as $userId){
+        $userId=(int)$userId;
+        phonehub_account_history_record($userId,'group_bulk',$before[$userId],$after[$userId]);
+    }
+}
 function phonehub_bulk_job_step(int $id): array {
     require_global_admin();
     if($id<1)throw new RuntimeException('批量任务 ID 无效');
@@ -239,29 +273,12 @@ function phonehub_bulk_job_step(int $id): array {
             ['device_limit','mobile_limit','enabled','license_until','entitlements']))
             throw new RuntimeException('批量任务目标配置异常');
         $impact=phonehub_bulk_impact($okIds,$goodStates,$targets);
-        $set=[];$values=[];
-        foreach($targets as $key=>$value) {
-            $column=match($key) {
-                'device_limit'=>'u.device_limit','mobile_limit'=>'m.mobile_limit',
-                'enabled'=>'u.enabled','license_until'=>'u.license_until',
-                'entitlements'=>'u.entitlements',
-                default=>throw new RuntimeException('批量任务包含未授权字段')
-            };
-            $set[]=$column.'=?';
-            $values[]=$key==='entitlements'
-                ?json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):$value;
-        }
-        $revokeLookup=array_fill_keys($impact['revoke_ids'],true);
-        foreach($okIds as $userId) {
-            sql('UPDATE phonehub_users u INNER JOIN phonehub_user_meta m ON m.user_id=u.id
-                SET '.implode(',',$set).' WHERE u.id=? AND m.group_id=?',
-                array_merge($values,[$userId,(int)$job['group_id']]));
-            if(isset($revokeLookup[$userId]))
-                sql('DELETE FROM phonehub_sessions WHERE user_id=?',[$userId]);
-            $after=phonehub_account_history_snapshots([$userId])[$userId]??[];
-            phonehub_account_history_record($userId,'group_bulk',$goodStates[$userId],$after);
-            sql("UPDATE phonehub_bulk_job_items SET state='done' WHERE job_id=? AND user_id=?",
-                [$id,$userId]);
+        phonehub_apply_group_authorization((int)$job['group_id'],$okIds,$goodStates,$targets,$impact);
+        if($okIds){
+            $okSlots=implode(',',array_fill(0,count($okIds),'?'));
+            $done=sql("UPDATE phonehub_bulk_job_items SET state='done' WHERE job_id=? AND state='pending' AND user_id IN ($okSlots)",
+                array_merge([$id],$okIds))->rowCount();
+            if($done!==count($okIds))throw new RuntimeException('批量任务状态已变化');
         }
         $processed=count($okIds);
         $doneTotal=(int)$job['processed_count']+$processed+(int)$job['conflict_count']+$conflicts;
@@ -558,7 +575,49 @@ function phonehub_handled_feedback_cleanup(string $action,int $days,int $created
     } catch(Throwable $e) {if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     json_response(['ok'=>true,'removed'=>$removed,'remaining'=>max(0,$count-$removed),'message'=>'已清理 '.$removed.' 条已处理反馈']);
 }
-/** Read-only summary of the existing persisted tasks; never starts work or contacts GitHub. */
+/** Shared task history and controls on group management and system maintenance. */
+function phonehub_bulk_job_history_view(): void {
+    require_global_admin();
+        $jobSql="SELECT j.id,j.group_id,j.actor_name,j.status,j.total_count,
+            j.processed_count,j.changed_count,j.conflict_count,j.revoked_sessions,
+            j.last_error,j.created_at,g.name AS group_name
+            FROM phonehub_bulk_jobs j LEFT JOIN phonehub_groups g ON g.id=j.group_id";
+        $jobParams=[];
+        if(admin_role()!=='owner') {
+            $jobSql.=" WHERE j.actor_id=?";
+            $jobParams[] = admin_id();
+        }
+        $jobs=sql($jobSql." ORDER BY (j.status IN ('pending','running')) DESC,j.id DESC LIMIT 12",$jobParams)->fetchAll();
+        $jobStates=['pending'=>'等待执行','running'=>'进行中（可恢复）',
+            'completed'=>'全部完成','partial'=>'完成（存在冲突）','cancelled'=>'已取消'];
+        ?>
+        <section class="card" id="bulk-job-history">
+          <div class="card-head"><h2>分批任务</h2><span class="count">待处理优先 · 最多 12 条</span></div>
+          <p class="footnote">每批处理最多 40 位客户；暂停保留已完成进度，取消不回滚。</p>
+          <details class="help-details" data-refresh-key="bulk-recovery-help"><summary>恢复与冲突规则</summary><p>同一分组只能运行一个任务；冲突客户会跳过，需重新预览。已完成批次不会重复执行，也不会因取消而自动回滚。</p></details>
+          <div class="inline-form"><p id="bulk-job-live" class="muted" role="status" aria-live="polite"></p><button type="button" class="btn" data-action="bulk-job-pause" hidden>暂停执行</button></div>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>任务 / 分组</th><th>创建人</th><th>处理进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
+          <?php foreach($jobs as $job):
+            $finished=(int)$job['processed_count']+(int)$job['conflict_count'];
+            $active=in_array($job['status'],['pending','running'],true); ?>
+            <tr><td>#<?=(int)$job['id']?> · <?=h($job['group_name']??('已删除分组 #'.$job['group_id']))?>
+              <small class="muted"><?=h(utc_to_cn($job['created_at']))?></small></td>
+              <td><?=h($job['actor_name'])?></td>
+              <td><?=$finished?> / <?=(int)$job['total_count']?>（实际变化 <?=(int)$job['changed_count']?>，冲突 <?=(int)$job['conflict_count']?>，撤销会话 <?=(int)$job['revoked_sessions']?>）</td>
+              <td><?=h($jobStates[$job['status']]??$job['status'])?>
+              <?php if($job['last_error']!==''): ?><div class="muted"><?=h($job['last_error'])?></div><?php endif ?></td>
+              <td><?php if($active): ?>
+                <button type="button" class="small-link" data-action="bulk-job-resume" data-job-id="<?=(int)$job['id']?>">继续执行</button>
+                <button type="button" class="small-link" data-action="bulk-job-cancel" data-job-id="<?=(int)$job['id']?>">取消任务</button>
+              <?php elseif($job['status']==='partial'): ?><span class="muted">冲突客户需重新预览</span>
+              <?php else: ?><span class="muted">—</span><?php endif ?></td></tr>
+          <?php endforeach ?>
+          <?php if(!$jobs): ?><tr><td colspan="5">暂无分批任务</td></tr><?php endif ?>
+          </tbody></table></div>
+        </section>
+    <?php
+}
+/** Read-only summary; no background dispatch or network calls. */
 function phonehub_maintenance_task_view(): void {
     require_global_admin();
     $owner=admin_role()==='owner';
@@ -571,7 +630,7 @@ function phonehub_maintenance_task_view(): void {
         'running'=>'结果未核实','remaining'=>'尚有剩余','partial'=>'部分失败','complete'=>'已完成',default=>'暂无记录'
     };
     $rows=[
-        ['批量授权任务',$bulk.' 个待处理','?view=groups#bulk-job-history'],
+        ['批量授权任务',$bulk.' 个待处理','#bulk-job-history'],
         ['发布任务',$releases.' 个待发布','?view=releases#automation-release-tasks'],
         ['本地清理',$localState,'#maintenance-history']
     ];
@@ -599,6 +658,7 @@ function phonehub_maintenance_task_view(): void {
       </tbody></table></div>
     </section>
     <?php
+    phonehub_bulk_job_history_view();
 }
 function history_cleanup_admin_view(): void {
     require_global_admin();
@@ -743,21 +803,20 @@ function feature_action(string $action): never {
         $allowed=['device_limit','mobile_limit','enabled','license_until','entitlements'];
         foreach($allowed as $f) if(isset($_POST['apply_'.$f])) $fields[]=$f;
         if (!$fields) throw new RuntimeException('请至少勾选一项需要批量修改的配置');
-        $set=[];$params=[];$targets=[];
+        $targets=[];
         foreach($fields as $f) {
             if ($f==='device_limit' || $f==='mobile_limit') {
                 $v=filter_var($_POST[$f]??null,FILTER_VALIDATE_INT);
                 if ($v===false || $v<($f==='device_limit'?1:0) || $v>($f==='device_limit'?100:1000))
                     throw new RuntimeException('设备名额无效');
-                $set[]=$f==='device_limit'?'u.device_limit=?':'m.mobile_limit=?';
-                $params[]=$v;$targets[$f]=$v;
+                $targets[$f]=$v;
             } elseif ($f==='enabled') {
                 $v=(string)($_POST['enabled']??'');
                 if (!in_array($v,['0','1'],true)) throw new RuntimeException('账号状态无效');
-                $set[]='u.enabled=?';$params[]=(int)$v;$targets[$f]=(int)$v;
+                $targets[$f]=(int)$v;
             } elseif ($f==='license_until') {
                 $until=input_to_utc(trim((string)($_POST['license_until']??'')));
-                $set[]='u.license_until=?';$params[]=$until;$targets[$f]=$until;
+                $targets[$f]=$until;
             } elseif ($f==='entitlements') {
                 $v=(array)($_POST['entitlements']??[]);
                 if (array_diff($v,['douyin','xiaohongshu','mcp','skill','mcp-codex','mcp-harness'])) throw new RuntimeException('未知平台或扩展授权');
@@ -765,7 +824,7 @@ function feature_action(string $action): never {
                 if (array_intersect($v,['mcp-codex','mcp-harness']) && !in_array('mcp',$v,true))
                     throw new RuntimeException('Codex 与 DeepSeek Harness MCP 必须同时授权上级 MCP 权限');
                 $v=array_values(array_unique($v));sort($v,SORT_STRING);
-                $set[]='u.entitlements=?';$params[]=json_encode($v,JSON_UNESCAPED_UNICODE);$targets[$f]=$v;
+                $targets[$f]=$v;
             }
         }
         $labels=['device_limit'=>'电脑名额','mobile_limit'=>'安卓手机名额',
@@ -816,24 +875,7 @@ function feature_action(string $action): never {
             if (!hash_equals($preview,phonehub_bulk_snapshot($memberIds,$beforeSnapshots,$targets)))
                 throw new RuntimeException('预览后分组成员或授权配置发生变化，未执行修改；请重新预览确认');
             $impact=phonehub_bulk_impact($memberIds,$beforeSnapshots,$targets);
-            $placeholders=implode(',',array_fill(0,count($memberIds),'?'));
-            // Target only the previewed members even if another request joins
-            // the group while this transaction is in progress.
-            $updateParams=array_merge($params,[$group],$memberIds);
-            sql('UPDATE phonehub_users u INNER JOIN phonehub_user_meta m ON m.user_id=u.id
-              SET '.implode(',',$set).' WHERE m.group_id=? AND u.id IN ('.$placeholders.')',$updateParams);
-            // Only invalidate sessions whose authorization was actually
-            // restricted. No-op/increased quota/granted scopes remain online.
-            foreach(array_chunk($impact['revoke_ids'],200) as $chunk) {
-                $revokeSlots=implode(',',array_fill(0,count($chunk),'?'));
-                sql('DELETE FROM phonehub_sessions WHERE user_id IN ('.$revokeSlots.')',$chunk);
-            }
-            $afterSnapshots=phonehub_account_history_snapshots($memberIds);
-            foreach ($memberIds as $memberId) {
-                $memberId=(int)$memberId;
-                phonehub_account_history_record($memberId,'group_bulk',
-                    $beforeSnapshots[$memberId]??[],$afterSnapshots[$memberId]??[]);
-            }
+            phonehub_apply_group_authorization($group,$memberIds,$beforeSnapshots,$targets,$impact);
             audit('group_bulk','group='.$group.' members='.count($memberIds).
                 ' changed='.$impact['changed'].' revoked='.$impact['revoke_users'].
                 ' fields='.implode(',',$fields));
@@ -1006,7 +1048,7 @@ function phonehub_performance_view(): void {
     </div>
     <?php
 }
-function feature_view(string $view): void {
+function feature_view(string $view,?array $groupRows=null): void {
     phonehub_require_view($view);
     if ($view==='performance') { phonehub_performance_view(); return; }
     if ($view==='communications') { phonehub_communications_view(); return; }
@@ -1036,13 +1078,18 @@ function feature_view(string $view): void {
         <form data-ajax="owner_password" class="inline-form"><input name="action" type="hidden" value="owner_password"><input type="password" name="old_password" required aria-label="当前密码" autocomplete="current-password" placeholder="当前密码"><input type="password" name="new_password" required minlength="9" aria-label="新密码（至少9位）" autocomplete="new-password" placeholder="新密码（至少9位）"><button class="btn primary">修改密码</button></form></div><?php endif; ?>
         <?php
     } elseif ($view==='group_bulk') {
-        $groups=sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=g.id) AS cnt FROM phonehub_groups g ORDER BY name')->fetchAll();
+        // Reuse the group list already loaded by the page.
+        $groups=$groupRows===null?sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=g.id) AS users FROM phonehub_groups g ORDER BY name')->fetchAll():$groupRows;
+        usort($groups,static fn($a,$b)=>strcmp($a['name'],$b['name']));
+        $selectedGroup=filter_var($_GET['bulk_group']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $selectedMembers=null;
+        foreach($groups as $g)if((int)$g['id']===$selectedGroup)$selectedMembers=(int)$g['users'];
         ?>
         <div class="page-title" id="group-bulk"><div><h2>批量授权</h2></div><a class="btn" href="#group-list">返回分组列表</a></div>
         <form id="group-bulk-form" data-ajax="group_bulk">
         <input name="action" type="hidden" value="group_bulk">
         <section class="card bulk-target-card">
-          <div class="field"><label for="bulk-group">目标客户分组</label><select id="bulk-group" name="group_id" required><option value="">请选择客户分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>" data-members="<?=(int)$g['cnt']?>"><?=h($g['name'])?>（<?=(int)$g['cnt']?> 位客户）</option><?php endforeach ?></select><div class="bulk-group-meta"><span id="bulk-member-count">尚未选择分组</span></div></div>
+          <div class="field"><label for="bulk-group">目标客户分组</label><select id="bulk-group" name="group_id" required><option value="">请选择客户分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>" data-members="<?=(int)$g['users']?>" <?=((int)$g['id']===$selectedGroup)?'selected':''?>><?=h($g['name'])?>（<?=(int)$g['users']?> 位客户）</option><?php endforeach ?></select><div class="bulk-group-meta"><span id="bulk-member-count"><?=$selectedMembers===null?'尚未选择分组':$selectedMembers.' 位客户将受到影响'?></span></div></div>
         </section>
         <div class="bulk-section-title"><h2>修改字段</h2><span class="bulk-tip">未勾选 = 保持原值</span></div>
         <div class="bulk-grid">
@@ -1073,44 +1120,7 @@ function feature_view(string $view): void {
         <div class="bulk-submit"><div><strong id="bulk-summary">尚未选择修改项</strong><small>确认前预览差异；成员或原授权值变化时须重新预览</small></div><button class="btn primary" type="submit" data-confirm-submit="此操作将批量修改所选分组的指定授权字段，确认继续？">预览批量修改</button></div>
         </form>
         <?php
-        $jobSql="SELECT j.id,j.group_id,j.actor_name,j.status,j.total_count,
-            j.processed_count,j.changed_count,j.conflict_count,j.revoked_sessions,
-            j.last_error,j.created_at,g.name AS group_name
-            FROM phonehub_bulk_jobs j LEFT JOIN phonehub_groups g ON g.id=j.group_id";
-        $jobParams=[];
-        if(admin_role()!=='owner') {
-            $jobSql.=" WHERE j.actor_id=?";
-            $jobParams[] = admin_id();
-        }
-        $jobs=sql($jobSql." ORDER BY j.id DESC LIMIT 12",$jobParams)->fetchAll();
-        $jobStates=['pending'=>'等待执行','running'=>'进行中（可恢复）',
-            'completed'=>'全部完成','partial'=>'完成（存在冲突）','cancelled'=>'已取消'];
-        ?>
-        <section class="card" id="bulk-job-history">
-          <div class="card-head"><h2>分批任务</h2><span class="count">最近 12 条</span></div>
-          <p class="footnote">超过 100 人分批处理，可暂停继续；取消不撤销已完成修改。</p>
-          <details class="help-details" data-refresh-key="bulk-recovery-help"><summary>恢复与冲突规则</summary><p>同一分组只能运行一个任务；冲突客户会跳过，需重新预览。已完成批次不会重复执行，也不会因取消而自动回滚。</p></details>
-          <p id="bulk-job-live" class="muted" role="status" aria-live="polite"></p>
-          <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>任务 / 分组</th><th>创建人</th><th>处理进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
-          <?php foreach($jobs as $job):
-            $finished=(int)$job['processed_count']+(int)$job['conflict_count'];
-            $active=in_array($job['status'],['pending','running'],true); ?>
-            <tr><td>#<?=(int)$job['id']?> · <?=h($job['group_name']??('已删除分组 #'.$job['group_id']))?>
-              <small class="muted"><?=h(utc_to_cn($job['created_at']))?></small></td>
-              <td><?=h($job['actor_name'])?></td>
-              <td><?=$finished?> / <?=(int)$job['total_count']?>（实际变化 <?=(int)$job['changed_count']?>，冲突 <?=(int)$job['conflict_count']?>，撤销会话 <?=(int)$job['revoked_sessions']?>）</td>
-              <td><?=h($jobStates[$job['status']]??$job['status'])?>
-              <?php if($job['last_error']!==''): ?><div class="muted"><?=h($job['last_error'])?></div><?php endif ?></td>
-              <td><?php if($active): ?>
-                <button type="button" class="small-link" data-action="bulk-job-resume" data-job-id="<?=(int)$job['id']?>">继续执行</button>
-                <button type="button" class="small-link" data-action="bulk-job-cancel" data-job-id="<?=(int)$job['id']?>">取消任务</button>
-              <?php elseif($job['status']==='partial'): ?><span class="muted">冲突客户需重新预览</span>
-              <?php else: ?><span class="muted">—</span><?php endif ?></td></tr>
-          <?php endforeach ?>
-          <?php if(!$jobs): ?><tr><td colspan="5">暂无分批任务</td></tr><?php endif ?>
-          </tbody></table></div>
-        </section>
-    <?php
+        phonehub_bulk_job_history_view();
     } elseif ($view==='devices') {
         if (!function_exists('device_admin_view')) {
             ?><div class="card"><h2>设备管理模块尚未补齐</h2>
