@@ -558,7 +558,6 @@ function phonehub_handled_feedback_cleanup(string $action,int $days,int $created
     } catch(Throwable $e) {if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     json_response(['ok'=>true,'removed'=>$removed,'remaining'=>max(0,$count-$removed),'message'=>'已清理 '.$removed.' 条已处理反馈']);
 }
-/** Read-only summary of the existing persisted tasks; never starts work or contacts GitHub. */
 /** Shared task history and controls on group management and system maintenance. */
 function phonehub_bulk_job_history_view(): void {
     require_global_admin();
@@ -571,7 +570,7 @@ function phonehub_bulk_job_history_view(): void {
             $jobSql.=" WHERE j.actor_id=?";
             $jobParams[] = admin_id();
         }
-        $jobs=sql($jobSql." ORDER BY (j.status IN (\'pending\',\'running\')) DESC,j.id DESC LIMIT 12",$jobParams)->fetchAll();
+        $jobs=sql($jobSql." ORDER BY (j.status IN ('pending','running')) DESC,j.id DESC LIMIT 12",$jobParams)->fetchAll();
         $jobStates=['pending'=>'等待执行','running'=>'进行中（可恢复）',
             'completed'=>'全部完成','partial'=>'完成（存在冲突）','cancelled'=>'已取消'];
         ?>
@@ -601,6 +600,7 @@ function phonehub_bulk_job_history_view(): void {
         </section>
     <?php
 }
+/** Read-only summary; no background dispatch or network calls. */
 function phonehub_maintenance_task_view(): void {
     require_global_admin();
     $owner=admin_role()==='owner';
