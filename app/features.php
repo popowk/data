@@ -188,6 +188,36 @@ function phonehub_bulk_job_start(int $group,array $targets,string $preview): arr
         throw $e;
     }
 }
+/** Apply validated changes to an explicitly locked group membership snapshot. */
+function phonehub_apply_group_authorization(int $group,array $ids,array $before,array $targets,array $impact): void {
+    if(!db()->inTransaction())throw new RuntimeException('批量授权必须在事务内执行');
+    if(!$ids)return;
+    $set=[];$values=[];
+    foreach($targets as $key=>$value){
+        $column=match($key){
+            'device_limit'=>'u.device_limit','mobile_limit'=>'m.mobile_limit',
+            'enabled'=>'u.enabled','license_until'=>'u.license_until',
+            'entitlements'=>'u.entitlements',
+            default=>throw new RuntimeException('批量任务包含未授权字段')
+        };
+        $set[]=$column.'=?';
+        $values[]=$key==='entitlements'?json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):$value;
+    }
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    sql('UPDATE phonehub_users u INNER JOIN phonehub_user_meta m ON m.user_id=u.id
+        SET '.implode(',',$set).' WHERE m.group_id=? AND u.id IN ('.$slots.')',
+        array_merge($values,[$group],$ids));
+    if($impact['revoke_ids']){
+        $revokeSlots=implode(',',array_fill(0,count($impact['revoke_ids']),'?'));
+        sql('DELETE FROM phonehub_sessions WHERE user_id IN ('.$revokeSlots.')',$impact['revoke_ids']);
+    }
+    $after=phonehub_account_history_snapshots($ids);
+    if(count($after)!==count($ids))throw new RuntimeException('批量授权更新后客户状态不完整');
+    foreach($ids as $userId){
+        $userId=(int)$userId;
+        phonehub_account_history_record($userId,'group_bulk',$before[$userId],$after[$userId]);
+    }
+}
 function phonehub_bulk_job_step(int $id): array {
     require_global_admin();
     if($id<1)throw new RuntimeException('批量任务 ID 无效');
@@ -239,33 +269,9 @@ function phonehub_bulk_job_step(int $id): array {
             ['device_limit','mobile_limit','enabled','license_until','entitlements']))
             throw new RuntimeException('批量任务目标配置异常');
         $impact=phonehub_bulk_impact($okIds,$goodStates,$targets);
-        $set=[];$values=[];
-        foreach($targets as $key=>$value) {
-            $column=match($key) {
-                'device_limit'=>'u.device_limit','mobile_limit'=>'m.mobile_limit',
-                'enabled'=>'u.enabled','license_until'=>'u.license_until',
-                'entitlements'=>'u.entitlements',
-                default=>throw new RuntimeException('批量任务包含未授权字段')
-            };
-            $set[]=$column.'=?';
-            $values[]=$key==='entitlements'
-                ?json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):$value;
-        }
-        // All members and pending items are already locked. Use one bounded
-        // update, one snapshot read and one completion update per batch.
+        phonehub_apply_group_authorization((int)$job['group_id'],$okIds,$goodStates,$targets,$impact);
         if($okIds){
             $okSlots=implode(',',array_fill(0,count($okIds),'?'));
-            sql('UPDATE phonehub_users u INNER JOIN phonehub_user_meta m ON m.user_id=u.id
-                SET '.implode(',',$set).' WHERE m.group_id=? AND u.id IN ('.$okSlots.')',
-                array_merge($values,[(int)$job['group_id']],$okIds));
-            if($impact['revoke_ids']){
-                $revokeSlots=implode(',',array_fill(0,count($impact['revoke_ids']),'?'));
-                sql('DELETE FROM phonehub_sessions WHERE user_id IN ('.$revokeSlots.')',$impact['revoke_ids']);
-            }
-            $after=phonehub_account_history_snapshots($okIds);
-            if(count($after)!==count($okIds))throw new RuntimeException('批量授权更新后客户状态不完整');
-            foreach($okIds as $userId)
-                phonehub_account_history_record($userId,'group_bulk',$goodStates[$userId],$after[$userId]);
             $done=sql("UPDATE phonehub_bulk_job_items SET state='done' WHERE job_id=? AND state='pending' AND user_id IN ($okSlots)",
                 array_merge([$id],$okIds))->rowCount();
             if($done!==count($okIds))throw new RuntimeException('批量任务状态已变化');
@@ -793,21 +799,20 @@ function feature_action(string $action): never {
         $allowed=['device_limit','mobile_limit','enabled','license_until','entitlements'];
         foreach($allowed as $f) if(isset($_POST['apply_'.$f])) $fields[]=$f;
         if (!$fields) throw new RuntimeException('请至少勾选一项需要批量修改的配置');
-        $set=[];$params=[];$targets=[];
+        $targets=[];
         foreach($fields as $f) {
             if ($f==='device_limit' || $f==='mobile_limit') {
                 $v=filter_var($_POST[$f]??null,FILTER_VALIDATE_INT);
                 if ($v===false || $v<($f==='device_limit'?1:0) || $v>($f==='device_limit'?100:1000))
                     throw new RuntimeException('设备名额无效');
-                $set[]=$f==='device_limit'?'u.device_limit=?':'m.mobile_limit=?';
-                $params[]=$v;$targets[$f]=$v;
+                $targets[$f]=$v;
             } elseif ($f==='enabled') {
                 $v=(string)($_POST['enabled']??'');
                 if (!in_array($v,['0','1'],true)) throw new RuntimeException('账号状态无效');
-                $set[]='u.enabled=?';$params[]=(int)$v;$targets[$f]=(int)$v;
+                $targets[$f]=(int)$v;
             } elseif ($f==='license_until') {
                 $until=input_to_utc(trim((string)($_POST['license_until']??'')));
-                $set[]='u.license_until=?';$params[]=$until;$targets[$f]=$until;
+                $targets[$f]=$until;
             } elseif ($f==='entitlements') {
                 $v=(array)($_POST['entitlements']??[]);
                 if (array_diff($v,['douyin','xiaohongshu','mcp','skill','mcp-codex','mcp-harness'])) throw new RuntimeException('未知平台或扩展授权');
@@ -815,7 +820,7 @@ function feature_action(string $action): never {
                 if (array_intersect($v,['mcp-codex','mcp-harness']) && !in_array('mcp',$v,true))
                     throw new RuntimeException('Codex 与 DeepSeek Harness MCP 必须同时授权上级 MCP 权限');
                 $v=array_values(array_unique($v));sort($v,SORT_STRING);
-                $set[]='u.entitlements=?';$params[]=json_encode($v,JSON_UNESCAPED_UNICODE);$targets[$f]=$v;
+                $targets[$f]=$v;
             }
         }
         $labels=['device_limit'=>'电脑名额','mobile_limit'=>'安卓手机名额',
@@ -866,24 +871,7 @@ function feature_action(string $action): never {
             if (!hash_equals($preview,phonehub_bulk_snapshot($memberIds,$beforeSnapshots,$targets)))
                 throw new RuntimeException('预览后分组成员或授权配置发生变化，未执行修改；请重新预览确认');
             $impact=phonehub_bulk_impact($memberIds,$beforeSnapshots,$targets);
-            $placeholders=implode(',',array_fill(0,count($memberIds),'?'));
-            // Target only the previewed members even if another request joins
-            // the group while this transaction is in progress.
-            $updateParams=array_merge($params,[$group],$memberIds);
-            sql('UPDATE phonehub_users u INNER JOIN phonehub_user_meta m ON m.user_id=u.id
-              SET '.implode(',',$set).' WHERE m.group_id=? AND u.id IN ('.$placeholders.')',$updateParams);
-            // Only invalidate sessions whose authorization was actually
-            // restricted. No-op/increased quota/granted scopes remain online.
-            foreach(array_chunk($impact['revoke_ids'],200) as $chunk) {
-                $revokeSlots=implode(',',array_fill(0,count($chunk),'?'));
-                sql('DELETE FROM phonehub_sessions WHERE user_id IN ('.$revokeSlots.')',$chunk);
-            }
-            $afterSnapshots=phonehub_account_history_snapshots($memberIds);
-            foreach ($memberIds as $memberId) {
-                $memberId=(int)$memberId;
-                phonehub_account_history_record($memberId,'group_bulk',
-                    $beforeSnapshots[$memberId]??[],$afterSnapshots[$memberId]??[]);
-            }
+            phonehub_apply_group_authorization($group,$memberIds,$beforeSnapshots,$targets,$impact);
             audit('group_bulk','group='.$group.' members='.count($memberIds).
                 ' changed='.$impact['changed'].' revoked='.$impact['revoke_users'].
                 ' fields='.implode(',',$fields));
