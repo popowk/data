@@ -18,13 +18,14 @@ function api_phone(string $value): string {
     return $id;
 }
 function api_mobile_quota(int $userId): array {
-    $meta=client_sql('SELECT COALESCE(m.mobile_limit,0) AS lim FROM phonehub_user_meta m WHERE m.user_id=?',[$userId])->fetch();
-    $count=(int)client_sql("SELECT COUNT(*) FROM phonehub_mobile_devices d WHERE d.user_id=? AND d.enabled=1
+    $quota=client_sql("SELECT
+        COALESCE((SELECT m.mobile_limit FROM phonehub_user_meta m WHERE m.user_id=?),0) AS lim,
+        (SELECT COUNT(*) FROM phonehub_mobile_devices d WHERE d.user_id=? AND d.enabled=1
         AND NOT EXISTS (SELECT 1 FROM phonehub_mobile_blacklist b WHERE b.enabled=1 AND
           ((b.identifier_type='phone_id' AND b.identifier_hash=d.phone_id) OR
            (b.identifier_type='imei_hash' AND d.imei_hash IS NOT NULL AND b.identifier_hash=d.imei_hash) OR
-           (b.identifier_type='phone_hash' AND d.phone_number_hash IS NOT NULL AND b.identifier_hash=d.phone_number_hash)))",[$userId])->fetchColumn();
-    return ['mobile_limit'=>(int)($meta['lim']??0),'active_count'=>$count];
+           (b.identifier_type='phone_hash' AND d.phone_number_hash IS NOT NULL AND b.identifier_hash=d.phone_number_hash)))) AS active_count",[$userId,$userId])->fetch();
+    return ['mobile_limit'=>(int)($quota['lim']??0),'active_count'=>(int)($quota['active_count']??0)];
 }
 /**
  * Read the four current global feature gates in one DB query per heartbeat.
@@ -152,9 +153,21 @@ function api_release_client_compatibility(array $release,?string $clientVersion)
         'client_upgrade_required'=>version_compare($clientVersion,$required,'<')];
 }
 function api_latest_release(string $platform,string $channel): ?array {
-    $rows=release_top_version_rows(client_sql('SELECT * FROM phonehub_releases
-        WHERE platform=? AND channel=? AND enabled=1 ORDER BY id DESC',[$platform,$channel]),1);
-    return $rows[0]??null;
+    // Rank only small version metadata; hydrate the winning signed manifest
+    // once. Keep PHP semantic version ordering, not insertion order or SQL text order.
+    for($attempt=0;$attempt<2;$attempt++){
+        $rows=release_top_version_rows(client_sql('SELECT id,version FROM phonehub_releases
+            WHERE platform=? AND channel=? AND enabled=1',[$platform,$channel]),1);
+        if(!$rows)return null;
+        $winner=$rows[0];
+        $release=client_sql('SELECT * FROM phonehub_releases
+            WHERE id=? AND platform=? AND channel=? AND version=? AND enabled=1',
+            [$winner['id'],$platform,$channel,$winner['version']])->fetch();
+        if($release)return $release;
+    }
+    // A concurrently disabled/replaced winner is a transient lookup failure,
+    // not proof that the channel has no core.
+    throw new RuntimeException('核心版本正在调整，请重新检查更新');
 }
 /**
  * Optional heartbeat aggregation. Input is advisory only: every identity,
