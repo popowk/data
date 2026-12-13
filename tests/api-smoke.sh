@@ -1785,7 +1785,7 @@ loginStable=$(login_offer ',"login_core_channel":"stable","login_bootstrap":true
 TEST_LOGIN="$loginStable" python3 -c 'import os,json;j=json.loads(os.environ["TEST_LOGIN"]);assert j["ok"] and j["login_core"]["release"]["channel"]=="stable" and all(not p["download_allowed"] for p in j["login_bootstrap"]["batch"]["packages"])'
 # An oversized signed beta manifest must omit the core offer (fallback).
 BETA_ID="$betaId" php -r 'require "app/core.php";require "app/releases.php";$id=(int)getenv("BETA_ID");$m=json_decode(sql("SELECT manifest FROM phonehub_releases WHERE id=?",[$id])->fetchColumn(),true);$m["notes"]=str_repeat("x",10000);$raw=json_encode($m,JSON_THROW_ON_ERROR);[$secret,$public]=release_keypair();sql("UPDATE phonehub_releases SET manifest=?,signature=? WHERE id=?",[$raw,base64_encode(sodium_crypto_sign_detached($raw,$secret)),$id]);'
-loginLarge=$(login_offer ',"login_core_channel":"beta","login_bootstrap":{"phones":[{"phone_id":"invalid"}]}}')
+loginLarge=$(login_offer ',"login_core_channel":"beta","login_bootstrap":{"phones":[{"phone_id":"invalid"}]}')
 TEST_LOGIN="$loginLarge" python3 -c 'import os,json;j=json.loads(os.environ["TEST_LOGIN"]);assert j["ok"] and "login_core" not in j and "login_bootstrap" not in j'
 TOKEN=$(TEST_LOGIN="$loginLarge" python3 -c 'import os,json;print(json.loads(os.environ["TEST_LOGIN"])["token"])')
 BETA_ID="$betaId" php -r 'require "app/core.php";require "app/releases.php";$id=(int)getenv("BETA_ID");$name=sql("SELECT storage_name FROM phonehub_releases WHERE id=?",[$id])->fetchColumn();sql("DELETE FROM phonehub_releases WHERE id=?",[$id]);if(is_string($name)&&preg_match("/^[a-f0-9]{40}\\.zip$/D",$name))unlink(release_store()."/".$name);'
