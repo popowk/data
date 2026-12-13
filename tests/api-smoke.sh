@@ -1219,8 +1219,15 @@ rm -f "$globalCookies" "$globalHtml"
 php index.php --maintenance-cron
 schedule=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=history_cleanup_schedule' --data-urlencode 'enabled=1')
 TEST_RESPONSE="$schedule" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+# A scheduled sweep must preserve the operator's most recent manual receipt.
+php -r 'require "app/core.php";$id=(int)sql("SELECT id FROM phonehub_admins WHERE role=?",["owner"])->fetchColumn();sql("INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)",["local_cleanup_".$id,json_encode(["state"=>"complete","time"=>123456789])]);'
 php index.php --maintenance-cron
+firstReceipt=$(php -r 'require "app/core.php";echo sql("SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?",["local_cleanup_cron_result"])->fetchColumn();')
 php index.php --maintenance-cron
+secondReceipt=$(php -r 'require "app/core.php";echo sql("SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?",["local_cleanup_cron_result"])->fetchColumn();')
+test "$firstReceipt" = "$secondReceipt"
+TEST_RESPONSE="$firstReceipt" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["state"]=="complete" and j["batches"]>=1 and j["remaining"]==0,j'
+php -r 'require "app/core.php";$id=(int)sql("SELECT id FROM phonehub_admins WHERE role=?",["owner"])->fetchColumn();$r=json_decode((string)sql("SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?",["local_cleanup_".$id])->fetchColumn(),true);if($r!==["state"=>"complete","time"=>123456789])exit(9);'
 schedule=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=history_cleanup_schedule')
 TEST_RESPONSE="$schedule" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 php -r '
