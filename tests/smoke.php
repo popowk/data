@@ -910,7 +910,7 @@ foreach(['pending','ready','success','failed','blocked','unverified'] as $uiStat
         throw new RuntimeException('maintenance state layout mismatch: '.$uiState);
 }
 ob_start();gh_maint_render(false,[]);$uiHtml=ob_get_clean();
-if(!str_contains($uiHtml,'data-refresh-key="github-auth-new" open')||str_contains($uiHtml,'data-action="github-cleanup-apply"'))
+if(!str_contains($uiHtml,'data-refresh-key="github-auth-new" open')||str_contains($uiHtml,'data-action="github-cleanup-apply"')||str_contains($uiHtml,'data-action="github-cleanup-auto"'))
     throw new RuntimeException('maintenance authorization layout mismatch');
 $blockedReport=$ghReport;$blockedReport['candidates']=[];$blockedReport['verified_versions']=['0.17.68'];
 $blockedReport['blockers']=['Historical catalog 0.17.67: curl exit 22, HTTP 404'];
