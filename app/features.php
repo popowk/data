@@ -614,6 +614,18 @@ function phonehub_bulk_job_history_view(): void {
         </section>
     <?php
 }
+function phonehub_cleanup_cron_text(array $receipt): string {
+    $text=match($receipt['state']??''){
+        'running'=>'结果未核实','complete'=>'已完成','remaining'=>'尚有剩余',
+        'partial'=>'部分失败','paused'=>'已暂停','failed'=>'执行失败',default=>'尚无执行回执'
+    };
+    if(!empty($receipt['time'])){
+        $text.=' · '.utc_to_cn(gmdate('Y-m-d H:i:s',(int)$receipt['time']));
+        $text.=' · 清理 '.(int)($receipt['removed']??0).' 条 / '.(int)($receipt['batches']??0).' 批';
+        if(!empty($receipt['remaining']))$text.=' · 剩余 '.(int)$receipt['remaining'].' 条';
+    }
+    return $text;
+}
 /** Read-only summary; no background dispatch or network calls. */
 function phonehub_maintenance_task_view(): void {
     require_global_admin();
@@ -632,12 +644,7 @@ function phonehub_maintenance_task_view(): void {
         ['本地清理',$localState,'#maintenance-history']
     ];
     if($owner){
-        $cron=phonehub_cleanup_cron_record();
-        $cronState=match($cron['state']??''){
-            'running'=>'结果未核实','complete'=>'已完成','remaining'=>'尚有剩余','partial'=>'部分失败','paused'=>'已暂停','failed'=>'执行失败',default=>'尚无执行回执'
-        };
-        $cronText=(phonehub_cleanup_schedule()?'已启用':'已关闭').' · '.$cronState;
-        if(!empty($cron['time']))$cronText.=' · '.utc_to_cn(gmdate('Y-m-d H:i:s',(int)$cron['time']));
+        $cronText=(phonehub_cleanup_schedule()?'已启用':'已关闭').' · '.phonehub_cleanup_cron_text(phonehub_cleanup_cron_record());
         $rows[]=['定时清理',$cronText,'#maintenance-history'];
         $job=gh_maint_read_job();
         $remoteState=match($job['state']??''){
@@ -682,6 +689,7 @@ function history_cleanup_admin_view(): void {
       <div id="history-cleanup-result" class="history-cleanup-result" role="status" aria-live="polite"><?=h($lastText)?></div>
       <?php if($owner): ?>
       <details class="help-details" data-refresh-key="history-cleanup-schedule"><summary>定时清理</summary>
+        <p class="muted"><?=h(phonehub_cleanup_cron_text(phonehub_cleanup_cron_record()))?></p>
         <form class="inline-form" data-ajax="history_cleanup_schedule">
           <input type="hidden" name="action" value="history_cleanup_schedule">
           <label class="check-row"><input type="checkbox" name="enabled" <?=phonehub_cleanup_schedule()?'checked':''?>>允许每天自动清理历史记录</label>
