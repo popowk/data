@@ -366,6 +366,10 @@ function phonehub_local_cleanup_record(?array $record=null): array {
 function phonehub_history_cleanup_all(): never {
     require_global_admin();
     if(($_POST['confirmed']??'')!=='1')throw new RuntimeException('须先确认一键清理');
+    json_response(phonehub_history_cleanup_batch(true));
+}
+function phonehub_history_cleanup_batch(bool $includeVersions): array {
+    require_global_admin();
     $owner=admin_role()==='owner';
     $lock=hash('sha256','phonehub-local-cleanup|'.db()->query('SELECT DATABASE()')->fetchColumn());
     if((int)sql('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new RuntimeException('已有本地清理任务执行中');
@@ -391,7 +395,7 @@ function phonehub_history_cleanup_all(): never {
         $removed+=$row['removed'];$remaining+=$row['remaining'];$results[]=$row;
     }
     $versions=null;
-    if($owner){
+    if($owner&&$includeVersions){
         try{
             require_once APP_ROOT.'/app/release_admin.php';
             $plan=release_cleanup_plan('all');
@@ -408,7 +412,46 @@ function phonehub_history_cleanup_all(): never {
         'versions'=>$versions,'message'=>'已清理历史记录 '.$removed.' 条'];
     phonehub_local_cleanup_record(['state'=>$errors?'partial':(($remaining||!empty($versions['remaining']))?'remaining':'complete'),'time'=>time(),'result'=>$result]);
     } finally {sql('SELECT RELEASE_LOCK(?)',[$lock]);}
-    json_response($result);
+    return $result;
+}
+/** Owner-configured local cron policy, disabled by default. No remote or version deletion. */
+function phonehub_cleanup_schedule(?bool $enabled=null): bool {
+    $key='local_cleanup_schedule';
+    if($enabled!==null){
+        require_owner();
+        sql('INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,$enabled?'1':'0']);
+        audit('history_cleanup_schedule',$enabled?'enabled':'disabled');
+        return $enabled;
+    }
+    return (string)sql('SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?',[$key])->fetchColumn()==='1';
+}
+function phonehub_cleanup_cron(): int {
+    if(PHP_SAPI!=='cli')throw new LogicException('CLI only');
+    if(!installed()||!phonehub_cleanup_schedule())return 0;
+    $owners=sql("SELECT id,auth_version FROM phonehub_admins WHERE role='owner' AND enabled=1 LIMIT 2")->fetchAll();
+    if(count($owners)!==1)throw new RuntimeException('Cannot establish maintenance owner');
+    // This context exists only in the local CLI process; never create a web login.
+    if(session_status()===PHP_SESSION_ACTIVE)session_abort();
+    $_SESSION=['admin_id'=>(int)$owners[0]['id'],'auth_version'=>(int)$owners[0]['auth_version']];
+    require_owner();
+    $lock=hash('sha256','phonehub-cleanup-cron|'.db()->query('SELECT DATABASE()')->fetchColumn());
+    if((int)sql('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)return 0;
+    try{
+        if(!phonehub_cleanup_schedule())return 0;
+        $key='local_cleanup_cron_day';
+        $day=gmdate('Y-m-d');
+        if((string)sql('SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?',[$key])->fetchColumn()===$day)return 0;
+        // Record the attempted day before destructive work; never blindly retry
+        // an interrupted or ambiguous batch on the same day.
+        sql('INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,$day]);
+        for($i=0;$i<20;$i++){
+            if(!phonehub_cleanup_schedule())break;
+            $result=phonehub_history_cleanup_batch(false);
+            if($result['errors'])return 1;
+            if(!$result['remaining']||!$result['removed'])break;
+        }
+        return 0;
+    } finally {sql('SELECT RELEASE_LOCK(?)',[$lock]);$_SESSION=[];}
 }
 function phonehub_history_cleanup_action(string $action): never {
     require_global_admin();
@@ -513,6 +556,16 @@ function history_cleanup_admin_view(): void {
       <div class="card-head"><h2>历史记录清理</h2><button type="button" class="btn primary" data-action="history-cleanup-all" data-include-versions="<?=$owner?'1':'0'?>" data-include-github="<?=$githubReady?'1':'0'?>" <?=$githubPending?'disabled':''?>><?=$githubReady?'一键清理全部':'一键清理'?></button></div>
       <p class="muted">按各类记录默认保留期限批量清理<?=$owner?'，同时清理符合规则的旧操作包及核心版本':''?><?=$githubReady?'，并提交 GitHub 资源清理':''?>。</p>
       <div id="history-cleanup-result" class="history-cleanup-result" role="status" aria-live="polite"><?=h($lastText)?></div>
+      <?php if($owner): ?>
+      <details class="help-details" data-refresh-key="history-cleanup-schedule"><summary>定时清理</summary>
+        <form class="inline-form" data-ajax="history_cleanup_schedule">
+          <input type="hidden" name="action" value="history_cleanup_schedule">
+          <label class="check-row"><input type="checkbox" name="enabled" <?=phonehub_cleanup_schedule()?'checked':''?>>允许每天自动清理历史记录</label>
+          <button class="btn" type="submit">保存</button>
+        </form>
+        <p class="muted">需在服务器计划任务中每日执行 <code>php <?=h(APP_ROOT.'/index.php')?> --maintenance-cron</code>。仅清理历史记录，不自动删除 GitHub 或版本文件。</p>
+      </details>
+      <?php endif ?>
       <details class="help-details" data-refresh-key="history-cleanup-policy"><summary>默认保留期限</summary>
         <dl class="maintenance-diagnostic-list"><?php foreach($targets as $key=>$config): if($key==='admin_audit'&&!$owner)continue; ?><div><dt><?=h($config['label'])?></dt><dd><?=(int)$config['default']?> 天</dd></div><?php endforeach ?></dl>
       </details>
@@ -545,6 +598,11 @@ function history_cleanup_admin_view(): void {
 function feature_action(string $action): never {
     phonehub_require_action($action);
     if($action==='history_cleanup_all')phonehub_history_cleanup_all();
+    if($action==='history_cleanup_schedule'){
+        require_owner();
+        $enabled=phonehub_cleanup_schedule(isset($_POST['enabled']));
+        json_response(['ok'=>true,'message'=>$enabled?'已允许定时清理；需要服务器配置计划任务':'已关闭定时清理']);
+    }
     if (in_array($action,['history_cleanup_preview','history_cleanup_apply'],true))
         phonehub_history_cleanup_action($action);
     if(in_array($action,['group_bulk_job_status','group_bulk_job_step','group_bulk_job_cancel'],true))
