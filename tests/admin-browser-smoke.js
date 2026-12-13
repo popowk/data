@@ -58,6 +58,10 @@ async function main(){
     console.log('PASS browser: keyboard login');
     assert.equal(await chosenTheme(),'dark');assert.equal(await scheme(),'dark');
     await noOverflow('dark dashboard');
+    assert.match(await page.title(),/概览 · PhoneHub/);
+    assert.equal(await page.locator('#license-usage-alerts .stats').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),2);
+    assert.equal(await page.locator('#toast-message').getAttribute('aria-live'),'polite');
+    assert.equal(await page.locator('.toast-dismiss').isVisible(),false);
     await chooseTheme('auto');assert.equal(await scheme(),'light');
     await page.emulateMedia({colorScheme:'dark'});assert.equal(await scheme(),'dark');
     await page.emulateMedia({colorScheme:'light'});assert.equal(await scheme(),'light');
@@ -240,6 +244,9 @@ async function main(){
     page.once('dialog',d=>d.accept());
     await refreshed('account_bulk',()=>bulk.getByRole('button',{name:'执行',exact:true}).click());
     await page.locator('tr').filter({hasText:'ci_browser_customer'}).getByText('停用',{exact:true}).waitFor();
+    assert.ok((await page.locator('#toast-message').innerText()).length>0);
+    await page.getByRole('button',{name:'关闭提示',exact:true}).click();
+    assert.equal(await page.locator('.toast-dismiss').isVisible(),false);
     assert.equal(await searchField.inputValue(),'ci_draft_search');
     assert.equal(await filters.locator('[data-filter-draft]').isVisible(),true);
     assert.ok(Math.abs(await tableViewport.evaluate(el=>el.scrollLeft)-savedLeft)<=2);
@@ -391,6 +398,10 @@ async function main(){
       await goto(view);assert.equal(await chosenTheme(),'dark');assert.equal(await scheme(),'dark');
       await noOverflow('dark '+view);
       assert.equal(await page.locator('.card').first().evaluate(el=>getComputedStyle(el).backgroundColor), 'rgb(25, 35, 50)');
+    }
+    await page.setViewportSize({width:320,height:720});
+    for(const view of ['dashboard','accounts','devices','client_logs','update']){
+      await goto(view);await noOverflow('320px '+view);
     }
     await page.setViewportSize({width:1280,height:900});
     await goto('accounts');await noOverflow('desktop dark');
