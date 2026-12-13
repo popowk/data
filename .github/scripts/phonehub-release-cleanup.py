@@ -1256,7 +1256,9 @@ def build_stable_plan(*, preview):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--apply", metavar="PLAN_SHA256")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", metavar="PLAN_SHA256")
+    mode.add_argument("--auto", action="store_true", help="Scan and execute one verified cleanup batch")
     args = parser.parse_args()
     if args.self_test:
         self_test()
@@ -1291,27 +1293,33 @@ def main():
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
             out.write(report)
-    if args.apply is not None:
-        receipt_path = os.environ.get("PHONEHUB_APPLY_JSON")
-        receipt = {"digest": args.apply, "deleted": [], "complete": False}
-        require(HASH.fullmatch(args.apply), "Invalid preview digest")
-        write_receipt(receipt_path, receipt)
-        require(args.apply == digest, "Preview digest changed or absent; no deletion")
-        apply_plan(plan, receipt, receipt_path)
-        receipt["complete"] = True
-        write_receipt(receipt_path, receipt)
-    else:
-        # Report contains public filenames and metadata only, never tokens or staging URLs.
+    if args.apply is None:
+        # Auto mode publishes the exact plan used by its execution receipt.
         output = os.environ.get("PHONEHUB_PREVIEW_JSON")
+        if args.auto:
+            require(bool(output) and bool(os.environ.get("PHONEHUB_APPLY_JSON")), "Auto cleanup requires report and receipt paths")
         if output:
-            Path(output).write_text(json.dumps({"digest": digest, "versions": plan["versions"],
+            write_receipt(output, {"digest": digest, "versions": plan["versions"],
                 "verified_versions": plan["verified_versions"], "signed_versions": plan["signed_versions"],
                 "covered_families": plan["covered_families"], "blockers": plan["blockers"],
                 "installer_warning": plan["installer_warning"], "diagnostics": plan["diagnostics"],
                 "protected_launchers": plan["protected_launchers"],
                 "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"],
-                    **({"archive_required": True, "archive_sha": a["sha"]} if a.get("archive_required") else {})} for a in plan["candidates"]]},
-                separators=(",", ":")), encoding="utf-8")
+                    **({"archive_required": True, "archive_sha": a["sha"]} if a.get("archive_required") else {})} for a in plan["candidates"]]})
+    if args.apply is not None or args.auto:
+        receipt_path = os.environ.get("PHONEHUB_APPLY_JSON")
+        expected = digest if args.auto else args.apply
+        receipt = {"digest": expected, "deleted": [], "complete": False}
+        require(HASH.fullmatch(expected), "Invalid preview digest")
+        write_receipt(receipt_path, receipt)
+        require(expected == digest, "Preview digest changed or absent; no deletion")
+        if args.auto:
+            no_publisher()
+            check_current(plan)
+        apply_plan(plan, receipt, receipt_path)
+        receipt["complete"] = True
+        write_receipt(receipt_path, receipt)
+    else:
         print("Dry run only: nothing deleted.")
 
 if __name__ == "__main__":
