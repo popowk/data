@@ -274,6 +274,7 @@
       }
       syncAccountSelection();
       syncDeviceSelection();
+      syncBulkJobControls();
       if(focusTarget && !focusTarget.disabled)focusTarget.focus({preventScroll:true});
       scheduleGithubPoll();
     });
@@ -350,14 +351,28 @@
   }
   // Stateless browser runner: each request commits a bounded transaction.
   // Closing the tab simply pauses execution; the durable job remains resumable.
-  let bulkJobRunning=false;
+  let bulkJobRunning=false,bulkJobPauseRequested=false;
+  function syncBulkJobControls(){
+    const pause=$('[data-action="bulk-job-pause"]');
+    if(pause){
+      pause.hidden=!bulkJobRunning;
+      pause.disabled=bulkJobPauseRequested;
+      pause.textContent=bulkJobPauseRequested?'正在暂停…':'暂停执行';
+    }
+  }
+  function requestBulkJobPause(){
+    if(bulkJobRunning){bulkJobPauseRequested=true;syncBulkJobControls();}
+  }
   async function continueBulkJob(jobId) {
     if(bulkJobRunning){toast('当前已有分批任务正在执行');return;}
     bulkJobRunning=true;
-    const status=document.querySelector('#bulk-job-live');
+    bulkJobPauseRequested=false;
+    syncBulkJobControls();
     try {
       for(let step=0;step<200;step++) {
+        if(bulkJobPauseRequested)break;
         const result=await request('group_bulk_job_step',{job_id:String(jobId)});
+        const status=$('#bulk-job-live');
         const completed=(result.processed||0)+(result.conflicts||0);
         if(status)status.textContent='任务 #'+jobId+'：'+completed+' / '+result.total+
           ' 人，实际变更 '+result.changed+' 人，冲突 '+result.conflicts+
@@ -369,9 +384,11 @@
           return;
         }
       }
-      toast('单次执行已达安全步数上限，请点击继续执行');
+      toast(bulkJobPauseRequested?'任务已暂停，已完成的批次保留，可点击继续执行':'单次执行已达安全步数上限，请点击继续执行');
       await refreshAfterSuccess();
-    } finally {bulkJobRunning=false;}
+    } finally {
+      bulkJobRunning=false;bulkJobPauseRequested=false;syncBulkJobControls();
+    }
   }
   document.addEventListener('change',async event=>{
     const fileInput=event.target;
@@ -756,6 +773,7 @@
       finally{await refreshAfterSuccess();githubBusy=false;githubUnchanged=0;githubDelay=5000;setActionBusy(trigger,false);scheduleGithubPoll();}
       return;
     }
+    if (action==='bulk-job-pause') {requestBulkJobPause();return;}
     if (action==='bulk-job-resume') {
       const jobId=Number(trigger.dataset.jobId);
       if(!Number.isSafeInteger(jobId)||jobId<1)return;
@@ -934,6 +952,17 @@
         .then(()=>toast('电脑 ID 已复制')).catch(()=>toast('复制失败，请手动选择',true));
     }
   });
+  function syncBulkMaster(master,total,checked){
+    if(!master)return;
+    master.checked=total>0&&checked===total;
+    master.indeterminate=checked>0&&checked<total;
+    master.disabled=total===0;
+  }
+  function syncBulkClear(control,form,count){
+    if(!control)return;
+    control.hidden=count===0;
+    control.disabled=submittingForms.has(form);
+  }
   function syncAccountSelection() {
     const form=$('#customer-bulk-form');if(!form)return;
     const rows=[...document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]')];
@@ -944,11 +973,11 @@
     const visible=rows.filter(el=>el.checked).length;
     const count=selectedAccounts.size;
     const all=$('[data-account-select-all]');
-    if(all){all.checked=rows.length>0&&visible===rows.length;all.indeterminate=visible>0&&visible<rows.length;all.disabled=rows.length===0;}
+    syncBulkMaster(all,rows.length,visible);
     const output=$('[data-account-selection-count]',form);
     if(output)output.textContent='已选 '+count+' 位'+(count>visible?'（其他页 '+(count-visible)+' 位）':'');
     const clear=$('[data-account-clear]',form);
-    if(clear){clear.hidden=count===0;clear.disabled=submittingForms.has(form);}
+    syncBulkClear(clear,form,count);
     const submit=$('button[type="submit"]',form);
     if(submit){
       const deleting=form.elements.operation.value==='delete';
@@ -974,13 +1003,13 @@
     const form=$('#device-bulk-form');if(!form)return;
     const rows=deviceSelectionRows(),count=rows.filter(el=>el.checked).length;
     const master=$('[data-device-select-all]');
-    if(master){master.checked=rows.length>0&&count===rows.length;master.indeterminate=count>0&&count<rows.length;master.disabled=!rows.length;}
+    syncBulkMaster(master,rows.length,count);
     const output=$('[data-device-selection-count]',form);
     if(output)output.textContent='已选 '+count+' 台';
     const submit=$('button[type="submit"]',form);
     if(submit)submit.disabled=!count||submittingForms.has(form);
     const clear=$('[data-device-clear]',form);
-    if(clear){clear.hidden=!count;clear.disabled=submittingForms.has(form);}
+    syncBulkClear(clear,form,count);
   }
   document.addEventListener('change',event=>{
     if(event.target.matches('[data-device-select-all]')){
