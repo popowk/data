@@ -273,6 +273,7 @@
         setActionBusy(check,updateCheckRunning);
       }
       syncAccountSelection();
+      syncDeviceSelection();
       if(focusTarget && !focusTarget.disabled)focusTarget.focus({preventScroll:true});
       scheduleGithubPoll();
     });
@@ -435,6 +436,18 @@
         }
         fields.set('confirmed','1');
       }
+      if(action==='device_bulk_revoke'){
+        const selected=deviceSelectionRows().filter(el=>el.checked);
+        if(!selected.length){toast('请先选择设备',true);return;}
+        const op=fields.get('kind')==='computers'?'下线（撤销电脑会话）':'解绑手机';
+        if(!confirm('确认对所选 '+selected.length+' 台设备执行'+op+'？'))return;
+        fields.delete('ids[]');
+        for(const el of selected){
+          fields.append('ids[]',el.value);
+          fields.set('proofs['+el.value+']',el.dataset.deviceProof);
+        }
+        fields.set('confirmed','1');
+      }
       if(action==='release_cleanup_apply'){
         const preview=await request('release_cleanup_preview',fields);
         if(!Array.isArray(preview.items)||!Number.isInteger(preview.total)||typeof preview.snapshot!=='string')
@@ -506,6 +519,7 @@
       setActionBusy(submit,false);
       if(githubSave){githubBusy=false;githubUnchanged=0;githubDelay=5000;scheduleGithubPoll();}
       if(action==='account_bulk')syncAccountSelection();
+      if(action==='device_bulk_revoke')syncDeviceSelection();
     }
   });
   function openPlanEditor(data) {
@@ -953,6 +967,33 @@
     selectedAccounts.clear();
     syncAccountSelection();
   });
+  function deviceSelectionRows(){
+    return [...document.querySelectorAll('input[form="device-bulk-form"][name="ids[]"]')];
+  }
+  function syncDeviceSelection(){
+    const form=$('#device-bulk-form');if(!form)return;
+    const rows=deviceSelectionRows(),count=rows.filter(el=>el.checked).length;
+    const master=$('[data-device-select-all]');
+    if(master){master.checked=rows.length>0&&count===rows.length;master.indeterminate=count>0&&count<rows.length;master.disabled=!rows.length;}
+    const output=$('[data-device-selection-count]',form);
+    if(output)output.textContent='已选 '+count+' 台';
+    const submit=$('button[type="submit"]',form);
+    if(submit)submit.disabled=!count||submittingForms.has(form);
+    const clear=$('[data-device-clear]',form);
+    if(clear){clear.hidden=!count;clear.disabled=submittingForms.has(form);}
+  }
+  document.addEventListener('change',event=>{
+    if(event.target.matches('[data-device-select-all]')){
+      deviceSelectionRows().forEach(el=>{el.checked=event.target.checked;});
+      syncDeviceSelection();
+    }else if(event.target.matches('input[form="device-bulk-form"][name="ids[]"]'))syncDeviceSelection();
+  });
+  document.addEventListener('click',event=>{
+    const clear=event.target.closest('[data-device-clear]');
+    if(!clear||clear.disabled)return;
+    deviceSelectionRows().forEach(el=>{el.checked=false;});
+    syncDeviceSelection();
+  });
   // Intercept only customer pagination when selection must survive. The server
   // still renders the actual page, preserving its filter and permission checks.
   document.addEventListener('click',async event=>{
@@ -1064,6 +1105,7 @@
     window.addEventListener('resize',revealActiveNavigation);
   }
   syncAccountSelection();
+  syncDeviceSelection();
   scheduleGithubPoll();
   // Entering maintenance is intentionally idle: only an explicit click checks the mirror.
 })();
