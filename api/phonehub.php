@@ -544,6 +544,23 @@ try {
                 error_log('PhoneHub login release lookup: '.get_class($e));
             }
         }
+        if (array_key_exists('login_bootstrap',$input)) {
+            try {
+                $snapshot=api_login_bootstrap($input,[
+                    'username'=>$locked['username'],'license_until'=>$locked['license_until'],
+                    'entitlements'=>$locked['entitlements'],'expires_at'=>gmdate('Y-m-d H:i:s',$expires)
+                ],(int)$account['id']);
+                if ($snapshot!==null) {
+                    $extra=$loginExtra+['login_bootstrap'=>$snapshot];
+                    // Prioritize the signed core offer when both extensions
+                    // compete for the bounded launcher response.
+                    if(strlen(json_encode($extra,JSON_THROW_ON_ERROR))<=8192)
+                        $loginExtra=$extra;
+                }
+            } catch(Throwable $e) {
+                error_log('PhoneHub login bootstrap lookup: '.get_class($e));
+            }
+        }
         api_out($loginExtra+['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$locked['username'],
             'license_until'=>$locked['license_until'],'entitlements'=>json_decode($locked['entitlements'],true),
             'replaced_devices'=>$replacedDevices,
