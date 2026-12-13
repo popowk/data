@@ -1066,12 +1066,16 @@ foreignCode=$(curl -sS -b "$foreignCookies" -o "$foreignHtml" -w '%{http_code}' 
  'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$foreignCsrf" \
  --data-urlencode 'action=group_bulk_job_step' --data-urlencode "job_id=$largeJobId")
 test "$foreignCode" = 403 || { echo "foreign operator got $foreignCode (expected 403)" >&2; cat "$foreignHtml" >&2; exit 1; }
+curl -fsS -b "$foreignCookies" 'http://127.0.0.1:18765/index.php?view=update' -o "$foreignHtml"
+if grep -q "data-job-id=\"$largeJobId\"" "$foreignHtml"; then echo 'Foreign task exposed in maintenance' >&2; exit 1; fi
 rm -f "$foreignCookies" "$foreignHtml"
 firstStep=$(bulkRequest group_bulk_job_step --data-urlencode "job_id=$largeJobId")
 TEST_RESPONSE="$firstStep" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and not j["terminal"] and j["processed"]==40 and j["changed"]==40 and j["remaining"]==65,j'
 curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=groups' -o "$adminHtml"
 grep -q '分批任务' "$adminHtml"
 grep -q '继续执行' "$adminHtml"
+curl -fsS -b "$adminCookies" 'http://127.0.0.1:18765/index.php?view=update' -o "$adminHtml"
+grep -q "data-job-id=\"$largeJobId\"" "$adminHtml"
 # Closing the browser is simulated by using later independent POSTs.
 stalledStatus=$(bulkRequest group_bulk_job_status --data-urlencode "job_id=$largeJobId")
 TEST_RESPONSE="$stalledStatus" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"] and j["processed"]==40 and j["status"]=="running",j'

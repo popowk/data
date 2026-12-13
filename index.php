@@ -674,9 +674,10 @@ if ($signingModuleReady) {
 <?php
 require_once __DIR__.'/app/features.php';
 if($adminRole==='owner')require_once __DIR__.'/app/release_admin.php';
-phonehub_maintenance_task_view();
+$cleanupSnapshot=phonehub_maintenance_cleanup_snapshot();
+phonehub_maintenance_task_view($cleanupSnapshot);
 if($adminRole==='owner')gh_maint_view();
-history_cleanup_admin_view();
+history_cleanup_admin_view($cleanupSnapshot);
 if($adminRole==='owner') backup_admin_view();
 ?>
 <?php elseif($view==='account_history' && !isset($_GET['user_id'])):
