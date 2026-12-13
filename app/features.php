@@ -55,8 +55,20 @@ function phonehub_bulk_snapshot(array $ids,array $snapshots,array $targets): str
         JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
 }
 function phonehub_bulk_impact(array $ids,array $before,array $targets): array {
-    $sessionCounts=[];
-    foreach(array_chunk($ids,200) as $chunk) {
+    // Only customers whose access may actually be restricted need session counts.
+    $sessionCounts=[];$risk=[];$utcNow=gmdate('Y-m-d H:i:s');
+    foreach($ids as $id){
+        $id=(int)$id;$state=$before[$id]??[];
+        if(!$state)throw new RuntimeException('预览期间客户授权数据不完整，请刷新重试');
+        $force=(array_key_exists('enabled',$targets)&&(int)$targets['enabled']===0&&$state['enabled']!==$targets['enabled'])||
+            (array_key_exists('license_until',$targets)&&$targets['license_until']!==null&&
+             (string)$targets['license_until']<=$utcNow&&
+             ($state['license_until']===null||(string)$state['license_until']>$utcNow))||
+            (array_key_exists('entitlements',$targets)&&array_diff((array)$state['entitlements'],(array)$targets['entitlements']));
+        $quota=array_key_exists('device_limit',$targets)&&(int)$targets['device_limit']<(int)$state['device_limit'];
+        if($force||$quota)$risk[$id]=$force?'force':'quota';
+    }
+    foreach(array_chunk(array_keys($risk),200) as $chunk) {
         if(!$chunk) continue;
         $slots=implode(',',array_fill(0,count($chunk),'?'));
         $rows=sql('SELECT user_id,COUNT(*) AS sessions,COUNT(DISTINCT device_id) AS computers
@@ -65,7 +77,7 @@ function phonehub_bulk_impact(array $ids,array $before,array $targets): array {
         foreach($rows as $row) $sessionCounts[(int)$row['user_id']]=[
             'sessions'=>(int)$row['sessions'],'computers'=>(int)$row['computers']];
     }
-    $counts=[];$changed=0;$revokeIds=[];$revokeSessions=0;$examples=[];$utcNow=gmdate('Y-m-d H:i:s');
+    $counts=[];$changed=0;$revokeIds=[];$revokeSessions=0;$examples=[];
     foreach($ids as $id) {
         $id=(int)$id;$state=$before[$id]??[];
         if(!$state) throw new RuntimeException('预览期间客户授权数据不完整，请刷新重试');
@@ -80,16 +92,8 @@ function phonehub_bulk_impact(array $ids,array $before,array $targets): array {
         if(!$diff) continue;
         $changed++;
         $usage=$sessionCounts[$id]??['sessions'=>0,'computers'=>0];
-        $revoke=false;
-        if(in_array('enabled',$diff,true) && (int)$targets['enabled']===0)$revoke=true;
-        if(in_array('device_limit',$diff,true) &&
-           (int)$targets['device_limit']<(int)$state['device_limit'] &&
-           $usage['computers']>(int)$targets['device_limit']) $revoke=true;
-        if(in_array('license_until',$diff,true) && $targets['license_until']!==null &&
-           (string)$targets['license_until']<=$utcNow &&
-           ($state['license_until']===null || (string)$state['license_until']>$utcNow))$revoke=true;
-        if(in_array('entitlements',$diff,true) &&
-           array_diff((array)$state['entitlements'],(array)$targets['entitlements']))$revoke=true;
+        $revoke=($risk[$id]??'')==='force'||
+            (($risk[$id]??'')==='quota'&&$usage['computers']>(int)$targets['device_limit']);
         if($revoke && $usage['sessions']>0) {
             $revokeIds[]=$id;$revokeSessions+=$usage['sessions'];
         }
