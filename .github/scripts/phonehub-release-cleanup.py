@@ -21,8 +21,7 @@ PUBLIC_KEY = "Su3zkY8m4VJjPs2sSwVSCvSU6WOzyHbLnVW4Y3Bk8bk="
 # be considered; retain all other families and every legacy installer.
 PAGES_REPO = "popowk/phonehub-downloads"
 RETAIN_COUNT = 2
-CLEANUP_AGE_HOURS = 24
-CUTOFF_POLICY = "utc-clock-24h-v1"
+RETENTION_POLICY = "verified-versions-v1"
 MAX_HISTORY_COMMITS = 80
 COMMIT = re.compile(r"[a-f0-9]{40}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -228,8 +227,8 @@ def asset_record(tag, item):
     return {"tag": tag, "id": item["id"], "name": item["name"],
             "size": item["size"], "digest": item["digest"], "updated_at": item["updated_at"]}
 
-def eligible(tag, item, protected_names, protected_tags, cutoff):
-    if item.get("state") != "uploaded" or timestamp(item["updated_at"]) >= cutoff:
+def eligible(tag, item, protected_names, protected_tags):
+    if item.get("state") != "uploaded":
         return False
     digest = item.get("digest") or ""
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
@@ -306,7 +305,7 @@ def known_installer_url(url):
     return bool(url == "https://down.tmd.pet/phonehub/PhoneHub.exe" or
                 re.fullmatch(r"https://github\.com/popowk/data/releases/download/phonehub-launcher-[a-f0-9]{16}/PhoneHub\.exe", url))
 
-def legacy_release_record(release_row, ref, protected, oldest, download, cutoff, get_assets):
+def legacy_release_record(release_row, ref, protected, oldest, download, get_assets):
     tag = release_row.get("tag_name", "")
     match = BOOTSTRAP.fullmatch(tag)
     if not known_installer_url(download) or not match or tag in protected or tag in download or \
@@ -319,13 +318,13 @@ def legacy_release_record(release_row, ref, protected, oldest, download, cutoff,
     if not tag_record or tag_record["tag"] != tag:
         return None
     rows = get_assets(release_row)
-    if len(rows) != 1 or not eligible(tag, rows[0], set(), protected, cutoff):
+    if len(rows) != 1 or not eligible(tag, rows[0], set(), protected):
         return None
     if type(release_row.get("id")) is not int or type(rows[0].get("id")) is not int:
         return None
     return dict(asset_record(tag, rows[0]), release_id=release_row["id"], sha=tag_record["sha"])
 
-def legacy_candidates(releases, signed_tags, oldest, download, cutoff):
+def legacy_candidates(releases, signed_tags, oldest, download):
     bootstrap = sorted((r for r in releases if BOOTSTRAP.fullmatch(r["tag_name"])),
                        key=lambda r: tuple(map(int, BOOTSTRAP.fullmatch(r["tag_name"]).groups())))
     protected = set(signed_tags) | {r["tag_name"] for r in bootstrap[-LEGACY_KEEP:]}
@@ -337,7 +336,7 @@ def legacy_candidates(releases, signed_tags, oldest, download, cutoff):
         if len(selected) >= LEGACY_BATCH_LIMIT:
             break
         item = legacy_release_record(r, refs.get("refs/tags/" + r["tag_name"], {}),
-                                     protected, oldest, download, cutoff, assets)
+                                     protected, oldest, download, assets)
         if item and tag_ancestor(item["sha"]):
             selected.append(item)
     # All unselected release-backed tags stay protected.
@@ -351,14 +350,13 @@ def delete_legacy_release(item, plan):
     ref = api("git/ref/tags/" + item["tag"])
     download = public_download()
     require(sha(download.encode()) == plan["public_download_digest"], "Main program download changed")
-    cutoff = timestamp(plan["cutoff"])
     # Re-evaluate the newest two from the live release list, including
     # newly created installers; do not retire them.
     live = api("releases?per_page=100", True)
     newest = sorted((r["tag_name"] for r in live if BOOTSTRAP.fullmatch(r["tag_name"])),
                     key=lambda tag: tuple(map(int, BOOTSTRAP.fullmatch(tag).groups())))[-LEGACY_KEEP:]
     protected = set(plan["protected_bootstraps"]) | set(newest)
-    require(legacy_release_record(row, ref, protected, plan["versions"][-1], download, cutoff, assets) == item
+    require(legacy_release_record(row, ref, protected, plan["versions"][-1], download, assets) == item
             and tag_ancestor(item["sha"]), "Legacy Release changed or is protected")
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/" + str(item["release_id"]))
 
@@ -369,7 +367,7 @@ BRANCH_BATCH_LIMIT = 100
 def branch_name_ok(name):
     return isinstance(name, str) and DEV_BRANCH.fullmatch(name) and ".." not in name and "//" not in name and not name.endswith(("/", ".", ".lock"))
 
-def branch_record(branch, pr, open_refs, cutoff):
+def branch_record(branch, pr, open_refs):
     name = branch.get("name", "")
     head = branch.get("commit", {}).get("sha", "")
     if not branch_name_ok(name) or branch.get("protected") is not False or name in open_refs or not COMMIT.fullmatch(head):
@@ -379,7 +377,7 @@ def branch_record(branch, pr, open_refs, cutoff):
     merge_sha = pr.get("merge_commit_sha") or ""
     if (h.get("ref") != name or h.get("sha") != head or (h.get("repo") or {}).get("full_name") != REPO or
             base.get("ref") != "main" or (base.get("repo") or {}).get("full_name") != REPO or
-            not merged or timestamp(merged) >= cutoff or not COMMIT.fullmatch(merge_sha) or
+            not merged or not COMMIT.fullmatch(merge_sha) or
             type(pr.get("number")) is not int):
         return None
     return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head, "pr": pr["number"], "merge_sha": merge_sha}
@@ -393,7 +391,7 @@ def open_branch_refs():
                 refs.add(entry["ref"])
     return refs
 
-def merged_branch_candidates(cutoff, diagnostics=None):
+def merged_branch_candidates(diagnostics=None):
     refs = open_branch_refs()
     branches = api("branches?per_page=100", True)
     closed = api("pulls?state=closed&per_page=100", True)
@@ -414,7 +412,7 @@ def merged_branch_candidates(cutoff, diagnostics=None):
             counts["dev_batch_remaining"] += 1
             continue
         for pr in by_ref.get(name, []):
-            item = branch_record(branch, pr, refs, cutoff)
+            item = branch_record(branch, pr, refs)
             if item and tag_ancestor(item["merge_sha"]):
                 result.append(item)
                 break
@@ -457,7 +455,7 @@ def lineage_anchors(branches, parents):
         anchors[name] = anchors[newer[0]] if newer else name
     return anchors
 
-def publication_record(branch, anchor, workflow, refs, protected, oldest, cutoff):
+def publication_record(branch, anchor, workflow, refs, protected, oldest):
     name = branch.get("name", "")
     version = publish_version(name)
     head = branch.get("commit", {}).get("sha", "")
@@ -473,8 +471,7 @@ def publication_record(branch, anchor, workflow, refs, protected, oldest, cutoff
             workflow.get("event") != "push" or workflow.get("status") != "completed" or
             workflow.get("conclusion") != "success" or
             workflow.get("name") != "PhoneHub V" + name[len(PUBLISH_PREFIX):] + " release staging" or
-            type(workflow.get("id")) is not int or not workflow.get("updated_at") or
-            timestamp(workflow["updated_at"]) >= cutoff):
+            type(workflow.get("id")) is not int or not workflow.get("updated_at")):
         return None
     return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head,
             "publication_run": workflow["id"], "anchor": target, "anchor_sha": anchor_sha}
@@ -485,17 +482,12 @@ def reachable_from(sha, anchor_sha):
 
 ARCHIVE_BRANCH = "archive/phonehub-publications"
 
-def archive_publication_record(branch, commit, refs, protected, oldest, cutoff):
+def archive_publication_record(branch, commit, refs, protected, oldest):
     name = branch.get("name", "")
     head = branch.get("commit", {}).get("sha", "")
     version = publish_version(name)
     if (version is None or version >= version_key(oldest) or name in protected or name in refs or
             branch.get("protected") is not False or not COMMIT.fullmatch(head) or commit.get("sha") != head):
-        return None
-    try:
-        if timestamp(commit["committer"]["date"]) >= cutoff:
-            return None
-    except (KeyError, TypeError, ValueError, AttributeError):
         return None
     return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head, "archive_required": True}
 
@@ -523,7 +515,7 @@ def verify_archive_item(item, plan):
     branches = publish_branches(api("branches?per_page=100", True))
     commit = api("git/commits/" + item["sha"])
     require(archive_publication_record(branches.get(name, {}), commit, open_branch_refs(),
-                newest_publish_names(branches), plan["versions"][-1], timestamp(plan["cutoff"])) == item,
+                newest_publish_names(branches), plan["versions"][-1]) == item,
             "Archive target changed, protected or too recent")
     require_branch_idle(name)
 
@@ -586,11 +578,11 @@ def delete_archived_publication_branch(item, plan):
     require(head is not None and reachable_from(item["sha"], head), "Verified archive required")
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + item["tag"])
 
-def publication_candidates(oldest, cutoff, limit, diagnostics=None):
+def publication_candidates(oldest, limit, diagnostics=None):
     branches = publish_branches(api("branches?per_page=100", True))
     counts = {"publish_total": len(branches), "publish_current": 0, "publish_independent": 0,
               "publish_protected_or_open": 0, "publish_no_verified_workflow": 0, "publish_batch_remaining": 0,
-              "publish_archive_candidates": 0, "publish_archive_unverified": 0, "publish_waiting_age": 0}
+              "publish_archive_candidates": 0, "publish_archive_unverified": 0}
     protected = newest_publish_names(branches)
     refs = open_branch_refs()
     parents = {}
@@ -626,13 +618,7 @@ def publication_candidates(oldest, cutoff, limit, diagnostics=None):
             if len(result) >= limit:
                 counts["publish_batch_remaining"] += 1
                 continue
-            try:
-                if timestamp(commits[name]["committer"]["date"]) >= cutoff:
-                    counts["publish_waiting_age"] += 1
-                    continue
-            except (KeyError, TypeError, ValueError, AttributeError):
-                pass
-            item = archive_publication_record(branches[name], commits[name], refs, protected, oldest, cutoff)
+            item = archive_publication_record(branches[name], commits[name], refs, protected, oldest)
             if item:
                 result.append(item)
                 counts["publish_archive_candidates"] += 1
@@ -645,7 +631,7 @@ def publication_candidates(oldest, cutoff, limit, diagnostics=None):
         row = branches[name]
         runs = api("actions/runs?branch=" + name + "&head_sha=" + row["commit"]["sha"] + "&event=push&per_page=100")
         for workflow in sorted(runs.get("workflow_runs", []), key=lambda r: r["id"]):
-            item = publication_record(row, branches[anchors[name]], workflow, refs, protected, oldest, cutoff)
+            item = publication_record(row, branches[anchors[name]], workflow, refs, protected, oldest)
             if item and reachable_from(item["sha"], item["anchor_sha"]):
                 result.append(item)
                 break
@@ -664,8 +650,7 @@ def delete_publication_branch(item, plan):
     branches = publish_branches(api("branches?per_page=100", True))
     workflow = api("actions/runs/" + str(item["publication_run"]))
     require(publication_record(branches.get(name, {}), branches.get(item["anchor"], {}), workflow,
-                               open_branch_refs(), newest_publish_names(branches), plan["versions"][-1],
-                               timestamp(plan["cutoff"])) == item and reachable_from(item["sha"], item["anchor_sha"]),
+                               open_branch_refs(), newest_publish_names(branches), plan["versions"][-1]) == item and reachable_from(item["sha"], item["anchor_sha"]),
             "Publication branch or retained history changed")
     require_branch_idle(name)
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + name)
@@ -683,7 +668,7 @@ def delete_merged_branch(item, plan):
     # Branch name comes from the restricted allowlist, not arbitrary user input.
     branch = api("branches/" + name)
     pr = api("pulls/" + str(item["pr"]))
-    require(branch_record(branch, pr, open_branch_refs(), timestamp(plan["cutoff"])) == item
+    require(branch_record(branch, pr, open_branch_refs()) == item
             and tag_ancestor(item["merge_sha"]), "Branch changed, protected or not fully merged")
     require_branch_idle(name)
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + name)
@@ -696,30 +681,24 @@ def installer_status():
         reason = str(exc) if isinstance(exc, RuntimeError) else "Public installer URL: request unavailable"
         return None, reason
 
-def select_candidates(components, releases, protected, protected_tags, signed_tags, history, cutoff, blockers, download, diagnostics=None):
+def select_candidates(components, releases, protected, protected_tags, signed_tags, history, blockers, download, diagnostics=None):
     # A catalog failure is still a global stop. An installer endpoint failure
     # permits ONLY independently verified branch references, never assets,
     # releases or tags, including orphan tags.
     if blockers:
         return [], protected_tags
-    development = merged_branch_candidates(cutoff, diagnostics)
-    candidates = development + publication_candidates(history[-1][0], cutoff, BRANCH_BATCH_LIMIT - len(development), diagnostics)
+    development = merged_branch_candidates(diagnostics)
+    candidates = development + publication_candidates(history[-1][0], BRANCH_BATCH_LIMIT - len(development), diagnostics)
     if download is None:
         return candidates, protected_tags
     candidates.extend(asset_record(COMPONENTS, item) for item in components
-                      if eligible(COMPONENTS, item, protected, set(protected_tags), cutoff))
+                      if eligible(COMPONENTS, item, protected, set(protected_tags)))
     candidates.extend(orphan_tags(releases, set(protected_tags), history[-1][0], download))
-    legacy, legacy_protected = legacy_candidates(releases, signed_tags, history[-1][0], download, cutoff)
+    legacy, legacy_protected = legacy_candidates(releases, signed_tags, history[-1][0], download)
     for item in legacy:
         candidates.append(item)
         candidates.append({"tag": item["tag"], "name": TAG_ITEM, "size": 0, "sha": item["sha"]})
     return candidates, sorted(legacy_protected)
-
-def cleanup_cutoff(now=None):
-    # Age is relative to the inventory time, not the last client publication.
-    # Without a new release, the old publication-based cutoff never advanced.
-    return (now if now is not None else dt.datetime.now(dt.timezone.utc)) - dt.timedelta(hours=CLEANUP_AGE_HOURS)
-
 
 def plan_digest(plan):
     # Diagnostic text can vary (525, 522, timeout) without changing the
@@ -727,11 +706,8 @@ def plan_digest(plan):
     # still bound to the confirmed digest. Recovery requires a new preview
     # if the scope expands.
     ignored = {"installer_warning", "diagnostics"}
-    # Preview and apply run at different instants. Bind the age policy and
-    # exact eligible records, not the changing wall-clock cutoff. Any newly
-    # eligible candidate changes the digest and requires a fresh preview.
-    if plan.get("cutoff_policy") == CUTOFF_POLICY:
-        ignored.add("cutoff")
+    # Bind the exact version-based policy and candidate records, including
+    # mutable asset identities; any changed scope requires a fresh preview.
     stable = {key: value for key, value in plan.items() if key not in ignored}
     return sha(json.dumps(stable, sort_keys=True, separators=(",", ":")).encode())
 
@@ -792,10 +768,9 @@ def build_plan(directory):
         match = COMPONENT.fullmatch(item["name"])
         if not match or match[1] not in COVERED:
             protected[item["name"]] = (item.get("digest"), item["size"])
-    cutoff = cleanup_cutoff()
     diagnostics = {}
     candidates, protected_tags = select_candidates(components, releases, protected, protected_tags,
-        signed_tags, history, cutoff, blockers, download, diagnostics)
+        signed_tags, history, blockers, download, diagnostics)
     diagnostics.update({"component_total": len(components),
                         "component_protected": len(protected),
                         "component_candidates": sum(a["tag"] == COMPONENTS for a in candidates),
@@ -808,7 +783,7 @@ def build_plan(directory):
             "pages_head": head, "pages_history": [[v, r] for v, r, _ in history],
             "public_download_digest": sha(download.encode()) if download is not None else None,
             "installer_warning": installer_warning, "diagnostics": diagnostics,
-            "cutoff": cutoff.isoformat(), "cutoff_policy": CUTOFF_POLICY,
+            "retention_policy": RETENTION_POLICY,
             "protected_components": sorted(indexed if blockers or download is None else protected),
             "protected_bootstraps": protected_tags, "verified_versions": verified_versions,
             "signed_versions": [history[0][0]], "covered_families": sorted(COVERED), "blockers": blockers,
@@ -897,16 +872,15 @@ def apply_plan(plan, receipt=None, receipt_path=None):
 def self_test():
     old = {"name": "runtime-" + "a"*64 + ".zip", "digest": "sha256:" + "a"*64,
            "updated_at": "2026-12-01T00:00:00Z", "state": "uploaded"}
-    cutoff = timestamp("2026-12-08T00:00:00Z")
-    assert eligible(COMPONENTS, old, set(), set(), cutoff)
-    assert not eligible(COMPONENTS, old, {old["name"]}, set(), cutoff)
-    assert not eligible(COMPONENTS, dict(old, digest="sha256:"+"b"*64), set(), set(), cutoff)
-    assert not eligible(COMPONENTS, dict(old, updated_at="2026-12-09T00:00:00Z"), set(), set(), cutoff)
-    assert not eligible(LATEST, old, set(), set(), cutoff)
+    assert eligible(COMPONENTS, old, set(), set())
+    assert not eligible(COMPONENTS, old, {old["name"]}, set())
+    assert not eligible(COMPONENTS, dict(old, digest="sha256:"+"b"*64), set(), set())
+    assert eligible(COMPONENTS, dict(old, updated_at="2026-12-09T00:00:00Z"), set(), set())
+    assert not eligible(LATEST, old, set(), set())
     boot = dict(old, name="PhoneHub.exe")
-    assert eligible("phonehub-bootstrap-0.17.2", boot, set(), set(), cutoff)
-    assert not eligible("phonehub-bootstrap-0.17.2", boot, set(), {"phonehub-bootstrap-0.17.2"}, cutoff)
-    assert not eligible("phonehub-launcher-example", boot, set(), set(), cutoff)
+    assert eligible("phonehub-bootstrap-0.17.2", boot, set(), set())
+    assert not eligible("phonehub-bootstrap-0.17.2", boot, set(), {"phonehub-bootstrap-0.17.2"})
+    assert not eligible("phonehub-launcher-example", boot, set(), set())
     try:
         apply_plan({"blockers": ["Historical catalog unavailable"], "candidates": [old]})
     except RuntimeError as exc:
@@ -989,25 +963,25 @@ def self_test():
     old_release = {"tag_name": "phonehub-bootstrap-0.16.4", "id": 7, "draft": False, "prerelease": True}
     installer = dict(old, name="PhoneHub.exe", id=12, size=500)
     direct = "https://down.tmd.pet/phonehub/PhoneHub.exe"
-    record = legacy_release_record(old_release, sample_ref, set(), "0.17.67", direct, cutoff, lambda _: [installer])
+    record = legacy_release_record(old_release, sample_ref, set(), "0.17.67", direct, lambda _: [installer])
     assert record and record["release_id"] == 7
-    assert legacy_release_record(old_release, sample_ref, set(), "0.17.67", "https://mirror.example/installer", cutoff, lambda _: [installer]) is None
-    assert legacy_release_record(old_release, sample_ref, {old_release["tag_name"]}, "0.17.67", direct, cutoff, lambda _: [installer]) is None
-    assert legacy_release_record(dict(old_release, draft=True), sample_ref, set(), "0.17.67", direct, cutoff, lambda _: [installer]) is None
-    assert legacy_release_record(old_release, sample_ref, set(), "0.17.67", direct, cutoff, lambda _: [installer, installer]) is None
-    assert legacy_release_record(old_release, sample_ref, set(), "0.16.4", direct, cutoff, lambda _: [installer]) is None
+    assert legacy_release_record(old_release, sample_ref, set(), "0.17.67", "https://mirror.example/installer", lambda _: [installer]) is None
+    assert legacy_release_record(old_release, sample_ref, {old_release["tag_name"]}, "0.17.67", direct, lambda _: [installer]) is None
+    assert legacy_release_record(dict(old_release, draft=True), sample_ref, set(), "0.17.67", direct, lambda _: [installer]) is None
+    assert legacy_release_record(old_release, sample_ref, set(), "0.17.67", direct, lambda _: [installer, installer]) is None
+    assert legacy_release_record(old_release, sample_ref, set(), "0.16.4", direct, lambda _: [installer]) is None
     sample_branch = {"name":"feature/old", "commit":{"sha":"a"*40}, "protected":False}
     sample_pr = {"number":1,"merged_at":"2026-12-01T00:00:00Z","merge_commit_sha":"b"*40,
                  "head":{"ref":"feature/old","sha":"a"*40,"repo":{"full_name":REPO}},
                  "base":{"ref":"main","repo":{"full_name":REPO}}}
-    assert branch_record(sample_branch,sample_pr,set(),cutoff)["name"] == BRANCH_ITEM
+    assert branch_record(sample_branch,sample_pr,set())["name"] == BRANCH_ITEM
     assert branch_name_ok("feat/merged-change") and branch_name_ok("ui/compact-layout")
     assert RETAIN_COUNT == LEGACY_KEEP == 2 and LEGACY_BATCH_LIMIT == 50 and BRANCH_BATCH_LIMIT == 100
-    assert branch_record(sample_branch,sample_pr,{"feature/old"},cutoff) is None
-    assert branch_record(dict(sample_branch,protected=True),sample_pr,set(),cutoff) is None
-    assert branch_record(dict(sample_branch,commit={"sha":"c"*40}),sample_pr,set(),cutoff) is None
-    assert branch_record(sample_branch,dict(sample_pr,merged_at=None),set(),cutoff) is None
-    assert branch_record(sample_branch,dict(sample_pr,merge_commit_sha=None),set(),cutoff) is None
+    assert branch_record(sample_branch,sample_pr,{"feature/old"}) is None
+    assert branch_record(dict(sample_branch,protected=True),sample_pr,set()) is None
+    assert branch_record(dict(sample_branch,commit={"sha":"c"*40}),sample_pr,set()) is None
+    assert branch_record(sample_branch,dict(sample_pr,merged_at=None),set()) is None
+    assert branch_record(sample_branch,dict(sample_pr,merge_commit_sha=None),set()) is None
     for name in ("main","stable","phonehub-publish-0.17.32","feature/../main"):
         assert not branch_name_ok(name)
     # Test publication lineage without touching GitHub.
@@ -1021,41 +995,39 @@ def self_test():
     assert anchors[independent] == independent
     workflow = {"id":1,"name":"PhoneHub V0.17.50 release staging","head_branch":first,"head_sha":"1"*40,
                 "event":"push","status":"completed","conclusion":"success","updated_at":"2026-12-01T00:00:00Z"}
-    record = publication_record(publish[first],publish[terminal],workflow,set(),set(),"0.17.67",cutoff)
+    record = publication_record(publish[first],publish[terminal],workflow,set(),set(),"0.17.67")
     assert record and record["anchor"] == terminal
-    assert publication_record(publish[first],publish[terminal],workflow,set(),{first},"0.17.67",cutoff) is None
-    assert publication_record(publish[first],publish[terminal],workflow,{first},set(),"0.17.67",cutoff) is None
-    assert publication_record(publish[first],publish[terminal],workflow,set(),set(),"0.17.50",cutoff) is None
-    assert publication_record(publish[first],publish[first],workflow,set(),set(),"0.17.67",cutoff) is None
-    assert publication_record(publish[first],publish[terminal],dict(workflow,conclusion="failure"),set(),set(),"0.17.67",cutoff) is None
-    assert publication_record(publish[first],publish[terminal],dict(workflow,head_sha="9"*40),set(),set(),"0.17.67",cutoff) is None
+    assert publication_record(publish[first],publish[terminal],workflow,set(),{first},"0.17.67") is None
+    assert publication_record(publish[first],publish[terminal],workflow,{first},set(),"0.17.67") is None
+    assert publication_record(publish[first],publish[terminal],workflow,set(),set(),"0.17.50") is None
+    assert publication_record(publish[first],publish[first],workflow,set(),set(),"0.17.67") is None
+    assert publication_record(publish[first],publish[terminal],dict(workflow,conclusion="failure"),set(),set(),"0.17.67") is None
+    assert publication_record(publish[first],publish[terminal],dict(workflow,head_sha="9"*40),set(),set(),"0.17.67") is None
     # Reproduce HTTP 525 without live network I/O. Branch-only scope may
     # not call any asset/tag/legacy selection or delete path.
     with patch(__name__ + ".public_download", side_effect=RuntimeError("Public installer URL: curl exit 22, HTTP 525")):
         download, warning = installer_status()
     assert download is None and "525" in warning
-    dev = branch_record(sample_branch,sample_pr,set(),cutoff)
+    dev = branch_record(sample_branch,sample_pr,set())
     with patch(__name__ + ".merged_branch_candidates", return_value=[dev]) as merged, \
          patch(__name__ + ".publication_candidates", return_value=[record]), \
          patch(__name__ + ".orphan_tags", side_effect=AssertionError("tags must remain protected")), \
          patch(__name__ + ".legacy_candidates", side_effect=AssertionError("legacy releases must remain protected")), \
          patch(__name__ + ".eligible", side_effect=AssertionError("assets must remain protected")):
-        rows, tags = select_candidates([first], [], {}, ["keep"], set(), [("0.17.67",None,None)], cutoff, [], download)
+        rows, tags = select_candidates([first], [], {}, ["keep"], set(), [("0.17.67",None,None)], [], download)
         assert rows == [dev, record] and tags == ["keep"]
         merged.reset_mock()
-        assert select_candidates([first], [], {}, ["keep"], set(), [], cutoff, ["Missing catalog"], download)[0] == []
+        assert select_candidates([first], [], {}, ["keep"], set(), [], ["Missing catalog"], download)[0] == []
         merged.assert_not_called()
     partial = {"blockers": [], "verified_versions":["a"], "versions":["a"], "public_download_digest":None,
                "candidates":[dev], "installer_warning":warning, "catalog_id":1, "catalog_digest":"a", "pages_head":"b"}
     assert plan_digest(partial) == plan_digest(dict(partial, installer_warning="Public installer URL: HTTP 522"))
     assert plan_digest(partial) != plan_digest(dict(partial, public_download_digest="a"*64))
     assert plan_digest(partial) == plan_digest(dict(partial, diagnostics={"publish_total": 28}))
-    assert cleanup_cutoff(timestamp("2026-12-13T12:00:00Z")) == timestamp("2026-12-12T12:00:00Z")
-    rolling = dict(partial, cutoff_policy=CUTOFF_POLICY, cutoff="2026-12-12T12:00:00+00:00")
-    assert plan_digest(rolling) == plan_digest(dict(rolling, cutoff="2026-12-12T12:15:00+00:00"))
-    assert plan_digest(rolling) != plan_digest(dict(rolling, candidates=[]))
-    assert plan_digest(rolling) != plan_digest(dict(rolling, cutoff_policy="different-policy"))
-    assert plan_digest(rolling) != plan_digest(partial)
+    versioned = dict(partial, retention_policy=RETENTION_POLICY)
+    assert plan_digest(versioned) != plan_digest(dict(versioned, candidates=[]))
+    assert plan_digest(versioned) != plan_digest(dict(versioned, retention_policy="different-policy"))
+    assert plan_digest(versioned) != plan_digest(partial)
     with patch(__name__ + ".latest_asset", return_value={"id":1,"digest":"a"}), \
          patch(__name__ + ".pages_head", return_value="b"), \
          patch(__name__ + ".public_download", side_effect=AssertionError("branch-only execution must not query installer")):
@@ -1076,14 +1048,14 @@ def self_test():
     # Archive path preserves exact old heads, and must fail closed on any
     # unverified history before the cleanup loop proceeds.
     old_commit = {"sha": "1"*40, "committer": {"date": "2026-12-01T00:00:00Z"}}
-    archived = archive_publication_record(publish[first], old_commit, set(), set(), "0.17.67", cutoff)
+    archived = archive_publication_record(publish[first], old_commit, set(), set(), "0.17.67")
     assert archived and archived["archive_required"] is True
-    assert archive_publication_record(publish[first], old_commit, {first}, set(), "0.17.67", cutoff) is None
-    assert archive_publication_record(publish[first], old_commit, set(), {first}, "0.17.67", cutoff) is None
-    assert archive_publication_record(publish[first], old_commit, set(), set(), "0.17.50", cutoff) is None
-    assert archive_publication_record(publish[first], dict(old_commit, sha="9"*40), set(), set(), "0.17.67", cutoff) is None
-    assert archive_publication_record(publish[first], dict(old_commit, committer={"date":"2026-12-09T00:00:00Z"}), set(), set(), "0.17.67", cutoff) is None
-    arch_plan = dict(partial, candidates=[archived], versions=["0.17.67"], verified_versions=["0.17.67"], cutoff=cutoff.isoformat())
+    assert archive_publication_record(publish[first], old_commit, {first}, set(), "0.17.67") is None
+    assert archive_publication_record(publish[first], old_commit, set(), {first}, "0.17.67") is None
+    assert archive_publication_record(publish[first], old_commit, set(), set(), "0.17.50") is None
+    assert archive_publication_record(publish[first], dict(old_commit, sha="9"*40), set(), set(), "0.17.67") is None
+    assert archive_publication_record(publish[first], dict(old_commit, committer={"date":"2026-12-09T00:00:00Z"}), set(), set(), "0.17.67") == archived
+    arch_plan = dict(partial, candidates=[archived], versions=["0.17.67"], verified_versions=["0.17.67"], retention_policy=RETENTION_POLICY)
     with patch(__name__ + ".no_publisher"), patch(__name__ + ".check_current"), \
          patch(__name__ + ".verify_archive_item"), \
          patch(__name__ + ".archive_head", side_effect=[None, None, "f"*40, "f"*40]), \
@@ -1173,7 +1145,7 @@ def main():
     summary.append("Verified Pages inventories: " + ", ".join(plan["verified_versions"]))
     summary.extend("- Retained " + version + " at " + ref for version, ref in plan["pages_history"])
     summary.append("Covered component families: " + ", ".join(plan["covered_families"]))
-    summary.append("Minimum age: 24 hours before inventory UTC time; cutoff " + plan["cutoff"])
+    summary.append("Retention: verified version and dependency references; no minimum age")
     summary.append("Unknown component families, launchers and newest legacy installers remain protected.")
     summary.extend("- " + key + ": " + str(value) for key, value in sorted(plan["diagnostics"].items()))
     summary.append("Legacy Releases to retire: " + str(sum(a["name"] == "PhoneHub.exe" for a in plan["candidates"])))
