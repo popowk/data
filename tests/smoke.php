@@ -749,7 +749,7 @@ if (!str_contains($groupedHtml,'douyin-notification') ||
     throw new RuntimeException('Douyin notification package grouping UI missing');
 
 // GitHub maintenance stays owner-only and never sends a token back to HTML.
-foreach(['github_cleanup_save','github_cleanup_remove','github_cleanup_preview','github_cleanup_status','github_cleanup_apply'] as $action){
+foreach(['github_cleanup_save','github_cleanup_remove','github_cleanup_preview','github_cleanup_status','github_cleanup_apply','github_cleanup_auto'] as $action){
     if(!phonehub_role_can_action('owner',$action)||phonehub_role_can_action('global',$action)||phonehub_role_can_action('admin',$action)||phonehub_role_can_action('viewer',$action))
         throw new RuntimeException('GitHub cleanup permission mismatch');
 }
@@ -904,12 +904,13 @@ foreach(['pending','ready','success','failed','blocked','unverified'] as $uiStat
        str_contains($uiHtml,'data-action="github-cleanup-apply"')!==($uiState==='ready')||
        str_contains($uiHtml,'data-action="github-cleanup-status"')!==($uiState==='pending')||
        str_contains($uiHtml,'data-action="github-cleanup-preview"')===($uiState==='pending')||
+        str_contains($uiHtml,'data-action="github-cleanup-auto"')===($uiState==='pending')||
        !str_contains($uiHtml,'data-refresh-key="github-auth-saved" >')||
        ($uiState==='success'&&str_contains($uiHtml,'原预览（非删除结果）')))
         throw new RuntimeException('maintenance state layout mismatch: '.$uiState);
 }
 ob_start();gh_maint_render(false,[]);$uiHtml=ob_get_clean();
-if(!str_contains($uiHtml,'data-refresh-key="github-auth-new" open')||str_contains($uiHtml,'data-action="github-cleanup-apply"'))
+if(!str_contains($uiHtml,'data-refresh-key="github-auth-new" open')||str_contains($uiHtml,'data-action="github-cleanup-apply"')||str_contains($uiHtml,'data-action="github-cleanup-auto"'))
     throw new RuntimeException('maintenance authorization layout mismatch');
 $blockedReport=$ghReport;$blockedReport['candidates']=[];$blockedReport['verified_versions']=['0.17.68'];
 $blockedReport['blockers']=['Historical catalog 0.17.67: curl exit 22, HTTP 404'];

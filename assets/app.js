@@ -646,9 +646,13 @@
     const trigger=event.target.closest('[data-action]');if(!trigger || trigger.disabled)return;
     const action=trigger.dataset.action, id=trigger.dataset.id;
     if (action==='github-cleanup-status'){await pollGithubStatus();return;}
-    if (['github-cleanup-preview','github-cleanup-remove','github-cleanup-apply'].includes(action)) {
+    if (['github-cleanup-preview','github-cleanup-remove','github-cleanup-apply','github-cleanup-auto'].includes(action)) {
       if(githubBusy)return;
       const fields={};
+      if(action==='github-cleanup-auto'){
+        if(!confirm('一键扫描并清理符合保留规则的历史附件、启动器、Release、标签及分支？请先暂停客户端发布。当前及回退版本和必要依赖保留，独立发布历史先归档。旧资源链接将失效，此操作不可撤销。'))return;
+        fields.confirmed='1';
+      }
       if(action==='github-cleanup-apply'){
         const archiveCount=Number(trigger.dataset.archiveCount||0);
         const archiveNote=archiveCount>0?'\n其中 '+archiveCount+' 个旧发布分支将先保存完整提交历史到 archive/phonehub-publications，核实后再清理原分支。请勿删除归档分支。':'';
