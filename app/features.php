@@ -352,6 +352,47 @@ function phonehub_history_cleanup_targets(): array {
       'handled_feedback'=>['label'=>'已处理反馈','table'=>'phonehub_feedback','date'=>'handled_at','min'=>30,'default'=>90]
     ];
 }
+/** One explicit policy-based sweep; bounded per table, no user-supplied SQL or retention. */
+function phonehub_history_cleanup_all(): never {
+    require_global_admin();
+    if(($_POST['confirmed']??'')!=='1')throw new RuntimeException('须先确认一键清理');
+    $owner=admin_role()==='owner';
+    $results=[];$removed=0;$remaining=0;$errors=0;$now=time();
+    foreach(phonehub_history_cleanup_targets() as $kind=>$policy){
+        if($kind==='admin_audit'&&!$owner)continue;
+        $days=$policy['default'];$table=$policy['table'];$date=$policy['date'];
+        $cutoff=gmdate('Y-m-d H:i:s',$now-$days*86400);
+        $row=['kind'=>$kind,'label'=>$policy['label'],'days'=>$days,'removed'=>0,'remaining'=>0];
+        try{
+            // Predicate is evaluated by DELETE under row locks. Reopened
+            // feedback and sessions that are no longer expired are excluded.
+            $row['removed']=sql("DELETE FROM $table WHERE $date < ? ORDER BY $date ASC,id ASC LIMIT 500",[$cutoff])->rowCount();
+            if($row['removed']===500)
+                $row['remaining']=(int)sql("SELECT COUNT(*) FROM $table WHERE $date < ?",[$cutoff])->fetchColumn();
+            if($row['removed'])audit('history_cleanup',"$kind days=$days removed=".$row['removed'].' batch=all');
+        }catch(Throwable $e){
+            $row['error']='清理或核对失败，请检查运行日志';
+            $errors++;error_log('PhoneHub history sweep '.$kind.': '.get_class($e));
+        }
+        $removed+=$row['removed'];$remaining+=$row['remaining'];$results[]=$row;
+    }
+    $versions=null;
+    if($owner){
+        try{
+            require_once APP_ROOT.'/app/release_admin.php';
+            $plan=release_cleanup_plan('all');
+            $versions=$plan['candidates']?release_cleanup_apply('all',$plan['snapshot']):
+                ['packages_deleted'=>0,'core_deleted'=>0,'remaining'=>0,'file_cleanup_pending'=>0];
+            $versions['protected']=$plan['protected'];
+            if(!empty($versions['file_cleanup_pending']))$errors++;
+        }catch(Throwable $e){
+            $versions=['error'=>'旧版本清理或核对失败，请检查版本管理'];
+            $errors++;error_log('PhoneHub version sweep: '.get_class($e));
+        }
+    }
+    json_response(['ok'=>true,'removed'=>$removed,'remaining'=>$remaining,'errors'=>$errors,'results'=>$results,
+        'versions'=>$versions,'message'=>'已清理历史记录 '.$removed.' 条']);
+}
 function phonehub_history_cleanup_action(string $action): never {
     require_global_admin();
     $targets=phonehub_history_cleanup_targets();
@@ -438,7 +479,13 @@ function history_cleanup_admin_view(): void {
     $owner=admin_role()==='owner';
     ?>
     <div class="card" id="maintenance-history">
-      <div class="card-head"><h2>历史记录清理</h2><span class="count">每次最多 500 条</span></div>
+      <div class="card-head"><h2>历史记录清理</h2><button type="button" class="btn primary" data-action="history-cleanup-all" data-include-versions="<?=$owner?'1':'0'?>">一键清理</button></div>
+      <p class="muted">按各类记录默认保留期限批量清理<?=$owner?'，同时清理符合规则的旧操作包及核心版本':''?>。</p>
+      <div id="history-cleanup-result" class="history-cleanup-result" role="status" aria-live="polite"></div>
+      <details class="help-details" data-refresh-key="history-cleanup-policy"><summary>默认保留期限</summary>
+        <dl class="maintenance-diagnostic-list"><?php foreach($targets as $key=>$config): if($key==='admin_audit'&&!$owner)continue; ?><div><dt><?=h($config['label'])?></dt><dd><?=(int)$config['default']?> 天</dd></div><?php endforeach ?></dl>
+      </details>
+      <details class="help-details" data-refresh-key="history-cleanup-custom"><summary>按类型自定义清理</summary>
       <details class="help-details" data-refresh-key="history-cleanup-help"><summary>清理范围</summary><p>仅清理所选历史记录，不删除授权、设备或密钥。</p></details>
       <form data-ajax="history_cleanup_apply">
         <input type="hidden" name="action" value="history_cleanup_apply">
@@ -453,11 +500,13 @@ function history_cleanup_admin_view(): void {
         </div>
         <?php if($owner): ?><p class="footnote">管理员审计至少保留一年。</p><?php endif ?>
       </form>
+      </details>
     </div>
     <?php
 }
 function feature_action(string $action): never {
     phonehub_require_action($action);
+    if($action==='history_cleanup_all')phonehub_history_cleanup_all();
     if (in_array($action,['history_cleanup_preview','history_cleanup_apply'],true))
         phonehub_history_cleanup_action($action);
     if(in_array($action,['group_bulk_job_status','group_bulk_job_step','group_bulk_job_cancel'],true))
