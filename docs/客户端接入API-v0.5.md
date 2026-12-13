@@ -1,6 +1,6 @@
 # PhoneHub 客户端 API 接入说明（API 1）
 
-> 现行接口契约，服务端基线 v0.5.65。部署版本请以实际后台为准。管理员 Cookie 接口不供客户端使用。运维与发布管理见 [运维指南](运维备份与升级.md) 和 [自动发布 API](自动化核心更新API-v0.5.12.md)。
+> 现行接口契约，服务端基线 v0.5.129（API 1 兼容；登录合并接口自 v0.5.128 起）。部署版本请以实际后台为准。管理员 Cookie 接口不供客户端使用。运维与发布管理见 [运维指南](运维备份与升级.md) 和 [自动发布 API](自动化核心更新API-v0.5.12.md)。
 
 ## 一、地址与认证
 
@@ -51,6 +51,49 @@ POST ?action=login，返回：
 - 未提供已通过校验的手机时，操作包 download_allowed 保守为 false。快照不自动绑定、解绑或刷新手机 last_seen；不返回操作包 envelope、content_key 或 AI 密钥。首次手机自检、实际下载、工作区再次登录时的实时 update_check 和周期心跳仍遵守既有校验。不能把快照当作长期授权。
 - 可选初始化数据与核心清单合计按 8 KiB 上限控制，优先保留核心清单；初始化数据异常、参数无效或超出预算时省略 login_bootstrap，客户端使用原查询流程。不会因可选查询失败撤销已提交的登录。
 - 不记录密码、会话令牌或完整登录响应。登录快照不等于整包下载或实际启动完成，性能需分别测量。
+
+### 登录初始化响应与客户端接入顺序
+
+以下为 `login_bootstrap` 的结构示例（仅展示初始化字段，不是完整登录响应；数字、权限和版本均为示例）：
+
+~~~json
+{
+  "login_bootstrap": {
+    "ok": true,
+    "username": "customer_001",
+    "server_time": 1794830400,
+    "session_expires_at": 1794859200,
+    "license_until": "2026-12-31 15:59:59",
+    "plan_name": "示例套餐",
+    "entitlements": ["douyin", "mcp"],
+    "mobile": {"mobile_limit": 2, "active_count": 1},
+    "computer": {"device_limit": 3, "used": 1},
+    "features": {"mobile_bind": true, "mobile_unbind": true, "package_requires_mobile_binding": true, "update_check": true, "update_download": true, "log_batch": true, "device_list": true, "device_revoke": true, "mcp_available": true},
+    "settings": {"session_check_seconds": 120, "mobile_heartbeat_seconds": 300, "log_batch_max": 50, "client_heartbeat_seconds": 120},
+    "batch": {
+      "phones": [{"phone_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "bound": true, "status": "bound"}],
+      "packages": [{"package_id": "douyin", "version": 1, "download_allowed": true, "update_available": true}],
+      "ai": {"enabled": true, "server_mode_available": true, "client_key_allowed": false},
+      "limits": {"phones": 8, "package_versions": 16}
+    }
+  }
+}
+~~~
+
+客户端接入建议（不代表已修改客户端源码）：
+
+| 情况 | 客户端处理 |
+|---|---|
+| 未请求或未返回 login_core | 使用原 update_check；先验签再下载 |
+| login_core.ok=true | 严格核验内置公钥、签名、版本、通道、摘要、组件依赖及最低客户端版本 |
+| login_core.ok=false / 清单验签失败 | 停止核心加载，不使用历史缓存绕过拒绝 |
+| login_bootstrap 完整且与本次会话及请求一致 | 初始化展示和已覆盖的只读权限查询可复用，无需立即重复请求 license_status、capabilities 或 package_check |
+| 未返回 login_bootstrap | 使用现有 client_heartbeat.batch 或分项状态查询 |
+| 已返回但结构错误、手机 ID 不一致或状态冲突 | 不信任快照，重新执行对应实时检查；不得据此授予权限 |
+| 本次登录无法获得实际手机指纹 | 待识别后执行独立手机检查；不能将空 phones 视为已授权 |
+| 工作区再次登录复用已加载核心 | 仍执行实时 update_check；不跳过撤销、版本或授权检查 |
+
+启动时只阻塞必须完成的核心验签、组件校验和授权自检；公告、历史记录、非必要界面数据可在进入主界面后异步读取。独立任务可并行，存在依赖的步骤必须按顺序执行。缓存仅复用经校验的内容，不缓存授权结论；退出、切换账号或会话失效时清空初始化权限快照。
 
 ### 共用的已登录请求范例
 
@@ -276,6 +319,14 @@ POST ?action=update_check。可能响应：
 
 POST ?action=update_download，成功响应为 application/zip，不是 JSON。Range 下载仍然必须附带相同 Bearer 头。
 
+### 分段下载、失败处理及本地复用
+
+- 仅支持单段 `Range: bytes=start-end` 或 `bytes=start-`；有效分段返回 206、Content-Range 和 Content-Length，整包返回 200。多段范围、后缀范围、越界范围返回 416 / INVALID_RANGE。越界响应附带 `Content-Range: bytes */总长度`。
+- 每个请求独立重新核对会话、电脑标识、发布状态、授权和可选 client_version。文件不存在、长度异常或摘要不一致返回 503 / FILE_UNAVAILABLE 或 FILE_CORRUPT；不可把 JSON 错误正文拼入 ZIP。
+- v0.5.129 在读取归档前拒绝非法 Range，并在同一文件句柄上验证 SHA-256、定位和发送，流式读取块为 256 KiB。每个有效 Range 仍需服务端整包摘要验证；目前不提供服务器摘要缓存、差分包或跳过验证的参数。
+- 客户端可在**获得当次可信清单并完成实时授权检查之后**，按签名清单中的 SHA-256、文件长度及组件依赖复用已完整校验的本地归档或组件；内容变化、验签失败、版本/通道不匹配或明确拒绝时不可复用。公共组件必须有可信摘要及明确版本依赖。分段下载最终必须验证整包长度和 SHA-256 后再加载。
+- 同一文件的多段并行请求可复用 HTTP 连接；并发度宜根据实测动态调整，避免每段服务端整包哈希带来额外磁盘负载。断点续传时必须匹配同一已验签发布 ID、长度和摘要；变化时丢弃旧分段。未验证的临时数据不可加载。
+
 **APP 必须实现：**
 
 - 在 APP 安装包中预置可信 Ed25519 公钥（从主管理员后台签名公钥页面取得）。不能只信任 API 返回的 public_key。
@@ -423,6 +474,10 @@ BYOK Key 仅随当前 HTTPS 请求转发给 DeepSeek，不写入 PhoneHub 数据
 
 ## 十一、错误处理与接入顺序
 
-400 参数错误；401 会话失效（清空令牌并重新登录）；403 权限、设备或额度不允许；404 资源不存在；409 版本或状态冲突；413 请求过大；416 Range 无效；429 限流；503 服务繁忙。使用 error_code 区分具体原因，不能把所有错误当作密码错误。建议登录后通过 client_heartbeat.batch 合并必要授权检查，非必要公告、下载地址和版本检查异步加载；运行期间按心跳间隔核验，实际操作包和更新 ZIP 下载重新鉴权，退出时 logout。
+400 参数错误；401 会话失效（清空令牌并重新登录）；403 权限、设备或额度不允许；404 资源不存在；409 版本或状态冲突；413 请求过大；416 Range 无效；429 限流；503 服务繁忙。使用 error_code 区分具体原因，不能把所有错误当作密码错误。新客户端可先复用 login_core 与 login_bootstrap；缺少初始化快照时使用 client_heartbeat.batch 或分项检查。非必要公告及下载地址异步加载，必要核心版本检查不得延后。运行期间按心跳间隔核验，实际操作包和更新 ZIP 下载重新鉴权，退出时 logout。
 
 服务端 CI 覆盖协议、权限、签名和数据库行为，不代表桌面客户端真实安装、生产网络与回滚已验收。
+
+### 登录性能验收
+
+开启服务端 `PHONEHUB_PERF_SAMPLE_PERCENT`（1–100；默认关闭）后，脱敏日志记录 connect_ms、auth_ms、password_ms、transaction_ms、login_core_ms、login_bootstrap_ms、package_ms、response_ms、db_ms、queries、total_ms。前两项新增登录清单/快照计时自 v0.5.129 提供；不记录账号、密码、令牌、设备指纹或完整响应。服务端计时不包含客户端网络往返、TLS、ZIP 下载、摘要复核、手机识别和 UI 加载。应分别测量冷启动、已有可信核心复用、旧接口回退及同代理分段下载，不能仅用 PHP 耗时宣称整体启动速度提升。
