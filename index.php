@@ -608,6 +608,8 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <button class="small-link" data-edit="<?=h(json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP|JSON_HEX_TAG))?>">编辑</button>
 <details class="account-more" data-refresh-key="account-more-<?=(int)$a['id']?>"><summary>更多</summary><div class="account-more-actions"><button class="small-link" data-action="reset-account-password" data-id="<?=(int)$a['id']?>">重置密码</button>
 <button class="small-link" data-action="revoke-account" data-id="<?=(int)$a['id']?>">踢下线</button>
+<?php if(phonehub_role_can_view($adminRole,'devices')): ?><a class="small-link" href="?view=devices&amp;user_id=<?=(int)$a['id']?>">设备</a><?php endif ?>
+<?php if(phonehub_role_can_view($adminRole,'client_logs')): ?><a class="small-link" href="?view=client_logs&amp;user_id=<?=(int)$a['id']?>">日志</a><?php endif ?>
 <?php if(phonehub_role_can_action($adminRole,'account_delete')): ?><button class="small-link danger-action" data-action="delete-account" data-id="<?=(int)$a['id']?>" data-label="<?=h($a['username'])?>">删除</button><?php endif ?>
 <?php if(in_array($adminRole,['owner','global'],true)): ?><a class="small-link" href="<?=h('index.php?'.http_build_query(['view'=>'account_history','user_id'=>(int)$a['id']]))?>">变更明细</a><?php endif ?>
 </div></details></div></td><?php endif ?></tr><?php endforeach ?>
