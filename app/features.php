@@ -442,16 +442,16 @@ function history_cleanup_admin_view(): void {
       <details class="help-details" data-refresh-key="history-cleanup-help"><summary>清理范围</summary><p>仅清理所选历史记录，不删除授权、设备或密钥。</p></details>
       <form data-ajax="history_cleanup_apply">
         <input type="hidden" name="action" value="history_cleanup_apply">
-        <div class="form-grid">
-          <div class="field"><label>历史记录类型</label><select name="kind" id="history-cleanup-kind">
+        <div class="maintenance-cleanup-grid">
+          <div class="field"><label for="history-cleanup-kind">记录类型</label><select name="kind" id="history-cleanup-kind">
             <?php foreach($targets as $key=>$config): if ($key==='admin_audit' && !$owner) continue; ?>
             <option value="<?=h($key)?>" data-default="<?=(int)$config['default']?>" data-min="<?=(int)$config['min']?>"><?=h($config['label'])?>（至少保留 <?=(int)$config['min']?> 天）</option>
             <?php endforeach ?>
           </select></div>
-          <div class="field"><label>保留最近天数</label><input name="days" id="history-cleanup-days" type="number" min="7" max="3650" value="30" required></div>
+          <div class="field"><label for="history-cleanup-days">保留天数</label><input name="days" id="history-cleanup-days" type="number" min="7" max="3650" value="30" required></div>
+          <button type="submit" class="btn">预览并确认清理</button>
         </div>
-        <p class="footnote">管理员审计仅主账号可清理，至少保留一年。</p>
-        <div class="editor-actions"><button type="submit" class="btn">预览并确认清理</button></div>
+        <?php if($owner): ?><p class="footnote">管理员审计至少保留一年。</p><?php endif ?>
       </form>
     </div>
     <?php
@@ -961,8 +961,8 @@ function feature_view(string $view): void {
         };
         ?><div class="page-title"><div><h1>客户端运行日志</h1></div></div>
         <div class="card">
-          <form method="get" action="index.php" class="client-log-filter-form" aria-label="搜索客户端运行日志">
-            <input type="hidden" name="view" value="client_logs"><?php if($filters['user_id']): ?><input type="hidden" name="user_id" value="<?=(int)$filters['user_id']?>"><span class="muted">客户 ID #<?=(int)$filters['user_id']?></span><?php endif ?>
+          <form method="get" action="index.php" class="client-log-filter-form compact-search" aria-label="搜索客户端运行日志">
+            <input type="hidden" name="view" value="client_logs"><?php if($filters['user_id']): ?><input type="hidden" name="user_id" value="<?=(int)$filters['user_id']?>"><div class="log-customer-scope"><span>客户 #<?=(int)$filters['user_id']?></span><a href="?view=client_logs">查看全部</a></div><?php endif ?>
             <div class="field">
               <label for="client-log-search-by">搜索范围</label>
               <select id="client-log-search-by" name="search_by">
@@ -977,21 +977,21 @@ function feature_view(string $view): void {
             </div>
             <div class="client-log-filter-actions">
               <button class="btn primary" type="submit">搜索</button>
-              <a class="btn" href="index.php?view=client_logs">重置</a>
+              <a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>'client_logs','user_id'=>$filters['user_id']]))?>">重置</a>
             </div>
           </form>
         </div>
         <div class="card">
-          <div class="card-head"><h2>日志列表</h2><span class="count">匹配 <?=number_format($total)?> 条 · 每页 50 条</span></div>
+          <div class="card-head"><h2>日志列表</h2><span class="table-timezone">北京时间</span><span class="count">共 <?=number_format($total)?> 条</span></div>
           <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="client-logs"><table><thead><tr>
-          <th>时间（北京时间）</th><th>客户</th><th>级别</th><th>事件</th><th>内容（最多 2000 字）</th>
+          <th aria-label="时间（北京时间）" title="时间（北京时间）">时间</th><th>客户</th><th>级别</th><th>事件</th><th title="内容（最多 2000 字）">内容</th>
           </tr></thead><tbody>
           <?php foreach($logs as $l): ?><tr>
             <td><?=h(utc_to_cn($l['created_at']))?></td>
             <td><?=h($l['username'])?></td>
-            <td><?=h($l['level'])?></td>
+            <td><span class="log-level" data-level="<?=h($l['level'])?>"><?=h($l['level'])?></span></td>
             <td><?=h($l['event'])?></td>
-            <td style="white-space:normal;min-width:280px"><?=h($l['message'])?></td>
+            <td class="log-message"><?=h($l['message'])?></td>
           </tr><?php endforeach ?>
           <?php if (!$logs): ?><tr><td colspan="5" class="empty-result">没有符合条件的日志，请调整关键词或搜索范围。</td></tr><?php endif ?>
           </tbody></table></div>
