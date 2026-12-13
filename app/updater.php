@@ -661,12 +661,56 @@ function update_install_files(array $files,string $root,string $store,?callable 
         }
     }
 }
+/**
+ * Reclaim only abandoned, strictly allowlisted staging trees. Call under
+ * update.lock; never touch backups, active recovery or unknown files.
+ * Best effort: an unrecognized or recently modified tree is left untouched.
+ */
+function update_prune_stale_stages(string $store,int $now): int {
+    if (!is_dir($store) || is_link($store) || update_recovery_pending($store)) return 0;
+    $cutoff=$now-86400;
+    $allowed=array_fill_keys(UPDATE_FILES,true);$dirs=[];
+    foreach (UPDATE_FILES as $path)
+        for ($dir=dirname($path);$dir!=='.';$dir=dirname($dir)) $dirs[$dir]=true;
+    $removed=0;$examined=0;
+    foreach (new DirectoryIterator($store) as $entry) {
+        if (!preg_match('/^update-stage-[a-f0-9]{12}$/D',$entry->getFilename()) ||
+            $entry->isLink() || !$entry->isDir() || $entry->getMTime()>=$cutoff) continue;
+        if (++$examined>10) break;
+        $base=$entry->getPathname();$paths=[];$safe=true;
+        try {
+            $iterator=new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($base,FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($iterator as $item) {
+                $relative=substr($item->getPathname(),strlen($base)+1);
+                if ($item->isLink() || $item->getMTime()>=$cutoff ||
+                    ($item->isDir() ? !isset($dirs[$relative]) : (!$item->isFile() || !isset($allowed[$relative])))) {
+                    $safe=false;break;
+                }
+                $paths[]=[$item->getPathname(),$item->isDir()];
+            }
+            if (!$safe) continue;
+            foreach ($paths as [$path,$directory]) {
+                if (is_link($path) || !($directory ? @rmdir($path) : @unlink($path))) {
+                    $safe=false;break;
+                }
+            }
+            if ($safe && @rmdir($base)) $removed++;
+        } catch (UnexpectedValueException $e) {
+            // Unreadable staging tree: leave it for manual inspection.
+            continue;
+        }
+    }
+    return $removed;
+}
 function apply_update(): array {
     $lock=update_acquire_lock(APP_STORE);
     try {
         if (update_recover_pending(APP_ROOT,APP_STORE))
             return ['message'=>'已恢复中断升级前的程序文件，请重新检查更新',
                 'version'=>app_version(),'recovered'=>true,'cache_reset'=>update_reset_opcache()];
+        update_prune_stale_stages(APP_STORE,time());
         $archive=update_archive();
         $latest=$archive['version'];$current=app_version();
         $state=update_candidate_state($archive,$current,APP_ROOT);
