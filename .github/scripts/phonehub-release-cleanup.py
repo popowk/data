@@ -20,7 +20,7 @@ PUBLIC_KEY = "Su3zkY8m4VJjPs2sSwVSCvSU6WOzyHbLnVW4Y3Bk8bk="
 # be considered; retain all other families and every legacy installer.
 PAGES_REPO = "popowk/phonehub-downloads"
 RETAIN_COUNT = 2
-RETENTION_POLICY = "verified-versions-v1"
+RETENTION_POLICY = "verified-versions-v2"
 MAX_HISTORY_COMMITS = 80
 COMMIT = re.compile(r"[a-f0-9]{40}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -357,7 +357,7 @@ def delete_legacy_release(item, plan):
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/" + str(item["release_id"]))
 
 BRANCH_ITEM = "Git branch"
-DEV_BRANCH = re.compile(r"(?:feature|feat|fix|docs|maintenance|perf|refactor|ui)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}")
+DEV_BRANCH = re.compile(r"(?:feature|feat|fix|docs|maintenance|perf|refactor|ui)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}|phonehub-(?:compatible-|feedback-|retire-|v\d)[A-Za-z0-9._-]{1,120}")
 BRANCH_BATCH_LIMIT = 100
 
 def branch_name_ok(name):
@@ -378,6 +378,15 @@ def branch_record(branch, pr, open_refs):
         return None
     return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head, "pr": pr["number"], "merge_sha": merge_sha}
 
+def ancestor_branch_record(branch, open_refs):
+    name = branch.get("name", "")
+    head = branch.get("commit", {}).get("sha", "")
+    if not branch_name_ok(name) or branch.get("protected") is not False or name in open_refs or not COMMIT.fullmatch(head):
+        return None
+    if not tag_ancestor(head):
+        return None
+    return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head, "main_ancestor": True}
+
 def open_branch_refs():
     refs = set()
     for pr in api("pulls?state=open&per_page=100", True):
@@ -394,7 +403,7 @@ def merged_branch_candidates(diagnostics=None):
     by_ref = {}
     for pr in closed:
         by_ref.setdefault(pr.get("head", {}).get("ref"), []).append(pr)
-    counts = {"dev_total": 0, "dev_protected_or_open": 0, "dev_no_verified_merge": 0, "dev_batch_remaining": 0}
+    counts = {"dev_total": 0, "dev_protected_or_open": 0, "dev_no_verified_merge": 0, "dev_batch_remaining": 0, "dev_main_ancestor": 0}
     result = []
     for branch in sorted(branches, key=lambda b: b["name"]):
         name = branch["name"]
@@ -413,7 +422,12 @@ def merged_branch_candidates(diagnostics=None):
                 result.append(item)
                 break
         else:
-            counts["dev_no_verified_merge"] += 1
+            item = ancestor_branch_record(branch, refs)
+            if item:
+                result.append(item)
+                counts["dev_main_ancestor"] += 1
+            else:
+                counts["dev_no_verified_merge"] += 1
     if diagnostics is not None:
         diagnostics.update(counts)
     return result
@@ -663,9 +677,12 @@ def delete_merged_branch(item, plan):
     name = item["tag"]
     # Branch name comes from the restricted allowlist, not arbitrary user input.
     branch = api("branches/" + name)
-    pr = api("pulls/" + str(item["pr"]))
-    require(branch_record(branch, pr, open_branch_refs()) == item
-            and tag_ancestor(item["merge_sha"]), "Branch changed, protected or not fully merged")
+    if item.get("main_ancestor") is True:
+        require(ancestor_branch_record(branch, open_branch_refs()) == item, "Branch changed or no longer in main history")
+    else:
+        pr = api("pulls/" + str(item["pr"]))
+        require(branch_record(branch, pr, open_branch_refs()) == item
+                and tag_ancestor(item["merge_sha"]), "Branch changed, protected or not fully merged")
     require_branch_idle(name)
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + name)
 
@@ -972,6 +989,13 @@ def self_test():
                  "base":{"ref":"main","repo":{"full_name":REPO}}}
     assert branch_record(sample_branch,sample_pr,set())["name"] == BRANCH_ITEM
     assert branch_name_ok("feat/merged-change") and branch_name_ok("ui/compact-layout")
+    assert branch_name_ok("phonehub-compatible-xhs-packages-0567") and branch_name_ok("phonehub-v0.5.53-guest-announcements")
+    with patch(__name__ + ".tag_ancestor", return_value=True):
+        assert ancestor_branch_record(sample_branch,set())["main_ancestor"] is True
+        assert ancestor_branch_record(sample_branch,{"feature/old"}) is None
+        assert ancestor_branch_record(dict(sample_branch,protected=True),set()) is None
+    with patch(__name__ + ".tag_ancestor", return_value=False):
+        assert ancestor_branch_record(sample_branch,set()) is None
     assert RETAIN_COUNT == LEGACY_KEEP == 2 and LEGACY_BATCH_LIMIT == 50 and BRANCH_BATCH_LIMIT == 100
     assert branch_record(sample_branch,sample_pr,{"feature/old"}) is None
     assert branch_record(dict(sample_branch,protected=True),sample_pr,set()) is None
