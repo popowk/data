@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/app/core.php';
+if(PHP_SAPI==='cli'&&($argv[1]??'')==='--maintenance-cron'){
+    try{require_once __DIR__.'/app/features.php';exit(phonehub_cleanup_cron());}
+    catch(Throwable $e){fwrite(STDERR,"PhoneHub scheduled cleanup failed: ".get_class($e)."\n");exit(1);}
+}
 // Keep login and self-update available if a legacy updater missed accounts.php.
 if (is_file(__DIR__.'/app/accounts.php'))
     require_once __DIR__.'/app/accounts.php';
