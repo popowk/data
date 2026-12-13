@@ -317,6 +317,8 @@
         githubDelay=5000;
         const remove=$('[data-action="github-cleanup-remove"]');
         if(remove){remove.hidden=result.state==='pending';remove.disabled=remove.hidden;}
+        const sweep=$('[data-action="history-cleanup-all"]');
+        if(sweep?.dataset.includeGithub==='1'&&!historySweepRunning)setActionBusy(sweep,result.state==='pending');
       }else{
         githubUnchanged++;
         githubDelay=githubUnchanged>=6?15000:githubUnchanged>=3?10000:5000;
