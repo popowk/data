@@ -2,7 +2,6 @@
 """Fail-closed cleanup using the signed current catalog and pinned Pages inventories."""
 import argparse
 import base64
-import datetime as dt
 import hashlib
 import json
 import os
@@ -219,9 +218,6 @@ def inventory_rows(doc, version, load_parts, directory):
 
 def pages_inventory(version, ref, doc, directory):
     return inventory_rows(doc, version, lambda path: pages_file(ref, path), directory)
-
-def timestamp(value):
-    return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 def asset_record(tag, item):
     return {"tag": tag, "id": item["id"], "name": item["name"],
