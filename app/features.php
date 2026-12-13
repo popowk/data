@@ -559,6 +559,48 @@ function phonehub_handled_feedback_cleanup(string $action,int $days,int $created
     json_response(['ok'=>true,'removed'=>$removed,'remaining'=>max(0,$count-$removed),'message'=>'已清理 '.$removed.' 条已处理反馈']);
 }
 /** Read-only summary of the existing persisted tasks; never starts work or contacts GitHub. */
+/** Shared task history and controls on group management and system maintenance. */
+function phonehub_bulk_job_history_view(): void {
+    require_global_admin();
+        $jobSql="SELECT j.id,j.group_id,j.actor_name,j.status,j.total_count,
+            j.processed_count,j.changed_count,j.conflict_count,j.revoked_sessions,
+            j.last_error,j.created_at,g.name AS group_name
+            FROM phonehub_bulk_jobs j LEFT JOIN phonehub_groups g ON g.id=j.group_id";
+        $jobParams=[];
+        if(admin_role()!=='owner') {
+            $jobSql.=" WHERE j.actor_id=?";
+            $jobParams[] = admin_id();
+        }
+        $jobs=sql($jobSql." ORDER BY (j.status IN (\'pending\',\'running\')) DESC,j.id DESC LIMIT 12",$jobParams)->fetchAll();
+        $jobStates=['pending'=>'等待执行','running'=>'进行中（可恢复）',
+            'completed'=>'全部完成','partial'=>'完成（存在冲突）','cancelled'=>'已取消'];
+        ?>
+        <section class="card" id="bulk-job-history">
+          <div class="card-head"><h2>分批任务</h2><span class="count">待处理优先 · 最多 12 条</span></div>
+          <p class="footnote">每批处理最多 40 位客户；暂停保留已完成进度，取消不回滚。</p>
+          <details class="help-details" data-refresh-key="bulk-recovery-help"><summary>恢复与冲突规则</summary><p>同一分组只能运行一个任务；冲突客户会跳过，需重新预览。已完成批次不会重复执行，也不会因取消而自动回滚。</p></details>
+          <div class="inline-form"><p id="bulk-job-live" class="muted" role="status" aria-live="polite"></p><button type="button" class="btn" data-action="bulk-job-pause" hidden>暂停执行</button></div>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>任务 / 分组</th><th>创建人</th><th>处理进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
+          <?php foreach($jobs as $job):
+            $finished=(int)$job['processed_count']+(int)$job['conflict_count'];
+            $active=in_array($job['status'],['pending','running'],true); ?>
+            <tr><td>#<?=(int)$job['id']?> · <?=h($job['group_name']??('已删除分组 #'.$job['group_id']))?>
+              <small class="muted"><?=h(utc_to_cn($job['created_at']))?></small></td>
+              <td><?=h($job['actor_name'])?></td>
+              <td><?=$finished?> / <?=(int)$job['total_count']?>（实际变化 <?=(int)$job['changed_count']?>，冲突 <?=(int)$job['conflict_count']?>，撤销会话 <?=(int)$job['revoked_sessions']?>）</td>
+              <td><?=h($jobStates[$job['status']]??$job['status'])?>
+              <?php if($job['last_error']!==''): ?><div class="muted"><?=h($job['last_error'])?></div><?php endif ?></td>
+              <td><?php if($active): ?>
+                <button type="button" class="small-link" data-action="bulk-job-resume" data-job-id="<?=(int)$job['id']?>">继续执行</button>
+                <button type="button" class="small-link" data-action="bulk-job-cancel" data-job-id="<?=(int)$job['id']?>">取消任务</button>
+              <?php elseif($job['status']==='partial'): ?><span class="muted">冲突客户需重新预览</span>
+              <?php else: ?><span class="muted">—</span><?php endif ?></td></tr>
+          <?php endforeach ?>
+          <?php if(!$jobs): ?><tr><td colspan="5">暂无分批任务</td></tr><?php endif ?>
+          </tbody></table></div>
+        </section>
+    <?php
+}
 function phonehub_maintenance_task_view(): void {
     require_global_admin();
     $owner=admin_role()==='owner';
@@ -571,7 +613,7 @@ function phonehub_maintenance_task_view(): void {
         'running'=>'结果未核实','remaining'=>'尚有剩余','partial'=>'部分失败','complete'=>'已完成',default=>'暂无记录'
     };
     $rows=[
-        ['批量授权任务',$bulk.' 个待处理','?view=groups#bulk-job-history'],
+        ['批量授权任务',$bulk.' 个待处理','#bulk-job-history'],
         ['发布任务',$releases.' 个待发布','?view=releases#automation-release-tasks'],
         ['本地清理',$localState,'#maintenance-history']
     ];
@@ -599,6 +641,7 @@ function phonehub_maintenance_task_view(): void {
       </tbody></table></div>
     </section>
     <?php
+    phonehub_bulk_job_history_view();
 }
 function history_cleanup_admin_view(): void {
     require_global_admin();
@@ -1073,44 +1116,7 @@ function feature_view(string $view): void {
         <div class="bulk-submit"><div><strong id="bulk-summary">尚未选择修改项</strong><small>确认前预览差异；成员或原授权值变化时须重新预览</small></div><button class="btn primary" type="submit" data-confirm-submit="此操作将批量修改所选分组的指定授权字段，确认继续？">预览批量修改</button></div>
         </form>
         <?php
-        $jobSql="SELECT j.id,j.group_id,j.actor_name,j.status,j.total_count,
-            j.processed_count,j.changed_count,j.conflict_count,j.revoked_sessions,
-            j.last_error,j.created_at,g.name AS group_name
-            FROM phonehub_bulk_jobs j LEFT JOIN phonehub_groups g ON g.id=j.group_id";
-        $jobParams=[];
-        if(admin_role()!=='owner') {
-            $jobSql.=" WHERE j.actor_id=?";
-            $jobParams[] = admin_id();
-        }
-        $jobs=sql($jobSql." ORDER BY j.id DESC LIMIT 12",$jobParams)->fetchAll();
-        $jobStates=['pending'=>'等待执行','running'=>'进行中（可恢复）',
-            'completed'=>'全部完成','partial'=>'完成（存在冲突）','cancelled'=>'已取消'];
-        ?>
-        <section class="card" id="bulk-job-history">
-          <div class="card-head"><h2>分批任务</h2><span class="count">最近 12 条</span></div>
-          <p class="footnote">超过 100 人分批处理，可暂停继续；取消不撤销已完成修改。</p>
-          <details class="help-details" data-refresh-key="bulk-recovery-help"><summary>恢复与冲突规则</summary><p>同一分组只能运行一个任务；冲突客户会跳过，需重新预览。已完成批次不会重复执行，也不会因取消而自动回滚。</p></details>
-          <p id="bulk-job-live" class="muted" role="status" aria-live="polite"></p>
-          <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>任务 / 分组</th><th>创建人</th><th>处理进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
-          <?php foreach($jobs as $job):
-            $finished=(int)$job['processed_count']+(int)$job['conflict_count'];
-            $active=in_array($job['status'],['pending','running'],true); ?>
-            <tr><td>#<?=(int)$job['id']?> · <?=h($job['group_name']??('已删除分组 #'.$job['group_id']))?>
-              <small class="muted"><?=h(utc_to_cn($job['created_at']))?></small></td>
-              <td><?=h($job['actor_name'])?></td>
-              <td><?=$finished?> / <?=(int)$job['total_count']?>（实际变化 <?=(int)$job['changed_count']?>，冲突 <?=(int)$job['conflict_count']?>，撤销会话 <?=(int)$job['revoked_sessions']?>）</td>
-              <td><?=h($jobStates[$job['status']]??$job['status'])?>
-              <?php if($job['last_error']!==''): ?><div class="muted"><?=h($job['last_error'])?></div><?php endif ?></td>
-              <td><?php if($active): ?>
-                <button type="button" class="small-link" data-action="bulk-job-resume" data-job-id="<?=(int)$job['id']?>">继续执行</button>
-                <button type="button" class="small-link" data-action="bulk-job-cancel" data-job-id="<?=(int)$job['id']?>">取消任务</button>
-              <?php elseif($job['status']==='partial'): ?><span class="muted">冲突客户需重新预览</span>
-              <?php else: ?><span class="muted">—</span><?php endif ?></td></tr>
-          <?php endforeach ?>
-          <?php if(!$jobs): ?><tr><td colspan="5">暂无分批任务</td></tr><?php endif ?>
-          </tbody></table></div>
-        </section>
-    <?php
+        phonehub_bulk_job_history_view();
     } elseif ($view==='devices') {
         if (!function_exists('device_admin_view')) {
             ?><div class="card"><h2>设备管理模块尚未补齐</h2>
