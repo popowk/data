@@ -530,12 +530,8 @@ try {
                 if ($release===null) {
                     $loginExtra['login_core']=['ok'=>false,'error_code'=>'CORE_UNAVAILABLE'];
                 } else {
-                    $public=public_release($release);
                     $offer=['ok'=>true,'latest_version'=>$release['version'],
-                        'release'=>array_intersect_key($public,array_flip([
-                            'id','platform','channel','version','min_client','manifest',
-                            'signature','sha256','size_bytes','filename'
-                        ]))];
+                        'release'=>public_release($release,false)];
                     // Leave room for identity fields on the bounded launcher pipe.
                     if (strlen(json_encode($offer,JSON_THROW_ON_ERROR))<=8192)
                         $loginExtra['login_core']=$offer;
