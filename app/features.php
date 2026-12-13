@@ -847,7 +847,7 @@ function feature_action(string $action): never {
             'message'=>'已检查 '.count($memberIds).' 个客户，实际变更 '.$impact['changed'].
             ' 位；撤销 '.$impact['revoke_users'].' 位客户的受影响电脑会话']);
     }
-    if (in_array($action,['device_blacklist_add'],true)) {
+    if (in_array($action,['device_blacklist_add','device_bulk_revoke'],true)) {
         if (!function_exists('device_admin_action'))
             throw new RuntimeException('设备管理模块缺失；请通过系统更新补齐必要文件');
         device_admin_action($action);

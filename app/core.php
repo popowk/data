@@ -690,7 +690,7 @@ function phonehub_role_can_action(string $role,string $action): bool {
     $viewer=['logout'];
     $staff=array_merge($viewer,[
         'account_save','reset_sessions','revoke_session','account_password',
-        'mobile_add','mobile_revoke','device_blacklist_add',
+        'mobile_add','mobile_revoke','device_blacklist_add','device_bulk_revoke',
         'mobile_blacklist','mobile_unblacklist','plan_save','plan_toggle'
     ]);
     $global=array_merge($staff,[
