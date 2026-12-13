@@ -244,7 +244,7 @@ function release_package_overview(): void {
       <form data-ajax="package_publish" enctype="multipart/form-data" class="package-publish-form">
         <input type="hidden" name="action" value="package_publish">
         <div class="form-grid">
-          <div class="field"><label>操作包 ID</label><input name="package_id" list="operation-package-targets" pattern="[a-z0-9-]{1,32}" maxlength="32" placeholder="douyin（旧格式手填）">
+          <div class="field"><label for="pkg-upload-id">操作包 ID</label><input id="pkg-upload-id" name="package_id" list="operation-package-targets" pattern="[a-z0-9-]{1,32}" maxlength="32" placeholder="douyin（旧格式手填）">
             <datalist id="operation-package-targets">
               <option value="douyin" label="抖音 · 主操作包"></option>
               <option value="douyin-notification" label="抖音 · 通知操作包"></option>
@@ -254,8 +254,8 @@ function release_package_overview(): void {
               <option value="mcp-codex" label="Codex MCP"></option>
               <option value="mcp-harness" label="DeepSeek Harness MCP"></option>
             </datalist></div>
-          <div class="field"><label>新版本号（整数）</label><input name="version" type="number" min="1" max="2147483647" step="1" placeholder="2（旧格式手填）"></div>
-          <div class="field span2"><label>加密封装 JSON（最多 12 MiB）</label><input name="file" type="file" accept=".json,application/json" required><small class="muted" data-package-identity>选择文件后自动识别包 ID 和版本。</small></div>
+          <div class="field"><label for="pkg-upload-version">新版本号（整数）</label><input id="pkg-upload-version" name="version" type="number" min="1" max="2147483647" step="1" placeholder="2（旧格式手填）"></div>
+          <div class="field span2"><label for="pkg-upload-file">加密封装 JSON（最多 12 MiB）</label><input id="pkg-upload-file" name="file" type="file" accept=".json,application/json" required><small class="muted" data-package-identity>选择文件后自动识别包 ID 和版本。</small></div>
         </div>
         <div class="editor-actions"><button class="btn primary" data-confirm-submit="确认上传并立即启用此加密操作包版本？现有客户可能开始下载新版本。">上传并发布加密操作包</button></div>
       </form>
@@ -268,13 +268,12 @@ function release_package_overview(): void {
       <div class="card-head package-subsection-head"><h2>操作包概览</h2></div>
       <form class="device-search-form admin-search-form" method="get" action="index.php">
         <input type="hidden" name="view" value="<?=h($packageView)?>">
-        <label for="pkg-history-filter">操作包 ID</label>
-        <input id="pkg-history-filter" name="pkg_q" maxlength="32" pattern="[a-z0-9-]*"
+        <input aria-label="操作包 ID" id="pkg-history-filter" name="pkg_q" maxlength="32" pattern="[a-z0-9-]*"
           value="<?=h($pkgQ)?>" placeholder="筛选操作包 ID">
         <button type="submit" class="btn">搜索</button>
         <?php if($pkgQ!==''): ?><a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>$packageView]).'#legacy-operation-packages')?>">清除</a><?php endif ?>
       </form>
-      <div class="table-scroll package-summary-table" tabindex="0" role="region" aria-label="操作包概览表格" data-scroll-key="package-summary"><table><thead><tr><th>包 ID</th><th>最新版本</th><th>当前可下载版本</th><th>版本总数</th><th>累计下载</th><th>近 30 天</th><th>最后下载</th></tr></thead><tbody>
+      <div class="table-scroll package-summary-table" tabindex="0" role="region" aria-label="操作包概览表格" data-scroll-key="package-summary"><table><thead><tr><th>包 ID</th><th>最新版本</th><th title="当前可下载版本">可下载</th><th title="版本总数">版本数</th><th>累计下载</th><th>近 30 天</th><th title="最后下载（UTC）">最后下载<br><span class="table-column-note">UTC</span></th></tr></thead><tbody>
         <?php foreach ($categories as $category=>$packages): ?>
         <tr class="package-category-row"><td colspan="7"><strong><?=h($category)?></strong> <small class="muted">· <?=count($packages)?> 个独立操作包</small></td></tr>
         <?php foreach ($packages as $id=>$g): $c=$stats[$id]??[]; ?>
@@ -283,8 +282,8 @@ function release_package_overview(): void {
         <?php endforeach ?>
         <?php if (!$groups): ?><tr><td colspan="7" class="empty-result"><?=$pkgQ!==''?'没有符合条件的操作包':($canEdit?'尚无操作包，可以上传第一份加密封装 JSON':'尚无操作包')?></td></tr><?php endif ?>
       </tbody></table></div>
-      <div class="card-head package-subsection-head package-history-head"><h2>历史版本与上下架</h2><span class="count">每页 10 条</span></div>
-      <div class="table-scroll package-history-table" tabindex="0" role="region" aria-label="操作包历史版本表格" data-scroll-key="package-history"><table><thead><tr><th>操作包</th><th>版本</th><th>状态</th><th>发布时间（UTC）</th><th>操作</th></tr></thead><tbody>
+      <div class="card-head package-subsection-head package-history-head"><h2>历史版本与上下架</h2><span class="table-timezone">UTC</span><span class="count">每页 10 条</span></div>
+      <div class="table-scroll package-history-table" tabindex="0" role="region" aria-label="操作包历史版本表格" data-scroll-key="package-history"><table><thead><tr><th>操作包</th><th>版本</th><th>状态</th><th title="发布时间（UTC）">发布时间</th><th>操作</th></tr></thead><tbody>
         <?php foreach ($rows as $p): ?>
         <tr><td><small class="muted"><?=h(phonehub_operation_package_category((string)$p['package_id']))?></small> · <?=h($p['package_id'])?></td><td>v<?=(int)$p['version']?></td><td><span class="pill <?=(int)$p['enabled']?'ok':'off'?>"><?=(int)$p['enabled']?'已启用':'已停用'?></span></td><td><?=h($p['created_at'])?></td><td>
           <?php if ($canEdit): ?><button class="small-link" data-action="package-toggle" data-id="<?=(int)$p['id']?>"><?=(int)$p['enabled']?'停用':'恢复'?></button>
@@ -328,14 +327,15 @@ function release_download_history_view(): void {
         'view'=>'releases','download_q'=>$keyword,'download_page'=>$n]).'#operation-download-history';
     ?>
     <section class="card" id="operation-download-history">
-      <div class="card-head"><h2>操作包下载记录</h2><span class="count">共 <?=$total?> 条</span></div>
+      <div class="card-head"><h2>操作包下载记录</h2><span class="table-timezone">UTC</span><span class="count">共 <?=$total?> 条</span></div>
       <form class="device-search-form admin-search-form" method="get" action="index.php">
         <input type="hidden" name="view" value="releases">
         <input id="operation-download-q" aria-label="客户账号 / 操作包 ID" name="download_q" maxlength="64"
           value="<?=h($keyword)?>" placeholder="搜索客户或包 ID">
-        <button class="btn" type="submit">查询</button>
+        <button class="btn primary" type="submit">查询</button>
+        <?php if($keyword!==''): ?><a class="btn" href="index.php?view=releases#operation-download-history">重置</a><?php endif ?>
       </form>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="download-history"><table><thead><tr><th>下载时间（UTC）</th><th>客户账号</th><th>操作包 ID</th></tr></thead><tbody>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="download-history"><table><thead><tr><th title="下载时间（UTC）">下载时间</th><th>客户账号</th><th>操作包 ID</th></tr></thead><tbody>
         <?php foreach($rows as $row): ?>
         <tr><td><?=h($row['downloaded_at'])?></td><td><?=h($row['username']??'账号已删除')?></td><td><?=h($row['package_id'])?></td></tr>
         <?php endforeach ?>
@@ -431,12 +431,12 @@ function release_admin_view(): void {
       <form data-ajax="release_publish" enctype="multipart/form-data">
        <input type="hidden" name="action" value="release_publish">
        <div class="form-grid">
-        <div class="field"><label>更新目标</label><select name="platform"><option value="core">core（客户端核心）</option><option value="douyin">douyin（抖音模块）</option><option value="xiaohongshu">xiaohongshu（小红书模块）</option><option value="mcp">mcp（MCP 连接包）</option><option value="mcp-codex">mcp-codex（Codex MCP）</option><option value="mcp-harness">mcp-harness（DeepSeek Harness MCP）</option><option value="skill">skill（Skill 技能包）</option></select></div>
-        <div class="field"><label>发布渠道</label><select name="channel"><option value="stable">正式版 stable</option><option value="beta">测试版 beta</option></select></div>
-        <div class="field"><label>版本号</label><input name="version" required placeholder="1.0.1" pattern="[0-9]+\.[0-9]+\.[0-9]+([\-][0-9a-zA-Z.-]+)?"></div>
-        <div class="field"><label>最低客户端版本</label><input name="min_client" required value="0.7.1"></div>
-        <div class="field span2"><label>更新 ZIP</label><input name="file" type="file" accept=".zip,application/zip" required></div>
-        <div class="field span2"><label>版本说明</label><textarea name="notes" maxlength="1000" rows="3" placeholder="更新内容与兼容提醒"></textarea></div>
+        <div class="field"><label for="release-upload-platform">更新目标</label><select id="release-upload-platform" name="platform"><option value="core">core（客户端核心）</option><option value="douyin">douyin（抖音模块）</option><option value="xiaohongshu">xiaohongshu（小红书模块）</option><option value="mcp">mcp（MCP 连接包）</option><option value="mcp-codex">mcp-codex（Codex MCP）</option><option value="mcp-harness">mcp-harness（DeepSeek Harness MCP）</option><option value="skill">skill（Skill 技能包）</option></select></div>
+        <div class="field"><label for="release-upload-channel">发布渠道</label><select id="release-upload-channel" name="channel"><option value="stable">正式版 stable</option><option value="beta">测试版 beta</option></select></div>
+        <div class="field"><label for="release-upload-version">版本号</label><input id="release-upload-version" name="version" required placeholder="1.0.1" pattern="[0-9]+\.[0-9]+\.[0-9]+([\-][0-9a-zA-Z.-]+)?"></div>
+        <div class="field"><label for="release-upload-min">最低客户端版本</label><input id="release-upload-min" name="min_client" required value="0.7.1"></div>
+        <div class="field span2"><label for="release-upload-file">更新 ZIP</label><input id="release-upload-file" name="file" type="file" accept=".zip,application/zip" required></div>
+        <div class="field span2"><label for="release-upload-notes">版本说明</label><textarea id="release-upload-notes" name="notes" maxlength="1000" rows="3" placeholder="更新内容与兼容提醒"></textarea></div>
        </div><div class="editor-actions"><button class="btn primary" data-confirm-submit="确认发布此版本并签署更新包？版本号发布后不可重复。">上传并签名发布</button></div>
       </form>
       <details class="help-details"><summary>签名与部署要求</summary>
@@ -454,9 +454,9 @@ function release_admin_view(): void {
     <div class="card" id="release-history"><div class="card-head"><h2>已发布版本</h2><span class="count"><?=$releaseCount?> 个版本；每页 10 条</span></div>
       <form class="device-search-form admin-search-form" method="get" action="index.php">
         <input type="hidden" name="view" value="releases">
-        <label for="release-history-filter">目标、渠道或版本号</label>
-        <input id="release-history-filter" name="release_q" maxlength="48" value="<?=h($releaseQ)?>" placeholder="core / stable / 1.0.0">
-        <button type="submit" class="btn">筛选版本</button>
+        <input aria-label="目标、渠道或版本号" id="release-history-filter" name="release_q" maxlength="48" value="<?=h($releaseQ)?>" placeholder="core / stable / 1.0.0">
+        <button type="submit" class="btn primary" aria-label="筛选版本">查询</button>
+        <?php if($releaseQ!==''): ?><a class="btn" href="index.php?view=releases#release-history">重置</a><?php endif ?>
       </form>
       <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="releases"><table><thead><tr><th>目标</th><th>渠道</th><th>版本</th><th title="最低客户端版本">最低版本</th><th>大小</th><th>状态</th><th>操作</th></tr></thead><tbody>
         <?php foreach($list as $x): ?><tr><td><?=h($x['platform'])?></td><td><?=h($x['channel'])?></td><td><b><?=h($x['version'])?></b></td><td><?=h($x['min_client'])?></td><td><?=number_format((int)$x['size_bytes']/1024/1024,2)?> MB</td><td><span class="pill <?=(int)$x['enabled']?'ok':'off'?>"><?=(int)$x['enabled']?'已发布':'已停用'?></span></td><td><div class="row-actions"><button class="small-link" data-action="release-toggle" data-id="<?=(int)$x['id']?>"><?=(int)$x['enabled']?'暂停下载':'恢复下载'?></button>

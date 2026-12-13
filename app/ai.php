@@ -300,21 +300,21 @@ function ai_admin_view(): void {
     <div class="card" id="ai-management"><div class="card-head"><h2>服务端 AI 中转</h2><span class="pill <?=$s['enabled']?'ok':'off'?>"><?=$s['enabled']?'已开放':'已关闭'?></span></div>
       <form data-ajax="ai_settings_save">
         <input type="hidden" name="action" value="ai_settings_save">
-        <div class="form-grid">
-          <div class="field"><label>默认模型（DeepSeek）</label><select name="model"><?php foreach(AI_ALLOWED_MODELS as $m): ?><option value="<?=h($m)?>" <?=$s['model']===$m?'selected':''?>><?=h($m)?></option><?php endforeach ?></select></div>
-          <div class="field"><label>服务器 DeepSeek API Key（留空不修改）</label><input type="password" name="api_key" autocomplete="new-password" placeholder="<?=$s['server_key_configured']?'已安全配置；留空保持不变':'尚未配置，请粘贴服务端密钥'?>"></div>
-          <div class="field"><label>单次最大输出 Token</label><input type="number" name="max_tokens" min="256" max="8192" value="<?=$s['max_tokens']?>"></div>
-          <div class="field"><label>每客户每分钟请求上限</label><input type="number" name="requests_per_minute" min="1" max="30" value="<?=$s['requests_per_minute']?>"></div>
+        <div class="form-grid ai-settings-grid">
+          <div class="field"><label for="ai-model">默认模型（DeepSeek）</label><select id="ai-model" name="model"><?php foreach(AI_ALLOWED_MODELS as $m): ?><option value="<?=h($m)?>" <?=$s['model']===$m?'selected':''?>><?=h($m)?></option><?php endforeach ?></select></div>
+          <div class="field"><label for="ai-api-key">服务器 API Key <span class="field-note"><?=$s['server_key_configured']?'已配置':'未配置'?></span></label><input id="ai-api-key" type="password" name="api_key" autocomplete="new-password" placeholder="<?=$s['server_key_configured']?'留空不修改':'输入 DeepSeek API Key'?>"></div>
+          <div class="field"><label for="ai-max-tokens">单次最大输出 Token</label><input id="ai-max-tokens" type="number" name="max_tokens" min="256" max="8192" value="<?=$s['max_tokens']?>"></div>
+          <div class="field"><label for="ai-rate">请求上限（每客户 / 分钟）</label><input id="ai-rate" type="number" name="requests_per_minute" min="1" max="30" value="<?=$s['requests_per_minute']?>"></div>
           <div class="field"><label class="settings-switch"><span>允许客户使用 AI</span><input type="checkbox" name="enabled" <?=$s['enabled']?'checked':''?>><span class="settings-switch-ui" aria-hidden="true"></span></label></div>
           <div class="field"><label class="settings-switch"><span>允许客户端自带 Key</span><input type="checkbox" name="client_key_enabled" <?=$s['client_key_enabled']?'checked':''?>><span class="settings-switch-ui" aria-hidden="true"></span></label></div>
-          <div class="field"><label class="check-row danger-action"><input type="checkbox" name="remove_api_key"> 删除已保存的服务器 Key</label></div>
-        </div><div class="editor-actions"><button class="btn primary">保存 AI 配置</button></div>
+          </div><div class="ai-settings-actions"><label class="check-row danger-action"><input type="checkbox" name="remove_api_key"> 删除已保存的服务器 Key</label><button class="btn primary">保存 AI 配置</button></div>
       </form>
       <details class="help-details" data-refresh-key="ai-key-help"><summary>密钥与授权规则</summary><p>服务器 Key 加密保存，仅使用 DeepSeek 官方接口，不向客户端下发密钥；调用记录不保存对话内容。自带 Key 仅对单独授权客户生效。请备份 <code>storage/ai-master.key</code>，否则无法恢复服务器 Key。</p></details>
     </div>
-    <div class="card"><div class="card-head"><h2>AI 调用记录</h2><span class="count">今日 <?=$today?> 次 · 最近 100 条</span></div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>时间</th><th>客户</th><th>模式</th><th>模型</th><th>状态</th><th>HTTP</th><th>Token</th><th>耗时</th></tr></thead><tbody>
+    <div class="card"><div class="card-head"><h2>AI 调用记录</h2><span class="table-timezone">北京时间</span><span class="count">今日（UTC）<?=$today?> 次 · 最近 100 条</span></div>
+      <div class="table-scroll" data-scroll-key="ai-usage" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th title="时间（北京时间）">时间</th><th>客户</th><th>模式</th><th>模型</th><th>状态</th><th>HTTP</th><th>Token<br><span class="table-column-note">输入 / 输出</span></th><th>耗时</th></tr></thead><tbody>
       <?php foreach($usage as $u): ?><tr><td><?=h(utc_to_cn($u['created_at']))?></td><td><?=h($u['username'])?></td><td><?=h($u['mode'])?></td><td><?=h($u['model'])?></td><td><?=h($u['status'])?></td><td><?=(int)$u['http_status']?></td><td><?=(int)$u['prompt_tokens']?> / <?=(int)$u['completion_tokens']?></td><td><?=(int)$u['elapsed_ms']?> ms</td></tr><?php endforeach ?>
+      <?php if(!$usage): ?><tr><td colspan="8" class="empty-result">暂无 AI 调用记录</td></tr><?php endif ?>
       </tbody></table></div>
     </div>
     <?php
