@@ -313,6 +313,9 @@
           throw new Error('任务面板状态不一致');
         preserveDetails(task,next);
         task.replaceWith(next);
+        const summary=$('[data-github-summary-status]');
+        const stateLabel=$('.maintenance-state .pill',next);
+        if(summary&&stateLabel)summary.textContent=stateLabel.textContent;
         githubUnchanged=0;
         githubDelay=5000;
         const remove=$('[data-action="github-cleanup-remove"]');
