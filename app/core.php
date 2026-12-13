@@ -640,8 +640,8 @@ function csrf(): string {
     return $_SESSION['csrf'];
 }
 function check_csrf(): void {
-    $sent = (string)($_POST['csrf'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
-    if (!hash_equals(csrf(), $sent)) throw new RuntimeException('请求已过期，请刷新页面后重试');
+    $sent = $_POST['csrf'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+    if (!is_string($sent) || !hash_equals(csrf(), $sent)) throw new RuntimeException('请求已过期，请刷新页面后重试');
 }
 function admin_id(): int { return (int)($_SESSION['admin_id'] ?? 0); }
 function require_admin(): void {
@@ -671,6 +671,13 @@ function admin_role(): string {
  * This does NOT enforce reseller tenancy or customer data ownership.
  */
 final class PhoneHubPermissionException extends RuntimeException {}
+/** Keep validation feedback, but never expose database or internal PHP errors. */
+function phonehub_admin_error_response(Throwable $error): array {
+    if($error instanceof PhoneHubPermissionException)return [403,$error->getMessage()];
+    if($error instanceof PDOException)return [400,'数据库操作失败，请检查是否重复或数据格式不正确'];
+    if($error instanceof RuntimeException && $error->getMessage()!=='')return [400,$error->getMessage()];
+    return [500,'服务器内部异常，请刷新页面核对操作结果'];
+}
 function phonehub_role_can_view(string $role,string $view): bool {
     // Keep the protected original owner, add two selectable roles. Legacy
     // viewers are never promoted silently during an upgrade.

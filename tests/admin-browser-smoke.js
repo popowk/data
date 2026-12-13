@@ -296,6 +296,7 @@ async function main(){
     const secondChoice=page.getByRole('checkbox',{name:'选择 ci_page_fixture_1',exact:true});
     await secondChoice.waitFor();
     assert.match(await bulk.locator('output').innerText(),/其他页 1 位/);
+    assert.equal(await page.locator('#customer-list h2').evaluate(el=>document.activeElement===el),true);
     await secondChoice.check();
     await bulk.getByLabel('批量操作').selectOption('delete');
     await bulk.getByRole('button',{name:'删除所选',exact:true}).click();
@@ -461,8 +462,10 @@ async function main(){
       assert.equal(await page.locator('.card').first().evaluate(el=>getComputedStyle(el).backgroundColor), 'rgb(25, 35, 50)');
     }
     await page.setViewportSize({width:320,height:720});
-    for(const view of ['dashboard','accounts','devices','client_logs','update']){
+    for(const view of ['dashboard','accounts','groups','plans','account_history','devices','client_logs','communications','releases','cloud_features','admins','audit','performance','update']){
       await goto(view);await noOverflow('320px '+view);
+      for(const tab of await page.locator('.admin-tab').all())
+        assert.ok(await tab.evaluate(el=>el.getBoundingClientRect().height>=36),'narrow tab target');
     }
     await page.setViewportSize({width:1280,height:900});
     await goto('accounts');await noOverflow('desktop dark');

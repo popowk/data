@@ -15,7 +15,9 @@ if (!installed()) { header('Location: install.php'); exit; }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         check_csrf();
-        $action = (string)($_POST['action'] ?? '');
+        $action = $_POST['action'] ?? '';
+        if(!is_string($action)||!preg_match('/^[a-z_]{1,80}$/D',$action))
+            throw new RuntimeException('无效的管理操作');
         if ($action === 'login') {
             $rawName=$_POST['username']??null;$pass=$_POST['password']??null;
             if (!is_string($rawName) || !is_string($pass) || strlen($rawName)>256 || strlen($pass)>1024)
@@ -329,10 +331,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         feature_action($action);
         throw new RuntimeException('未知操作');
     } catch (Throwable $e) {
-        if (db_safe_in_transaction()) db()->rollBack();
-        $message = $e instanceof PDOException ? '数据库操作失败，请检查是否重复或数据格式不正确' : $e->getMessage();
+        [$status,$message]=phonehub_admin_error_response($e);
+        try {
+            if(db_safe_in_transaction())db()->rollBack();
+        } catch(Throwable $rollback) {
+            error_log('PhoneHub admin rollback: '.get_class($rollback));
+            $status=500;$message='操作结果未核实，请刷新页面后检查';
+        }
         error_log('PhoneHub admin: '.get_class($e));
-        json_response(['ok'=>false,'error'=>$message],$e instanceof PhoneHubPermissionException ? 403 : 400);
+        json_response(['ok'=>false,'error'=>$message],$status);
     }
 }
 function db_safe_in_transaction(): bool {

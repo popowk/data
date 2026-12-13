@@ -10,6 +10,18 @@ require_once dirname(__DIR__).'/app/features.php';
 require dirname(__DIR__).'/app/updater.php';
 require_once dirname(__DIR__).'/api/extensions.php';
 
+// Admin error classification must retain actionable validation messages
+// without returning database statements, stack traces or internal PHP paths.
+foreach([
+    [new RuntimeException('输入格式无效'),400,'输入格式无效'],
+    [new PhoneHubPermissionException('无权访问'),403,'无权访问'],
+    [new PDOException('private SQL detail'),400,'数据库操作失败，请检查是否重复或数据格式不正确'],
+    [new TypeError('private implementation detail'),500,'服务器内部异常，请刷新页面核对操作结果']
+] as [$exception,$status,$message]){
+    if(phonehub_admin_error_response($exception)!==[$status,$message])
+        throw new RuntimeException('admin error classification failed');
+}
+
 // The update lock is shared by checks, installs and offline recovery.
 // Exercise isolated lock contention without downloading or replacing files.
 $lockDir=sys_get_temp_dir().'/phonehub-update-lock-'.bin2hex(random_bytes(8));
