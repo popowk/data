@@ -639,15 +639,18 @@
   let historySweepRunning=false;
   async function runHistorySweep(trigger){
     if(historySweepRunning)return;
-    const versions=trigger.dataset.includeVersions==='1';
-    if(!confirm('确认按默认保留期限清理全部历史日志、统计、过期会话及已处理反馈'+(versions?'，同时清理符合保留规则的旧操作包和核心版本':'')+'？近期记录、客户授权、设备及密钥不会删除。此操作不可撤销。'))return;
+    const versions=trigger.dataset.includeVersions==='1', remote=trigger.dataset.includeGithub==='1';
+    if(remote&&githubBusy)return;
+    if(!confirm('确认按默认保留期限清理全部历史日志、统计、过期会话及已处理反馈'+(versions?'，同时清理符合保留规则的旧操作包和核心版本':'')+(remote?'，并清理已核验 GitHub 历史资源（请先暂停客户端发布，旧下载链接将失效）':'')+'？近期记录、客户授权、设备及密钥不会删除。此操作不可撤销。'))return;
     historySweepRunning=true;
+    if(remote){githubBusy=true;stopGithubTimer();}
     const counts=new Map();
     let removed=0,packages=0,cores=0,remaining=0,versionRemaining=0,protectedVersions=0,failed=false,finished=false,round=0;
     const describe=()=>['已清理历史记录 '+removed+' 条'+(versions?'，旧操作包 '+packages+' 个、核心版本 '+cores+' 个':''),
       ...Array.from(counts.values()).filter(x=>x.removed||x.error).map(x=>x.label+'：'+x.removed+' 条'+(x.error?'（'+x.error+'）':'')),
       ...(protectedVersions?['受保护核心版本：'+protectedVersions+' 个']:[]),
       ...(remaining||versionRemaining?['已知剩余：'+remaining+' 条历史记录、'+versionRemaining+' 个旧版本']:[])].join('\n');
+    let remoteStatus='';
     const show=message=>{const out=$('#history-cleanup-result');if(out)out.textContent=message;};
     try{
       for(round=1;round<=20;round++){
@@ -676,15 +679,22 @@
         if(!remaining&&!versionRemaining){finished=true;break;}
         if(!r.removed&&!r.versions?.packages_deleted&&!r.versions?.core_deleted)break;
       }
+      if(remote&&!failed&&finished){
+        show('本地清理完成，正在提交 GitHub 清理…\n'+describe());
+        await request('github_cleanup_auto',{confirmed:'1'});
+        remoteStatus='GitHub 清理已提交，见发布资源任务状态';
+      }
     }catch(error){
       failed=true;
       counts.set('request_error',{label:'请求',removed:0,error:error.message});
     }finally{
       await refreshAfterSuccess();
       historySweepRunning=false;
-      setActionBusy($('[data-action="history-cleanup-all"]'),false);
+      if(remote){githubBusy=false;githubUnchanged=0;githubDelay=5000;scheduleGithubPoll();}
+      const button=$('[data-action="history-cleanup-all"]');
+      setActionBusy(button,remote&&githubTask()?.dataset.githubTaskState==='pending');
       const status=failed?'清理部分完成或结果待核对':finished?'清理完成':'已达本次批次上限，请再次清理剩余记录';
-      show(status+'\n'+describe());
+      show(status+'\n'+describe()+(remoteStatus?'\n'+remoteStatus:''));
       toast(status+'：历史记录 '+removed+' 条'+(versions?'，旧版本 '+(packages+cores)+' 个':''),failed);
     }
   }
@@ -702,7 +712,7 @@
     if(action==='history-cleanup-all'){await runHistorySweep(trigger);return;}
     if (action==='github-cleanup-status'){await pollGithubStatus();return;}
     if (['github-cleanup-preview','github-cleanup-remove','github-cleanup-apply','github-cleanup-auto'].includes(action)) {
-      if(githubBusy)return;
+      if(githubBusy||historySweepRunning)return;
       const fields={};
       if(action==='github-cleanup-auto'){
         if(!confirm('一键扫描并清理符合保留规则的历史附件、启动器、Release、标签及分支？请先暂停客户端发布。当前及回退版本和必要依赖保留，独立发布历史先归档。旧资源链接将失效，此操作不可撤销。'))return;
