@@ -28,6 +28,7 @@ try {
         $dest=$root.'/'.$path;
         if (!is_dir(dirname($dest))) mkdir(dirname($dest),0700,true);
         verify(file_put_contents($dest,$bytes)!==false,'failed preparing fixture: '.$path);
+        verify(chmod($dest,0644),'failed setting fixture mode: '.$path);
     }
     // A legacy two-pass upgrade reaches this point WITHOUT automation/v1.
     // Verify the installer may create both missing levels, not just one.
@@ -90,8 +91,8 @@ try {
     // Inject failure only after the new two-level file has been installed.
     // Rollback must restore every old file AND remove the new entry and dirs.
     try {
-        update_install_files($changed,$root,$store,static function(string $path,int $installed) use ($changed): void {
-            if ($installed>=count($changed)-1)
+        update_install_files($changed,$root,$store,static function(string $path,int $installed): void {
+            if ($path==='version.json')
                 throw new RuntimeException('CI simulated failure');
         });
         throw new RuntimeException('simulated failure unexpectedly installed');
@@ -141,9 +142,15 @@ try {
         if ($path===$nested) continue;
         verify(file_get_contents($root.'/'.$path)===$bytes,'persistent rollback mismatch: '.$path);
     }
+    $unchangedPath=$root.'/index.php';
+    $preservedTime=time()-3600;
+    verify(touch($unchangedPath,$preservedTime),'cannot set unchanged file timestamp');
     $result=update_install_files($changed,$root,$store);
+    clearstatcache(true,$unchangedPath);
+    verify(filemtime($unchangedPath)===$preservedTime,'unchanged file was rewritten');
+    verify(is_file($store.'/backups/'.$result['backup'].'/index.php'),'unchanged file missing from full backup');
     verify(is_file($root.'/'.$nested),'fresh install failed to create nested API entry point');
-    verify($result['installed_count']===count(UPDATE_FILES),'installed file count mismatch');
+    verify($result['installed_count']===4 && $result['unchanged_count']===count(UPDATE_FILES)-4,'installed/unchanged file count mismatch');
     foreach($changed as $path=>$bytes) {
         verify(hash_equals(hash('sha256',$bytes),(string)hash_file('sha256',$root.'/'.$path)),
             'installed file mismatch: '.$path);
@@ -205,14 +212,14 @@ try {
     $migration=update_install_files($future,$root,$store,null,$removals);
     verify(!file_exists($gateway) && !is_link($gateway),
         'signed migration left retired gateway in place');
-    verify($migration['installed_count']===count($future)+1,
+    verify($migration['installed_count']===1 && $migration['unchanged_count']===count($future),
         'signed migration installed+removed count mismatch');
     verify(is_file($store.'/backups/'.$migration['backup'].'/app/gateway.php'),
         'removed file was not saved in rollback backup');
     verify(file_get_contents($root.'/README.md')==="This README is user-owned. Do not overwrite.\n",
         'migration touched README');
     $repeat=update_install_files($future,$root,$store,null,$removals);
-    verify($repeat['installed_count']===count($future) && !file_exists($gateway),
+    verify($repeat['installed_count']===0 && $repeat['unchanged_count']===count($future) && !file_exists($gateway),
         'repeat signed migration was not idempotent');
     $candidate=['version'=>'9.9.9','files'=>$future,'remove'=>$removals];
     $state=update_candidate_state($candidate,'9.9.9',$root);
@@ -226,8 +233,13 @@ try {
     $state=update_candidate_state($candidate,'10.0.0',$root);
     verify(!$state['available'] && $state['mirror_older'] && !$state['repair'],'older mirror enabled repair/downgrade');
     verify(update_candidate_state($candidate,'9.9.8',$root)['available'],'newer version not installable');
-    update_install_files($future,$root,$store,null,$removals);
+    $repair=update_install_files($future,$root,$store,null,$removals);
+    verify($repair['installed_count']===2 && $repair['unchanged_count']===count($future)-2,'repair must only replace damaged or missing files');
     verify(!update_candidate_state($candidate,'9.9.9',$root)['available'],'same-version repair did not restore signed files');
+    verify(chmod($root.'/assets/app.js',0600),'cannot change fixture permission');
+    $modeRepair=update_install_files($future,$root,$store,null,$removals);
+    clearstatcache(true,$root.'/assets/app.js');
+    verify($modeRepair['installed_count']===1 && (fileperms($root.'/assets/app.js')&0777)===0644,'installer skipped file with incorrect permissions');
     echo "PASS: staged updater, nested directory creation, parent symlink/blocker rejection, rollback cleanup, hashes, signed gateway removal/rollback, same-version repair and README/storage preservation\n";
 } finally {
     delete_fixture($root);
