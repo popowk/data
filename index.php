@@ -629,7 +629,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <div class="page-title"><div><h1>历史操作包</h1></div></div>
 <?php release_package_overview(); ?>
 <?php elseif($view==='update'): ?>
-<div class="page-title"><div><h1>系统维护</h1></div><nav class="section-links" aria-label="系统维护导航"><?php if($adminRole==='owner'): ?><a href="#github-maintenance">发布资源</a><?php endif ?><a href="#maintenance-history">历史清理</a><a href="?view=performance">接口性能</a><a href="?view=audit">操作记录</a><?php if($adminRole==='owner'): ?><a href="#maintenance-backup">备份密钥</a><?php endif ?></nav></div>
+<div class="page-title"><div><h1>系统维护</h1></div><nav class="section-links" aria-label="系统维护导航"><?php if($adminRole==='owner'): ?><a href="#github-maintenance">发布资源</a><?php endif ?><a href="#maintenance-history">历史清理</a><a href="#maintenance-tasks">任务中心</a><a href="?view=performance">接口性能</a><a href="?view=audit">操作记录</a><?php if($adminRole==='owner'): ?><a href="#maintenance-backup">备份密钥</a><?php endif ?></nav></div>
 <div class="card update-card" id="maintenance-update">
 <div class="card-head"><h2>程序更新 <span class="version-label">v<?=h(app_version())?></span></h2><div class="maintenance-actions"><button class="btn primary" data-action="check-update">检查更新</button><button class="btn" data-action="diagnose-update" aria-label="运行环境自检">环境自检</button><?php if($adminRole==='owner'): ?><button class="btn" id="apply-update" data-action="apply-update" disabled hidden>安装更新</button><?php endif ?></div></div>
 <p id="update-status" class="update-status" role="status" aria-live="polite">尚未检查</p><div id="update-diagnostics" class="update-status" role="status" aria-live="polite"></div></div>
@@ -669,14 +669,10 @@ if ($signingModuleReady) {
 <details class="help-details help-card" data-refresh-key="update-help"><summary>更新与回滚说明</summary><p>仅更新程序，保留数据与配置；安装前备份，写入失败尝试回滚。</p><p>镜像：<code>https://git.wksite.cn/popowk/data</code></p></details>
 <?php
 require_once __DIR__.'/app/features.php';
-if($adminRole==='owner'){
-    require_once __DIR__.'/app/release_admin.php';
-    gh_maint_view();
-}
+if($adminRole==='owner')require_once __DIR__.'/app/release_admin.php';
+phonehub_maintenance_task_view();
+if($adminRole==='owner')gh_maint_view();
 history_cleanup_admin_view();
-?>
-<div class="card"><div class="card-head"><h2>任务记录</h2></div><div class="section-links" aria-label="任务记录入口"><a href="?view=groups#bulk-job-history">批量授权任务</a><a href="?view=releases#automation-release-tasks">发布任务</a><?php if($adminRole==='owner'): ?><a href="#github-maintenance">GitHub 清理任务</a><?php endif ?><a href="#maintenance-history">本地清理结果</a></div></div>
-<?php
 if($adminRole==='owner') backup_admin_view();
 ?>
 <?php elseif($view==='account_history' && !isset($_GET['user_id'])):
