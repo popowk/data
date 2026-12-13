@@ -952,6 +952,17 @@
         .then(()=>toast('电脑 ID 已复制')).catch(()=>toast('复制失败，请手动选择',true));
     }
   });
+  function syncBulkMaster(master,total,checked){
+    if(!master)return;
+    master.checked=total>0&&checked===total;
+    master.indeterminate=checked>0&&checked<total;
+    master.disabled=total===0;
+  }
+  function syncBulkClear(control,form,count){
+    if(!control)return;
+    control.hidden=count===0;
+    control.disabled=submittingForms.has(form);
+  }
   function syncAccountSelection() {
     const form=$('#customer-bulk-form');if(!form)return;
     const rows=[...document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]')];
@@ -962,11 +973,11 @@
     const visible=rows.filter(el=>el.checked).length;
     const count=selectedAccounts.size;
     const all=$('[data-account-select-all]');
-    if(all){all.checked=rows.length>0&&visible===rows.length;all.indeterminate=visible>0&&visible<rows.length;all.disabled=rows.length===0;}
+    syncBulkMaster(all,rows.length,visible);
     const output=$('[data-account-selection-count]',form);
     if(output)output.textContent='已选 '+count+' 位'+(count>visible?'（其他页 '+(count-visible)+' 位）':'');
     const clear=$('[data-account-clear]',form);
-    if(clear){clear.hidden=count===0;clear.disabled=submittingForms.has(form);}
+    syncBulkClear(clear,form,count);
     const submit=$('button[type="submit"]',form);
     if(submit){
       const deleting=form.elements.operation.value==='delete';
@@ -992,13 +1003,13 @@
     const form=$('#device-bulk-form');if(!form)return;
     const rows=deviceSelectionRows(),count=rows.filter(el=>el.checked).length;
     const master=$('[data-device-select-all]');
-    if(master){master.checked=rows.length>0&&count===rows.length;master.indeterminate=count>0&&count<rows.length;master.disabled=!rows.length;}
+    syncBulkMaster(master,rows.length,count);
     const output=$('[data-device-selection-count]',form);
     if(output)output.textContent='已选 '+count+' 台';
     const submit=$('button[type="submit"]',form);
     if(submit)submit.disabled=!count||submittingForms.has(form);
     const clear=$('[data-device-clear]',form);
-    if(clear){clear.hidden=!count;clear.disabled=submittingForms.has(form);}
+    syncBulkClear(clear,form,count);
   }
   document.addEventListener('change',event=>{
     if(event.target.matches('[data-device-select-all]')){
