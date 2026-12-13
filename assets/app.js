@@ -274,6 +274,7 @@
       }
       syncAccountSelection();
       syncDeviceSelection();
+      syncBulkJobControls();
       if(focusTarget && !focusTarget.disabled)focusTarget.focus({preventScroll:true});
       scheduleGithubPoll();
     });
@@ -350,14 +351,25 @@
   }
   // Stateless browser runner: each request commits a bounded transaction.
   // Closing the tab simply pauses execution; the durable job remains resumable.
-  let bulkJobRunning=false;
+  let bulkJobRunning=false,bulkJobPauseRequested=false;
+  function syncBulkJobControls(){
+    const pause=$('[data-action="bulk-job-pause"]');
+    if(pause){
+      pause.hidden=!bulkJobRunning;
+      pause.disabled=bulkJobPauseRequested;
+      pause.textContent=bulkJobPauseRequested?'正在暂停…':'暂停执行';
+    }
+  }
   async function continueBulkJob(jobId) {
     if(bulkJobRunning){toast('当前已有分批任务正在执行');return;}
     bulkJobRunning=true;
-    const status=document.querySelector('#bulk-job-live');
+    bulkJobPauseRequested=false;
+    syncBulkJobControls();
     try {
       for(let step=0;step<200;step++) {
+        if(bulkJobPauseRequested)break;
         const result=await request('group_bulk_job_step',{job_id:String(jobId)});
+        const status=$('#bulk-job-live');
         const completed=(result.processed||0)+(result.conflicts||0);
         if(status)status.textContent='任务 #'+jobId+'：'+completed+' / '+result.total+
           ' 人，实际变更 '+result.changed+' 人，冲突 '+result.conflicts+
@@ -369,9 +381,11 @@
           return;
         }
       }
-      toast('单次执行已达安全步数上限，请点击继续执行');
+      toast(bulkJobPauseRequested?'任务已暂停，已完成的批次保留，可点击继续执行':'单次执行已达安全步数上限，请点击继续执行');
       await refreshAfterSuccess();
-    } finally {bulkJobRunning=false;}
+    } finally {
+      bulkJobRunning=false;bulkJobPauseRequested=false;syncBulkJobControls();
+    }
   }
   document.addEventListener('change',async event=>{
     const fileInput=event.target;
@@ -754,6 +768,10 @@
       try{const result=await request(action.replaceAll('-','_'),fields);toast(result.message);}
       catch(err){toast(err.message,true);}
       finally{await refreshAfterSuccess();githubBusy=false;githubUnchanged=0;githubDelay=5000;setActionBusy(trigger,false);scheduleGithubPoll();}
+      return;
+    }
+    if (action==='bulk-job-pause') {
+      if(bulkJobRunning){bulkJobPauseRequested=true;syncBulkJobControls();}
       return;
     }
     if (action==='bulk-job-resume') {
