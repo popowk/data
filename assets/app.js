@@ -695,7 +695,7 @@
       if(remote){githubBusy=false;githubUnchanged=0;githubDelay=5000;scheduleGithubPoll();}
       const button=$('[data-action="history-cleanup-all"]');
       setActionBusy(button,remote&&githubTask()?.dataset.githubTaskState==='pending');
-      const status=failed?'清理部分完成或结果待核对':finished?'清理完成':'已达本次批次上限，请再次清理剩余记录';
+      const status=failed?'清理部分完成或结果待核对':finished?(remoteStatus?'本地清理完成，GitHub 任务已提交':'清理完成'):'已达本次批次上限，请再次清理剩余记录';
       show(status+'\n'+describe()+(remoteStatus?'\n'+remoteStatus:''));
       toast(status+'：历史记录 '+removed+' 条'+(versions?'，旧版本 '+(packages+cores)+' 个':''),failed);
     }
