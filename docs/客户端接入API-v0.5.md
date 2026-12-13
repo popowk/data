@@ -37,6 +37,21 @@ POST ?action=login，返回：
 
 登录成功返回 `replaced_devices`（非负整数，表示本次撤销的**不同电脑数量**，0 表示无需替换），不包含被撤销设备的标识或令牌；其余字段及 API 1 协议保持兼容。密码错误、停用账号、授权到期、黑名单电脑或电脑名额为 0 时仍拒绝登录，不撤销其他电脑。
 
+### 登录核心清单与初始化快照（服务端 v0.5.128+）
+
+旧客户端不传以下字段时，登录响应保持原样。PhoneHub 0.17.89 / 更新器 1.2.7 可使用 `login_core_channel`；初始化快照 `login_bootstrap` 为新增独立可选协议，客户端需显式适配。
+
+~~~json
+{"username":"customer_001","password":"Example-Password-123","device_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","login_core_channel":"beta","client_version":"0.17.89","login_bootstrap":{"phones":[{"phone_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],"package_versions":{"douyin":0}}}
+~~~
+
+- `login_core_channel` 仅接受 beta/stable。登录事务提交后，返回 `login_core.ok=true`、`latest_version` 及 `release`（id、platform、channel、version、min_client、manifest、signature、sha256、size_bytes、filename）。客户端用内置公钥验签、核验通道和依赖；不信任响应提供的密钥。
+- 若明确无可用核心，返回 `login_core={"ok":false,"error_code":"CORE_UNAVAILABLE"}`，客户端应停止核心加载，不降级复用。查询暂时失败或清单超过 8 KiB 时省略此字段，按原 update_check 流程处理。
+- `login_bootstrap` 可为 true（不指定手机及本地包版本），或与批量心跳相同的对象（phones 最多 8 台，package_versions 最多 16 项）。返回与 license_status 相同的字段，以及 `batch.phones`（逐手机 bound/status）、`batch.packages`（版本、download_allowed、update_available）和 `batch.ai`（enabled/server_mode_available/client_key_allowed）。features 保留 MCP/Skill 等实际可用能力标识。
+- 未提供已通过校验的手机时，操作包 download_allowed 保守为 false。快照不自动绑定、解绑或刷新手机 last_seen；不返回操作包 envelope、content_key 或 AI 密钥。首次手机自检、实际下载、工作区再次登录时的实时 update_check 和周期心跳仍遵守既有校验。不能把快照当作长期授权。
+- 可选初始化数据与核心清单合计按 8 KiB 上限控制，优先保留核心清单；初始化数据异常、参数无效或超出预算时省略 login_bootstrap，客户端使用原查询流程。不会因可选查询失败撤销已提交的登录。
+- 不记录密码、会话令牌或完整登录响应。登录快照不等于整包下载或实际启动完成，性能需分别测量。
+
 ### 共用的已登录请求范例
 
 ~~~http
@@ -58,7 +73,7 @@ Authorization: Bearer <登录令牌>
 | register | username, password, device_id | HTTP 201，账号、套餐代码、授权额度、license_until |
 | scrcpy_download | 无（GET） | download_url、cache_ttl_seconds |
 | main_program_download | 无（GET） | download_url、cache_ttl_seconds |
-| login | username, password, device_id, 可选 replace_device_id | token、expires_at、entitlements |
+| login | username, password, device_id，可选 replace_device_id、login_core_channel、login_bootstrap、client_version | token、expires_at、entitlements，可选 login_core / login_bootstrap |
 | session | 无 | 现有登录状态，原 API 1 保持不变 |
 | logout | 无 | 注销当前登录令牌 |
 | password | old_password, new_password | 修改密码，保留当前会话，撤销其他会话 |
