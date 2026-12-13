@@ -98,11 +98,11 @@ async function main(){
     assert.equal(await page.locator('form[data-ajax="admin_create"]').count(),0,'global admin must not manage roles');
     await noOverflow('compact admin list');
     await goto('communications');
-    const announcement=page.locator('details[data-refresh-key="new-announcement"]');
-    await announcement.locator('summary').click();
-    assert.equal(await announcement.getByLabel('标题',{exact:true}).count(),1);
-    assert.equal(await announcement.getByLabel('公告内容',{exact:true}).count(),1);
-    assert.equal(await announcement.getByLabel('发布范围',{exact:true}).count(),1);
+    const announcementPanel=page.locator('details[data-refresh-key="new-announcement"]');
+    await announcementPanel.locator('summary').click();
+    assert.equal(await announcementPanel.getByLabel('标题',{exact:true}).count(),1);
+    assert.equal(await announcementPanel.getByLabel('公告内容',{exact:true}).count(),1);
+    assert.equal(await announcementPanel.getByLabel('发布范围',{exact:true}).count(),1);
     await noOverflow('compact announcement form');
     await goto('cloud_features');
     const capability=page.locator('form[data-ajax="cloud_features_save"]');
