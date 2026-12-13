@@ -477,10 +477,12 @@ function history_cleanup_admin_view(): void {
     require_global_admin();
     $targets=phonehub_history_cleanup_targets();
     $owner=admin_role()==='owner';
+    $githubReady=$owner&&function_exists('gh_maint_setting')&&gh_maint_setting('github_cleanup_ciphertext')!=='';
+    $githubPending=$githubReady&&(gh_maint_read_job()['state']??'')==='pending';
     ?>
     <div class="card" id="maintenance-history">
-      <div class="card-head"><h2>历史记录清理</h2><button type="button" class="btn primary" data-action="history-cleanup-all" data-include-versions="<?=$owner?'1':'0'?>">一键清理</button></div>
-      <p class="muted">按各类记录默认保留期限批量清理<?=$owner?'，同时清理符合规则的旧操作包及核心版本':''?>。</p>
+      <div class="card-head"><h2>历史记录清理</h2><button type="button" class="btn primary" data-action="history-cleanup-all" data-include-versions="<?=$owner?'1':'0'?>" data-include-github="<?=$githubReady?'1':'0'?>" <?=$githubPending?'disabled':''?>><?=$githubReady?'一键清理全部':'一键清理'?></button></div>
+      <p class="muted">按各类记录默认保留期限批量清理<?=$owner?'，同时清理符合规则的旧操作包及核心版本':''?><?=$githubReady?'，并提交 GitHub 资源清理':''?>。</p>
       <div id="history-cleanup-result" class="history-cleanup-result" role="status" aria-live="polite"></div>
       <details class="help-details" data-refresh-key="history-cleanup-policy"><summary>默认保留期限</summary>
         <dl class="maintenance-diagnostic-list"><?php foreach($targets as $key=>$config): if($key==='admin_audit'&&!$owner)continue; ?><div><dt><?=h($config['label'])?></dt><dd><?=(int)$config['default']?> 天</dd></div><?php endforeach ?></dl>
@@ -500,6 +502,13 @@ function history_cleanup_admin_view(): void {
         </div>
         <?php if($owner): ?><p class="footnote">管理员审计至少保留一年。</p><?php endif ?>
       </form>
+      <?php if($owner): ?>
+      <form class="inline-form" data-ajax="release_cleanup_apply">
+        <input type="hidden" name="action" value="release_cleanup_apply">
+        <select name="scope" aria-label="清理范围"><option value="all">操作包 + 核心</option><option value="packages">仅操作包</option><option value="core">仅核心 ZIP</option></select>
+        <button class="btn" type="submit">预览旧版本</button>
+      </form>
+      <?php endif ?>
       </details>
     </div>
     <?php
