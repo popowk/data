@@ -352,11 +352,25 @@ function phonehub_history_cleanup_targets(): array {
       'handled_feedback'=>['label'=>'已处理反馈','table'=>'phonehub_feedback','date'=>'handled_at','min'=>30,'default'=>90]
     ];
 }
+/** Persist the last confirmed batch for the current operator; do not mix owners' results. */
+function phonehub_local_cleanup_record(?array $record=null): array {
+    $key='local_cleanup_'.admin_id();
+    if($record!==null){
+        sql('INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,json_encode($record,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
+        return $record;
+    }
+    $row=json_decode((string)sql('SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?',[$key])->fetchColumn(),true);
+    return is_array($row)?$row:[];
+}
 /** One explicit policy-based sweep; bounded per table, no user-supplied SQL or retention. */
 function phonehub_history_cleanup_all(): never {
     require_global_admin();
     if(($_POST['confirmed']??'')!=='1')throw new RuntimeException('须先确认一键清理');
     $owner=admin_role()==='owner';
+    $lock=hash('sha256','phonehub-local-cleanup|'.db()->query('SELECT DATABASE()')->fetchColumn());
+    if((int)sql('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new RuntimeException('已有本地清理任务执行中');
+    try {
+    phonehub_local_cleanup_record(['state'=>'running','time'=>time()]);
     $results=[];$removed=0;$remaining=0;$errors=0;$now=time();
     foreach(phonehub_history_cleanup_targets() as $kind=>$policy){
         if($kind==='admin_audit'&&!$owner)continue;
@@ -390,8 +404,11 @@ function phonehub_history_cleanup_all(): never {
             $errors++;error_log('PhoneHub version sweep: '.get_class($e));
         }
     }
-    json_response(['ok'=>true,'removed'=>$removed,'remaining'=>$remaining,'errors'=>$errors,'results'=>$results,
-        'versions'=>$versions,'message'=>'已清理历史记录 '.$removed.' 条']);
+    $result=['ok'=>true,'removed'=>$removed,'remaining'=>$remaining,'errors'=>$errors,'results'=>$results,
+        'versions'=>$versions,'message'=>'已清理历史记录 '.$removed.' 条'];
+    phonehub_local_cleanup_record(['state'=>$errors?'partial':(($remaining||!empty($versions['remaining']))?'remaining':'complete'),'time'=>time(),'result'=>$result]);
+    } finally {sql('SELECT RELEASE_LOCK(?)',[$lock]);}
+    json_response($result);
 }
 function phonehub_history_cleanup_action(string $action): never {
     require_global_admin();
@@ -479,11 +496,23 @@ function history_cleanup_admin_view(): void {
     $owner=admin_role()==='owner';
     $githubReady=$owner&&function_exists('gh_maint_setting')&&gh_maint_setting('github_cleanup_ciphertext')!=='';
     $githubPending=$githubReady&&(gh_maint_read_job()['state']??'')==='pending';
+    $lastCleanup=phonehub_local_cleanup_record();
+    $lastResult=$lastCleanup['result']??[];
+    $lastState=$lastCleanup['state']??'';
+    $lastText='';
+    if($lastState==='running')$lastText='上一批清理结果未核实；可再次扫描并清理剩余资源。';
+    elseif($lastResult){
+        $lastText='上次确认批次（'.utc_to_cn(gmdate('Y-m-d H:i:s',(int)$lastCleanup['time'])).'）';
+        $lastText.='：历史记录 '.(int)$lastResult['removed'].' 条';
+        if(is_array($lastResult['versions']??null)&&$owner)$lastText.='，旧版本 '.((int)($lastResult['versions']['packages_deleted']??0)+(int)($lastResult['versions']['core_deleted']??0)).' 个';
+        if($lastState==='remaining')$lastText.='；尚有剩余，可一键继续';
+        elseif($lastState==='partial')$lastText.='；存在未核实或失败项目';
+    }
     ?>
     <div class="card" id="maintenance-history">
       <div class="card-head"><h2>历史记录清理</h2><button type="button" class="btn primary" data-action="history-cleanup-all" data-include-versions="<?=$owner?'1':'0'?>" data-include-github="<?=$githubReady?'1':'0'?>" <?=$githubPending?'disabled':''?>><?=$githubReady?'一键清理全部':'一键清理'?></button></div>
       <p class="muted">按各类记录默认保留期限批量清理<?=$owner?'，同时清理符合规则的旧操作包及核心版本':''?><?=$githubReady?'，并提交 GitHub 资源清理':''?>。</p>
-      <div id="history-cleanup-result" class="history-cleanup-result" role="status" aria-live="polite"></div>
+      <div id="history-cleanup-result" class="history-cleanup-result" role="status" aria-live="polite"><?=h($lastText)?></div>
       <details class="help-details" data-refresh-key="history-cleanup-policy"><summary>默认保留期限</summary>
         <dl class="maintenance-diagnostic-list"><?php foreach($targets as $key=>$config): if($key==='admin_audit'&&!$owner)continue; ?><div><dt><?=h($config['label'])?></dt><dd><?=(int)$config['default']?> 天</dd></div><?php endforeach ?></dl>
       </details>
