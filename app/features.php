@@ -369,15 +369,18 @@ function phonehub_history_cleanup_targets(): array {
       'handled_feedback'=>['label'=>'已处理反馈','table'=>'phonehub_feedback','date'=>'handled_at','min'=>30,'default'=>90]
     ];
 }
-/** Persist the last confirmed batch for the current operator; do not mix owners' results. */
-function phonehub_local_cleanup_record(?array $record=null): array {
-    $key='local_cleanup_'.admin_id();
+/** Read or write a maintenance receipt without changing its storage key. */
+function phonehub_cleanup_receipt(string $key,?array $record=null): array {
     if($record!==null){
         sql('INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,json_encode($record,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
         return $record;
     }
     $row=json_decode((string)sql('SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?',[$key])->fetchColumn(),true);
     return is_array($row)?$row:[];
+}
+/** Persist manual results for the current operator only. */
+function phonehub_local_cleanup_record(?array $record=null): array {
+    return phonehub_cleanup_receipt('local_cleanup_'.admin_id(),$record);
 }
 /** One explicit policy-based sweep; bounded per table, no user-supplied SQL or retention. */
 function phonehub_history_cleanup_all(): never {
@@ -391,7 +394,7 @@ function phonehub_history_cleanup_batch(bool $includeVersions): array {
     $lock=hash('sha256','phonehub-local-cleanup|'.db()->query('SELECT DATABASE()')->fetchColumn());
     if((int)sql('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new RuntimeException('已有本地清理任务执行中');
     try {
-    phonehub_local_cleanup_record(['state'=>'running','time'=>time()]);
+    if($includeVersions)phonehub_local_cleanup_record(['state'=>'running','time'=>time()]);
     $results=[];$removed=0;$remaining=0;$errors=0;$now=time();
     foreach(phonehub_history_cleanup_targets() as $kind=>$policy){
         if($kind==='admin_audit'&&!$owner)continue;
@@ -427,7 +430,7 @@ function phonehub_history_cleanup_batch(bool $includeVersions): array {
     }
     $result=['ok'=>true,'removed'=>$removed,'remaining'=>$remaining,'errors'=>$errors,'results'=>$results,
         'versions'=>$versions,'message'=>'已清理历史记录 '.$removed.' 条'];
-    phonehub_local_cleanup_record(['state'=>$errors?'partial':(($remaining||!empty($versions['remaining']))?'remaining':'complete'),'time'=>time(),'result'=>$result]);
+    if($includeVersions)phonehub_local_cleanup_record(['state'=>$errors?'partial':(($remaining||!empty($versions['remaining']))?'remaining':'complete'),'time'=>time(),'result'=>$result]);
     } finally {sql('SELECT RELEASE_LOCK(?)',[$lock]);}
     return $result;
 }
@@ -444,13 +447,7 @@ function phonehub_cleanup_schedule(?bool $enabled=null): bool {
 }
 /** Separate scheduled-run receipt: manual cleanup must not overwrite it. */
 function phonehub_cleanup_cron_record(?array $record=null): array {
-    $key='local_cleanup_cron_result';
-    if($record!==null){
-        sql('INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,json_encode($record,JSON_THROW_ON_ERROR)]);
-        return $record;
-    }
-    $row=json_decode((string)sql('SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?',[$key])->fetchColumn(),true);
-    return is_array($row)?$row:[];
+    return phonehub_cleanup_receipt('local_cleanup_cron_result',$record);
 }
 function phonehub_cleanup_cron(): int {
     if(PHP_SAPI!=='cli')throw new LogicException('CLI only');
@@ -617,6 +614,18 @@ function phonehub_bulk_job_history_view(): void {
         </section>
     <?php
 }
+function phonehub_cleanup_cron_text(array $receipt): string {
+    $text=match($receipt['state']??''){
+        'running'=>'结果未核实','complete'=>'已完成','remaining'=>'尚有剩余',
+        'partial'=>'部分失败','paused'=>'已暂停','failed'=>'执行失败',default=>'尚无执行回执'
+    };
+    if(!empty($receipt['time'])){
+        $text.=' · '.utc_to_cn(gmdate('Y-m-d H:i:s',(int)$receipt['time']));
+        $text.=' · 清理 '.(int)($receipt['removed']??0).' 条 / '.(int)($receipt['batches']??0).' 批';
+        if(!empty($receipt['remaining']))$text.=' · 剩余 '.(int)$receipt['remaining'].' 条';
+    }
+    return $text;
+}
 /** Read-only summary; no background dispatch or network calls. */
 function phonehub_maintenance_task_view(): void {
     require_global_admin();
@@ -635,12 +644,7 @@ function phonehub_maintenance_task_view(): void {
         ['本地清理',$localState,'#maintenance-history']
     ];
     if($owner){
-        $cron=phonehub_cleanup_cron_record();
-        $cronState=match($cron['state']??''){
-            'running'=>'结果未核实','complete'=>'已完成','remaining'=>'尚有剩余','partial'=>'部分失败','paused'=>'已暂停','failed'=>'执行失败',default=>'尚无执行回执'
-        };
-        $cronText=(phonehub_cleanup_schedule()?'已启用':'已关闭').' · '.$cronState;
-        if(!empty($cron['time']))$cronText.=' · '.utc_to_cn(gmdate('Y-m-d H:i:s',(int)$cron['time']));
+        $cronText=(phonehub_cleanup_schedule()?'已启用':'已关闭').' · '.phonehub_cleanup_cron_text(phonehub_cleanup_cron_record());
         $rows[]=['定时清理',$cronText,'#maintenance-history'];
         $job=gh_maint_read_job();
         $remoteState=match($job['state']??''){
@@ -685,6 +689,7 @@ function history_cleanup_admin_view(): void {
       <div id="history-cleanup-result" class="history-cleanup-result" role="status" aria-live="polite"><?=h($lastText)?></div>
       <?php if($owner): ?>
       <details class="help-details" data-refresh-key="history-cleanup-schedule"><summary>定时清理</summary>
+        <p class="muted"><?=h(phonehub_cleanup_cron_text(phonehub_cleanup_cron_record()))?></p>
         <form class="inline-form" data-ajax="history_cleanup_schedule">
           <input type="hidden" name="action" value="history_cleanup_schedule">
           <label class="check-row"><input type="checkbox" name="enabled" <?=phonehub_cleanup_schedule()?'checked':''?>>允许每天自动清理历史记录</label>
