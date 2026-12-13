@@ -555,7 +555,7 @@ TEST_RESPONSE="$globalMain" python3 -c 'import os,json;j=json.loads(os.environ["
 globalScrcpy=$(curl -sS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=scrcpy_url_save' --data-urlencode 'download_url=https://down.tmd.pet/scrcpy/scrcpy-win64-v5.0.1.zip')
 TEST_RESPONSE="$globalScrcpy" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);assert j["ok"],j'
 # Sensitive owner functions must remain inaccessible even to global admins.
-for action in admin_create admin_role_change backup_key_generate update_apply signing_generate automation_token_create automation_token_revoke automation_token_rotate automation_release_approve automation_release_reject release_delete release_cleanup_preview release_cleanup_apply github_cleanup_save github_cleanup_remove github_cleanup_preview github_cleanup_status github_cleanup_apply logs_purge; do
+for action in admin_create admin_role_change backup_key_generate update_apply signing_generate automation_token_create automation_token_revoke automation_token_rotate automation_release_approve automation_release_reject release_delete release_cleanup_preview release_cleanup_apply github_cleanup_save github_cleanup_remove github_cleanup_preview github_cleanup_status github_cleanup_apply github_cleanup_auto history_cleanup_schedule logs_purge; do
   status=$(curl -sS -b "$globalCookies" -o "$globalHtml" -w '%{http_code}' -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode "action=$action")
   test "$status" = 403 || { echo "global POST allowed $action ($status)" >&2; exit 1; }
 done
@@ -1215,6 +1215,14 @@ TEST_RESPONSE="$unconfirmed" python3 -c 'import os,json;assert not json.loads(os
 sweep=$(curl -fsS -b "$globalCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$globalCsrf" --data-urlencode 'action=history_cleanup_all' --data-urlencode 'confirmed=1')
 TEST_RESPONSE="$sweep" python3 -c 'import os,json;j=json.loads(os.environ["TEST_RESPONSE"]);r={x["kind"]:x for x in j["results"]};assert j["ok"] and j["errors"]==0 and j["versions"] is None and "admin_audit" not in r and r["client_logs"]["removed"]>=5 and r["replacement_events"]["removed"]>=5 and r["package_downloads"]["removed"]>=5,j'
 rm -f "$globalCookies" "$globalHtml"
+# Default scheduled cleanup must not delete anything until explicitly enabled.
+php index.php --maintenance-cron
+schedule=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=history_cleanup_schedule' --data-urlencode 'enabled=1')
+TEST_RESPONSE="$schedule" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
+php index.php --maintenance-cron
+php index.php --maintenance-cron
+schedule=$(curl -fsS -b "$adminCookies" -X POST 'http://127.0.0.1:18765/index.php' --data-urlencode "csrf=$CSRF" --data-urlencode 'action=history_cleanup_schedule')
+TEST_RESPONSE="$schedule" python3 -c 'import os,json;assert json.loads(os.environ["TEST_RESPONSE"])["ok"]'
 php -r '
 require "app/core.php";
 if((int)sql("SELECT COUNT(*) FROM phonehub_client_logs WHERE event=?",["ci_old"])->fetchColumn()!==0 ||

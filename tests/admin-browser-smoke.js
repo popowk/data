@@ -71,6 +71,7 @@ async function main(){
     await skip.focus();await page.keyboard.press('Enter');
     assert.equal(await page.locator('#content').evaluate(el=>document.activeElement===el),true);
     assert.equal(await mainNav.locator('[aria-current="page"]').count(),1);
+    assert.equal(await mainNav.getByRole('link').count(),7);
     assert.equal(await mainNav.getByRole('link',{name:'历史操作包',exact:true}).count(),0);
     assert.equal(await page.locator('.admin-context').innerText().then(s=>s.includes('全局管理员')),true);
     for(const [view,route] of [['performance','update'],['audit','update'],['account_history','accounts']]){
@@ -91,6 +92,10 @@ async function main(){
     await goto('account_history');
     assert.equal(await page.locator('.table-timezone').innerText(),'北京时间');
     await noOverflow('compact deleted customer archive');
+    await goto('devices&user_id=1');
+    assert.equal(await page.locator('.device-search-form input[name="user_id"]').inputValue(),'1');
+    assert.equal(await page.locator('.device-search-form').getByRole('link',{name:'查看全部客户'}).count(),1);
+    await noOverflow('customer scoped devices');
     await goto('client_logs&user_id=1');
     assert.equal(await page.locator('.log-customer-scope').getByRole('link',{name:'查看全部'}).getAttribute('href'),'?view=client_logs');
     assert.match(await page.getByRole('link',{name:'重置',exact:true}).getAttribute('href'),/user_id=1/);
@@ -138,7 +143,8 @@ async function main(){
     assert.equal(await registration.locator('.entitlement-options input:disabled').count(),0);
     await noOverflow('registration settings');
     await goto('groups');
-    assert.equal(await mainNav.locator('[aria-current="page"]').getAttribute('href'),'?view=groups');await noOverflow('groups');
+    assert.equal(await mainNav.locator('[aria-current="location"]').getAttribute('href'),'?view=accounts');
+    assert.equal(await page.getByRole('navigation',{name:'功能分组导航'}).locator('[aria-current="page"]').getAttribute('href'),'?view=groups');await noOverflow('groups');
     const groupForm=page.locator('form[data-ajax="group_create"]');
     await groupForm.getByLabel('新建分组名称').fill('CI Browser Group');
     await refreshed('group_create',()=>groupForm.getByRole('button',{name:'创建分组'}).click());
