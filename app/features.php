@@ -442,16 +442,16 @@ function history_cleanup_admin_view(): void {
       <details class="help-details" data-refresh-key="history-cleanup-help"><summary>清理范围</summary><p>仅清理所选历史记录，不删除授权、设备或密钥。</p></details>
       <form data-ajax="history_cleanup_apply">
         <input type="hidden" name="action" value="history_cleanup_apply">
-        <div class="form-grid">
-          <div class="field"><label>历史记录类型</label><select name="kind" id="history-cleanup-kind">
+        <div class="maintenance-cleanup-grid">
+          <div class="field"><label for="history-cleanup-kind">记录类型</label><select name="kind" id="history-cleanup-kind">
             <?php foreach($targets as $key=>$config): if ($key==='admin_audit' && !$owner) continue; ?>
             <option value="<?=h($key)?>" data-default="<?=(int)$config['default']?>" data-min="<?=(int)$config['min']?>"><?=h($config['label'])?>（至少保留 <?=(int)$config['min']?> 天）</option>
             <?php endforeach ?>
           </select></div>
-          <div class="field"><label>保留最近天数</label><input name="days" id="history-cleanup-days" type="number" min="7" max="3650" value="30" required></div>
+          <div class="field"><label for="history-cleanup-days">保留天数</label><input name="days" id="history-cleanup-days" type="number" min="7" max="3650" value="30" required></div>
+          <button type="submit" class="btn">预览并确认清理</button>
         </div>
-        <p class="footnote">管理员审计仅主账号可清理，至少保留一年。</p>
-        <div class="editor-actions"><button type="submit" class="btn">预览并确认清理</button></div>
+        <?php if($owner): ?><p class="footnote">管理员审计至少保留一年。</p><?php endif ?>
       </form>
     </div>
     <?php
@@ -803,23 +803,23 @@ function feature_view(string $view): void {
         ?><div class="page-title"><div><h1>管理员管理</h1></div></div>
         <?php if($canManageAdmins): ?>
         <div class="card"><div class="card-head"><h2>创建管理员</h2></div>
-        <form data-ajax="admin_create" class="inline-form admin-create-form"><input name="action" type="hidden" value="admin_create"><input name="username" placeholder="管理员登录名（3–64 位英文字符）" required minlength="3"><select name="role" aria-label="管理员角色" required><option value="admin">普通管理员</option><option value="global">全局管理员</option></select><button class="btn primary">创建并生成密码</button></form>
+        <form data-ajax="admin_create" class="inline-form admin-create-form"><input name="action" type="hidden" value="admin_create"><input name="username" aria-label="管理员登录名" placeholder="管理员登录名" required minlength="3" maxlength="64" autocomplete="off"><select name="role" aria-label="管理员角色" required><option value="admin">普通管理员</option><option value="global">全局管理员</option></select><button class="btn primary" aria-label="创建并生成密码">创建</button></form>
         <details class="help-details" data-refresh-key="roles-help"><summary>角色权限说明</summary><p>普通管理员管理客户、设备、套餐和日志；全局管理员还可管理发布与审计。系统安装、签名密钥和管理员权限仅主账号可操作。</p></details></div>
         <?php endif ?>
-        <div class="card"><div class="card-head"><h2>管理员列表</h2></div><div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>管理员</th><th>权限</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
-        <?php foreach($admins as $a): ?><tr><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_role_label((string)$a['role']))?><?= $a['role']==='owner'?'（受保护）':'' ?></td><td><span class="pill <?=(int)$a['enabled']?'ok':'off'?>"><?=(int)$a['enabled']?'正常':'已停用'?></span></td><td><?=h(utc_to_cn($a['created_at']))?></td><td>
+        <div class="card"><div class="card-head"><h2>管理员列表</h2><span class="table-timezone">北京时间</span><span class="count">共 <?=count($admins)?> 位</span></div><div data-scroll-key="admins" class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>管理员</th><th>权限</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
+        <?php foreach($admins as $a): ?><tr><td><b><?=h($a['username'])?></b></td><td><?=h(phonehub_role_label((string)$a['role']))?></td><td><span class="pill <?=(int)$a['enabled']?'ok':'off'?>"><?=(int)$a['enabled']?'正常':'已停用'?></span></td><td><?=h(utc_to_cn($a['created_at']))?></td><td>
         <?php if($a['role']==='owner'): ?><span class="muted">受保护</span><?php elseif($canManageAdmins): ?>
-        <form data-ajax="admin_role_change" class="inline-form row-action-form">
+        <div class="admin-row-controls"><form data-ajax="admin_role_change" class="inline-form row-action-form">
           <input type="hidden" name="action" value="admin_role_change"><input type="hidden" name="id" value="<?=(int)$a['id']?>">
           <select name="role" aria-label="调整 <?=h($a['username'])?> 的角色"><option value="admin" <?=$a['role']==='admin'?'selected':''?>>普通管理员</option><option value="global" <?=$a['role']==='global'?'selected':''?>>全局管理员</option></select><button type="submit" class="small-link" data-confirm-submit="确认更改管理员权限？该管理员需要重新登录。">保存角色</button>
         </form>
-        <button class="small-link" data-action="admin-reset" data-id="<?=(int)$a['id']?>">重置密码</button>
+        <div class="row-actions"><button class="small-link" data-action="admin-reset" data-id="<?=(int)$a['id']?>">重置密码</button>
         <button class="small-link" data-action="admin-toggle" data-id="<?=(int)$a['id']?>"><?=(int)$a['enabled']?'停用':'启用'?></button>
-        <button class="small-link" data-action="admin-delete" data-id="<?=(int)$a['id']?>">删除</button>
+        <button class="small-link danger-action" data-action="admin-delete" data-id="<?=(int)$a['id']?>">删除</button></div></div>
         <?php else: ?><span class="muted">仅主账号可管理</span>
         <?php endif ?></td></tr><?php endforeach ?></tbody></table></div></div>
         <?php if($canManageAdmins): ?><div class="card"><div class="card-head"><h2>修改密码</h2></div>
-        <form data-ajax="owner_password" class="inline-form"><input name="action" type="hidden" value="owner_password"><input type="password" name="old_password" required placeholder="当前密码"><input type="password" name="new_password" required minlength="9" placeholder="新密码（至少9位）"><button class="btn primary">修改密码</button></form></div><?php endif; ?>
+        <form data-ajax="owner_password" class="inline-form"><input name="action" type="hidden" value="owner_password"><input type="password" name="old_password" required aria-label="当前密码" autocomplete="current-password" placeholder="当前密码"><input type="password" name="new_password" required minlength="9" aria-label="新密码（至少9位）" autocomplete="new-password" placeholder="新密码（至少9位）"><button class="btn primary">修改密码</button></form></div><?php endif; ?>
         <?php
     } elseif ($view==='group_bulk') {
         $groups=sql('SELECT id,name,(SELECT COUNT(*) FROM phonehub_user_meta WHERE group_id=g.id) AS cnt FROM phonehub_groups g ORDER BY name')->fetchAll();
@@ -961,8 +961,8 @@ function feature_view(string $view): void {
         };
         ?><div class="page-title"><div><h1>客户端运行日志</h1></div></div>
         <div class="card">
-          <form method="get" action="index.php" class="client-log-filter-form" aria-label="搜索客户端运行日志">
-            <input type="hidden" name="view" value="client_logs"><?php if($filters['user_id']): ?><input type="hidden" name="user_id" value="<?=(int)$filters['user_id']?>"><span class="muted">客户 ID #<?=(int)$filters['user_id']?></span><?php endif ?>
+          <form method="get" action="index.php" class="client-log-filter-form compact-search" aria-label="搜索客户端运行日志">
+            <input type="hidden" name="view" value="client_logs"><?php if($filters['user_id']): ?><input type="hidden" name="user_id" value="<?=(int)$filters['user_id']?>"><div class="log-customer-scope"><span>客户 #<?=(int)$filters['user_id']?></span><a href="?view=client_logs">查看全部</a></div><?php endif ?>
             <div class="field">
               <label for="client-log-search-by">搜索范围</label>
               <select id="client-log-search-by" name="search_by">
@@ -977,21 +977,21 @@ function feature_view(string $view): void {
             </div>
             <div class="client-log-filter-actions">
               <button class="btn primary" type="submit">搜索</button>
-              <a class="btn" href="index.php?view=client_logs">重置</a>
+              <a class="btn" href="<?=h('index.php?'.http_build_query(['view'=>'client_logs','user_id'=>$filters['user_id']]))?>">重置</a>
             </div>
           </form>
         </div>
         <div class="card">
-          <div class="card-head"><h2>日志列表</h2><span class="count">匹配 <?=number_format($total)?> 条 · 每页 50 条</span></div>
+          <div class="card-head"><h2>日志列表</h2><span class="table-timezone">北京时间</span><span class="count">匹配 <?=number_format($total)?> 条 · 每页 50 条</span></div>
           <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="client-logs"><table><thead><tr>
-          <th>时间（北京时间）</th><th>客户</th><th>级别</th><th>事件</th><th>内容（最多 2000 字）</th>
+          <th aria-label="时间（北京时间）" title="时间（北京时间）">时间</th><th>客户</th><th>级别</th><th>事件</th><th title="内容（最多 2000 字）">内容</th>
           </tr></thead><tbody>
           <?php foreach($logs as $l): ?><tr>
             <td><?=h(utc_to_cn($l['created_at']))?></td>
             <td><?=h($l['username'])?></td>
-            <td><?=h($l['level'])?></td>
+            <td><span class="log-level" data-level="<?=h($l['level'])?>"><?=h($l['level'])?></span></td>
             <td><?=h($l['event'])?></td>
-            <td style="white-space:normal;min-width:280px"><?=h($l['message'])?></td>
+            <td class="log-message"><?=h($l['message'])?></td>
           </tr><?php endforeach ?>
           <?php if (!$logs): ?><tr><td colspan="5" class="empty-result">没有符合条件的日志，请调整关键词或搜索范围。</td></tr><?php endif ?>
           </tbody></table></div>
@@ -1409,21 +1409,21 @@ function phonehub_communications_action(string $action,int $id): never {
     throw new RuntimeException('未知操作');
 }
 function phonehub_announcement_form(array $groups,array $a=[]): void {
-    $id=(int)($a['id']??0);$scope=$a['scope']??'global';
+    $id=(int)($a['id']??0);$scope=$a['scope']??'global';$prefix='announcement-'.$id.'-';
     $groupIds=$a['group_ids']??[];
     if (!$groupIds && !empty($a['group_id'])) $groupIds=[(int)$a['group_id']];
     $groupIds=array_map('intval',is_array($groupIds)?$groupIds:[]);
     ?>
     <form data-ajax="announcement_save"><input type="hidden" name="action" value="announcement_save"><input type="hidden" name="id" value="<?=$id?>">
       <div class="form-grid">
-        <div class="field span2"><label>标题</label><input name="title" maxlength="100" required value="<?=h($a['title']??'')?>"></div>
-        <div class="field"><label>发布范围</label><select name="scope"><option value="global" <?=$scope==='global'?'selected':''?>>全局（登录后可见）</option><option value="public" <?=$scope==='public'?'selected':''?>>公开（未登录可见）</option><option value="group" <?=$scope==='group'?'selected':''?>>指定分组</option></select></div>
-        <div class="field span2"><label>目标客户分组（可多选）</label><select name="group_ids[]" multiple size="4" aria-label="目标客户分组">
+        <div class="field span2"><label for="<?=h($prefix.'title')?>">标题</label><input id="<?=h($prefix.'title')?>" name="title" maxlength="100" required value="<?=h($a['title']??'')?>"></div>
+        <div class="field"><label for="<?=h($prefix.'scope')?>">发布范围</label><select id="<?=h($prefix.'scope')?>" name="scope"><option value="global" <?=$scope==='global'?'selected':''?>>全局（登录后可见）</option><option value="public" <?=$scope==='public'?'selected':''?>>公开（未登录可见）</option><option value="group" <?=$scope==='group'?'selected':''?>>指定分组</option></select></div>
+        <div class="field span2"><label for="<?=h($prefix.'groups')?>">目标客户分组（可多选）</label><select id="<?=h($prefix.'groups')?>" name="group_ids[]" multiple size="3" aria-label="目标客户分组">
         <?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>" <?=in_array((int)$g['id'],$groupIds,true)?'selected':''?>><?=h($g['name'])?></option><?php endforeach ?>
         </select><span class="footnote">按住 Ctrl / Command 可多选。</span></div>
-        <div class="field span2"><label>公告内容</label><textarea name="content" rows="4" maxlength="4000" required><?=h($a['content']??'')?></textarea></div>
-        <div class="field"><label>开始显示（北京时间，可留空）</label><input type="datetime-local" name="starts_at" step="1" value="<?=h(utc_to_input($a['starts_at']??null))?>"></div>
-        <div class="field"><label>结束显示（北京时间，可留空）</label><input type="datetime-local" name="expires_at" step="1" value="<?=h(utc_to_input($a['expires_at']??null))?>"></div>
+        <div class="field span2"><label for="<?=h($prefix.'content')?>">公告内容</label><textarea id="<?=h($prefix.'content')?>" name="content" rows="4" maxlength="4000" required><?=h($a['content']??'')?></textarea></div>
+        <div class="field"><label for="<?=h($prefix.'starts_at')?>">开始显示（北京时间，可留空）</label><input id="<?=h($prefix.'starts_at')?>" type="datetime-local" name="starts_at" step="1" value="<?=h(utc_to_input($a['starts_at']??null))?>"></div>
+        <div class="field"><label for="<?=h($prefix.'expires_at')?>">结束显示（北京时间，可留空）</label><input id="<?=h($prefix.'expires_at')?>" type="datetime-local" name="expires_at" step="1" value="<?=h(utc_to_input($a['expires_at']??null))?>"></div>
       </div>
       <div class="check-row"><label><input type="checkbox" name="pinned" value="1" <?=!empty($a['pinned'])?'checked':''?>> 置顶公告</label>
       <label><input type="checkbox" name="enabled" value="1" <?=!empty($a['enabled'])?'checked':''?>> 立即发布</label></div>
@@ -1499,7 +1499,7 @@ function phonehub_communications_view(): void {
     ?>
     <details class="card admin-disclosure" data-refresh-key="new-announcement"><summary>新建公告</summary><?php phonehub_announcement_form($groups); ?></details>
     <div class="card"><div class="card-head"><h2>公告列表</h2><span class="count"><?=$total?> 条</span></div>
-      <form method="get" class="inline-form admin-search-form" aria-label="搜索公告"><input type="hidden" name="view" value="communications"><select name="announcement_status" aria-label="公告状态"><option value="active" <?=$announcementFilter==='active'?'selected':''?>>有效公告</option><option value="all" <?=$announcementFilter==='all'?'selected':''?>>全部公告</option></select><input aria-label="公告关键词" name="announcement_q" value="<?=h($announcementQ)?>" placeholder="搜索公告"><button class="btn">查询</button></form>
+      <form method="get" class="inline-form admin-search-form compact-search" aria-label="搜索公告"><input type="hidden" name="view" value="communications"><select name="announcement_status" aria-label="公告状态"><option value="active" <?=$announcementFilter==='active'?'selected':''?>>有效公告</option><option value="all" <?=$announcementFilter==='all'?'selected':''?>>全部公告</option></select><input aria-label="公告关键词" name="announcement_q" value="<?=h($announcementQ)?>" placeholder="搜索公告"><button class="btn">查询</button></form>
       <?php foreach($rows as $a):
         $now=time();$startTs=$a['starts_at']?strtotime($a['starts_at'].' UTC'):null;$endTs=$a['expires_at']?strtotime($a['expires_at'].' UTC'):null;
         $state=!(int)$a['enabled']?'已停用':($endTs!==null && $endTs<=$now?'已过期':($startTs!==null && $startTs>$now?'待开始':'已发布'));
@@ -1525,18 +1525,18 @@ function phonehub_communications_view(): void {
         'pending'=>['待处理','?view=communications&tab=feedback'],
         'all'=>['全部','?view=communications&tab=feedback&status=all'],
       ]); ?>
-      <form method="get" action="index.php" class="inline-form admin-search-form" aria-label="搜索客户反馈">
+      <form method="get" action="index.php" class="inline-form admin-search-form compact-search" aria-label="搜索客户反馈">
         <input type="hidden" name="view" value="communications"><input type="hidden" name="tab" value="feedback"><input type="hidden" name="status" value="<?=h($filter)?>">
         <select name="source" aria-label="反馈来源"><option value="all" <?=$source==='all'?'selected':''?>>全部来源</option><option value="account" <?=$source==='account'?'selected':''?>>已登录</option><option value="guest" <?=$source==='guest'?'selected':''?>>未登录</option></select>
         <input type="search" aria-label="反馈关键词" name="q" maxlength="100" placeholder="搜索账号、分组或反馈内容" value="<?=h($q)?>">
         <button class="btn" type="submit">搜索</button>
-        <?php if($q!==''): ?><a class="btn" href="?view=communications&amp;tab=feedback&amp;status=<?=h($filter)?>">清除</a><?php endif ?>
+        <?php if($q!==''): ?><a class="btn" href="<?=h('?'.http_build_query(['view'=>'communications','tab'=>'feedback','status'=>$filter,'source'=>$source]))?>">清除</a><?php endif ?>
       </form>
       <?php foreach($rows as $f): ?>
       <details class="help-details record-disclosure" data-refresh-key="feedback-<?=(int)$f['id']?>-<?=$f['handled_at']?'handled':'pending'?>" <?=$f['handled_at']?'':'open'?>><summary><span class="record-title"><?=h($f['username']!==''?$f['username']:'未填写账号')?></span> <span class="record-meta"><?=$f['user_id']===null?'未登录（账号未验证）':'已登录 · '.h($f['group_name']??'未分组')?></span> <span class="pill <?=$f['handled_at']?'off':'ok'?>"><?=$f['handled_at']?'已处理':'待处理'?></span></summary>
         <p class="muted"><?=h(utc_to_cn($f['created_at']))?><?php if($f['user_id']===null && $f['contact']!==null): ?> · 联系方式（未验证）：<?=h($f['contact'])?><?php endif ?></p><div class="feedback-content"><?=nl2br(h($f['content']),false)?></div>
         <form data-ajax="feedback_handle"><input type="hidden" name="action" value="feedback_handle"><input type="hidden" name="id" value="<?=(int)$f['id']?>">
-          <div class="field"><label>处理备注（内部可见）</label><textarea name="handled_note" rows="2" maxlength="1000" placeholder="记录处理结果或跟进情况"><?=h($f['handled_note']??'')?></textarea></div>
+          <div class="field"><label for="feedback-note-<?=(int)$f['id']?>">处理备注（内部可见）</label><textarea id="feedback-note-<?=(int)$f['id']?>" name="handled_note" rows="2" maxlength="1000" placeholder="记录处理结果或跟进情况"><?=h($f['handled_note']??'')?></textarea></div>
           <button class="btn <?=$f['handled_at']?'':'primary'?>" type="submit"><?=$f['handled_at']?'保存处理备注':'标记已处理'?></button>
         </form>
         <?php if($f['handled_at']): ?><p class="muted">处理人 ID：<?=(int)$f['handled_by']?> · 处理时间：<?=h(utc_to_cn($f['handled_at']))?></p>
