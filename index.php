@@ -551,7 +551,7 @@ $activeNav=match($view) {
 <div class="field"><label for="account-ai_daily_limit">AI 日额度（0–5000）</label><input id="account-ai_daily_limit" name="ai_daily_limit" type="number" min="0" max="5000" value="100"></div>
 <div class="field"><label class="check-row"><input type="checkbox" name="allow_client_ai_key" <?=$adminRole==='admin'?'disabled':''?>> 允许自带 Key（需全局开启）</label></div>
 <div class="field span2 account-notes-field"><label for="account-notes">内部备注</label><input id="account-notes" name="notes" maxlength="500" placeholder="可填写客户联系方式、购买产品等"></div>
-</div><div class="editor-actions"><button class="btn primary">保存授权</button></div></form></div>
+</div><div class="editor-actions"><button type="button" class="btn" data-action="close-editor">取消</button><button class="btn primary">保存授权</button></div></form></div>
 <?php endif ?>
 <div class="card account-filter-card">
 <form method="get" action="index.php" class="account-filter-form" aria-label="筛选客户" data-preserve-customer-filters>
