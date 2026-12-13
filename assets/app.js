@@ -982,8 +982,10 @@
     }catch(error){toast(error.message,true);}
     finally{accountPageLoading=false;list.removeAttribute('aria-busy');syncAccountSelection();}
   });
-  window.addEventListener('popstate',()=>{if(accountPagingUsed)location.reload();});
-  window.addEventListener('pageshow',event=>{if(event.persisted){selectedAccounts.clear();syncAccountSelection();}});
+  if(typeof window!=='undefined'){
+    window.addEventListener('popstate',()=>{if(accountPagingUsed)location.reload();});
+    window.addEventListener('pageshow',event=>{if(event.persisted){selectedAccounts.clear();syncAccountSelection();}});
+  }
   function setAccountSelected(el,checked){
     if(!checked){selectedAccounts.delete(el.value);return true;}
     if(!el.dataset.customerName)return false;
