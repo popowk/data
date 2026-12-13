@@ -10,6 +10,30 @@ require_once dirname(__DIR__).'/app/features.php';
 require dirname(__DIR__).'/app/updater.php';
 require_once dirname(__DIR__).'/api/extensions.php';
 
+// The update lock is shared by checks, installs and offline recovery.
+// Exercise isolated lock contention without downloading or replacing files.
+$lockDir=sys_get_temp_dir().'/phonehub-update-lock-'.bin2hex(random_bytes(8));
+if(!mkdir($lockDir,0700))throw new RuntimeException('cannot create lock fixture');
+try {
+    $held=update_acquire_lock($lockDir);
+    try {
+        $blocked=false;
+        try {$duplicate=update_acquire_lock($lockDir);update_release_lock($duplicate);}
+        catch(RuntimeException $e){$blocked=str_contains($e->getMessage(),'另一个更新检查或安装任务');}
+        if(!$blocked)throw new RuntimeException('parallel updater lock was accepted');
+    } finally {update_release_lock($held);}
+    $again=update_acquire_lock($lockDir);update_release_lock($again);
+    unlink($lockDir.'/update.lock');
+    if(!symlink($lockDir.'/missing',$lockDir.'/update.lock'))throw new RuntimeException('lock symlink fixture failed');
+    $blocked=false;
+    try {$unsafe=update_acquire_lock($lockDir);update_release_lock($unsafe);}
+    catch(RuntimeException $e){$blocked=true;}
+    if(!$blocked)throw new RuntimeException('symlink updater lock was accepted');
+} finally {
+    if(file_exists($lockDir.'/update.lock')||is_link($lockDir.'/update.lock'))unlink($lockDir.'/update.lock');
+    rmdir($lockDir);
+}
+
 // Shared pagination preserves the caller's query and anchor, escapes HTML, and
 // retains the existing single-page, edge-link and page-caption conventions.
 $pagerLink=static fn(int $n):string=>'index.php?view=accounts&q=a%26b&page='.$n.'#list';
