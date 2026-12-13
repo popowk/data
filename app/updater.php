@@ -268,18 +268,40 @@ function update_candidate_state(array $archive,string $current,string $root): ar
         'repair'=>$comparison===0 && count($repairFiles)>0,'mirror_older'=>$comparison<0,
         'missing_modules'=>$missing,'repair_files'=>$repairFiles];
 }
+/** One updater per installation, including read-only archive verification.
+ * Fail fast instead of duplicating mirror downloads or checking partially
+ * replaced runtime files. A check never authorizes a later installation.
+ * @return resource
+ */
+function update_acquire_lock(string $store) {
+    if (!is_dir($store) || is_link($store.'/update.lock'))
+        throw new RuntimeException('更新存储或锁路径异常');
+    $lock=fopen($store.'/update.lock','c+');
+    if (!$lock) throw new RuntimeException('无法打开更新锁');
+    if (!flock($lock,LOCK_EX|LOCK_NB)) {
+        fclose($lock);
+        throw new RuntimeException('另一个更新检查或安装任务正在执行，请稍后重试');
+    }
+    return $lock;
+}
+function update_release_lock($lock): void {
+    flock($lock,LOCK_UN);fclose($lock);
+}
 function check_update(): array {
-    if (update_recovery_pending(APP_STORE))
-        return ['recovery_pending'=>true,'available'=>false,'current'=>app_version()];
-    $archive=update_archive();
-    $current=app_version();
-    return [
-        'current'=>$current, 'latest'=>$archive['version'],
-        'signature_verified'=>$archive['signed'],
-        'signature_required'=>$archive['signature_required'],
-        'signature_format'=>$archive['signature_format']??null,
-        'source'=>UPDATE_ARCHIVE
-    ]+update_candidate_state($archive,$current,APP_ROOT);
+    $lock=update_acquire_lock(APP_STORE);
+    try {
+        if (update_recovery_pending(APP_STORE))
+            return ['recovery_pending'=>true,'available'=>false,'current'=>app_version()];
+        $archive=update_archive();
+        $current=app_version();
+        return [
+            'current'=>$current, 'latest'=>$archive['version'],
+            'signature_verified'=>$archive['signed'],
+            'signature_required'=>$archive['signature_required'],
+            'signature_format'=>$archive['signature_format']??null,
+            'source'=>UPDATE_ARCHIVE
+        ]+update_candidate_state($archive,$current,APP_ROOT);
+    } finally {update_release_lock($lock);}
 }
 /**
  * Owner-only runtime preflight. Intentionally returns no credentials, absolute
@@ -640,10 +662,7 @@ function update_install_files(array $files,string $root,string $store,?callable 
     }
 }
 function apply_update(): array {
-    if (!is_dir(APP_STORE) || is_link(APP_STORE.'/update.lock')) throw new RuntimeException('更新存储或锁路径异常');
-    $lock=fopen(APP_STORE.'/update.lock','c+');
-    if (!$lock || !flock($lock,LOCK_EX|LOCK_NB))
-        throw new RuntimeException('另一个更新任务正在执行');
+    $lock=update_acquire_lock(APP_STORE);
     try {
         if (update_recover_pending(APP_ROOT,APP_STORE))
             return ['message'=>'已恢复中断升级前的程序文件，请重新检查更新',
@@ -664,7 +683,7 @@ function apply_update(): array {
             'installed_count'=>$result['installed_count'],'cache_reset'=>$cacheReset,
             'signature_verified'=>$archive['signed']];
     } finally {
-        flock($lock,LOCK_UN);fclose($lock);
+        update_release_lock($lock);
     }
 }
 
@@ -674,12 +693,8 @@ if (PHP_SAPI==='cli' && realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {
     if (($argv[1]??'')!=='--recover') {fwrite(STDERR,"Usage: php app/updater.php --recover\n");exit(2);}
     $root=dirname(__DIR__);$store=$root.'/storage';
     try {
-        if (!is_dir($store) || is_link($store.'/update.lock'))
-            throw new RuntimeException('更新锁路径异常');
-        $lock=fopen($store.'/update.lock','c+');
-        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB))
-            throw new RuntimeException('另一个更新任务正在执行');
+        $lock=update_acquire_lock($store);
         try {echo update_recover_pending($root,$store)?"Recovery complete. Restart PHP-FPM if needed.\n":"No pending recovery.\n";}
-        finally {flock($lock,LOCK_UN);fclose($lock);}
+        finally {update_release_lock($lock);}
     } catch(Throwable $e) {fwrite(STDERR,$e->getMessage()."\n");exit(1);}
 }
