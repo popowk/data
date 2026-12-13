@@ -92,6 +92,18 @@ async function main(){
     assert.match(await page.getByRole('link',{name:'重置',exact:true}).getAttribute('href'),/user_id=1/);
     assert.equal(await page.locator('.table-timezone').innerText(),'北京时间');
     await noOverflow('scoped log search');
+    await goto('admins');
+    assert.equal(await page.locator('[data-scroll-key="admins"]').count(),1);
+    assert.equal(await page.locator('.table-timezone').innerText(),'北京时间');
+    assert.equal(await page.locator('form[data-ajax="admin_create"]').count(),0,'global admin must not manage roles');
+    await noOverflow('compact admin list');
+    await goto('communications');
+    const announcement=page.locator('details[data-refresh-key="new-announcement"]');
+    await announcement.locator('summary').click();
+    assert.equal(await announcement.getByLabel('标题',{exact:true}).count(),1);
+    assert.equal(await announcement.getByLabel('公告内容',{exact:true}).count(),1);
+    assert.equal(await announcement.getByLabel('发布范围',{exact:true}).count(),1);
+    await noOverflow('compact announcement form');
     await goto('cloud_features');
     const capability=page.locator('form[data-ajax="cloud_features_save"]');
     assert.equal(await capability.locator('.settings-switch').count(),4);
