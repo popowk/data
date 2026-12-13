@@ -268,18 +268,40 @@ function update_candidate_state(array $archive,string $current,string $root): ar
         'repair'=>$comparison===0 && count($repairFiles)>0,'mirror_older'=>$comparison<0,
         'missing_modules'=>$missing,'repair_files'=>$repairFiles];
 }
+/** One updater per installation, including read-only archive verification.
+ * Fail fast instead of duplicating mirror downloads or checking partially
+ * replaced runtime files. A check never authorizes a later installation.
+ * @return resource
+ */
+function update_acquire_lock(string $store) {
+    if (!is_dir($store) || is_link($store.'/update.lock'))
+        throw new RuntimeException('更新存储或锁路径异常');
+    $lock=fopen($store.'/update.lock','c+');
+    if (!$lock) throw new RuntimeException('无法打开更新锁');
+    if (!flock($lock,LOCK_EX|LOCK_NB)) {
+        fclose($lock);
+        throw new RuntimeException('另一个更新检查或安装任务正在执行，请稍后重试');
+    }
+    return $lock;
+}
+function update_release_lock($lock): void {
+    flock($lock,LOCK_UN);fclose($lock);
+}
 function check_update(): array {
-    if (update_recovery_pending(APP_STORE))
-        return ['recovery_pending'=>true,'available'=>false,'current'=>app_version()];
-    $archive=update_archive();
-    $current=app_version();
-    return [
-        'current'=>$current, 'latest'=>$archive['version'],
-        'signature_verified'=>$archive['signed'],
-        'signature_required'=>$archive['signature_required'],
-        'signature_format'=>$archive['signature_format']??null,
-        'source'=>UPDATE_ARCHIVE
-    ]+update_candidate_state($archive,$current,APP_ROOT);
+    $lock=update_acquire_lock(APP_STORE);
+    try {
+        if (update_recovery_pending(APP_STORE))
+            return ['recovery_pending'=>true,'available'=>false,'current'=>app_version()];
+        $archive=update_archive();
+        $current=app_version();
+        return [
+            'current'=>$current, 'latest'=>$archive['version'],
+            'signature_verified'=>$archive['signed'],
+            'signature_required'=>$archive['signature_required'],
+            'signature_format'=>$archive['signature_format']??null,
+            'source'=>UPDATE_ARCHIVE
+        ]+update_candidate_state($archive,$current,APP_ROOT);
+    } finally {update_release_lock($lock);}
 }
 /**
  * Owner-only runtime preflight. Intentionally returns no credentials, absolute
@@ -513,7 +535,7 @@ function update_install_files(array $files,string $root,string $store,?callable 
     $backup=$store.'/backups/'.gmdate('Ymd-His').'-'.$nonce;
     if (!is_dir($store) || !mkdir($stage,0700))
         throw new RuntimeException('更新暂存目录不可写');
-    $installed=[];$changed=[];$createdDirs=[];$journalWritten=false;
+    $installed=[];$skipped=0;$changed=[];$createdDirs=[];$journalWritten=false;
     try {
         // Pre-stage and verify the full archive before any live replacement.
         foreach ($files as $path=>$bytes) {
@@ -591,6 +613,18 @@ function update_install_files(array $files,string $root,string $store,?callable 
             if ($beforeReplace!==null) $beforeReplace($path,count($installed));
             $dest=$root.'/'.$path;
             update_target_parent($root,$path,true,$createdDirs);
+            // Keep verified, already-correct regular files in place. The full
+            // pre-stage, backup and recovery journal still cover every path.
+            // Check permissions too: never skip an unsafe destination.
+            clearstatcache(true,$dest);
+            if (is_link($dest) || (file_exists($dest) && !is_file($dest)))
+                throw new RuntimeException('更新目标异常：'.$path);
+            if (is_file($dest) && (fileperms($dest)&0777)===0644 &&
+                filesize($dest)===strlen($bytes) &&
+                hash_equals(hash('sha256',$bytes),(string)hash_file('sha256',$dest))) {
+                $skipped++;
+                continue;
+            }
             $dir=dirname($dest);
             $tmp=tempnam($dir,'.phup-');
             if ($tmp===false) throw new RuntimeException('创建更新目标临时文件失败：'.$path);
@@ -617,7 +651,7 @@ function update_install_files(array $files,string $root,string $store,?callable 
         }
         if (!unlink($store.'/update-recovery.json')) throw new RuntimeException('无法提交更新恢复记录');
         $journalWritten=false;
-        return ['backup'=>basename($backup),'installed_count'=>count($installed)];
+        return ['backup'=>basename($backup),'installed_count'=>count($installed),'unchanged_count'=>$skipped];
     } catch(Throwable $e) {
         if (!$journalWritten) throw $e;
         try {update_recover_pending($root,$store);}
@@ -639,15 +673,56 @@ function update_install_files(array $files,string $root,string $store,?callable 
         }
     }
 }
+/**
+ * Reclaim only abandoned, strictly allowlisted staging trees. Call under
+ * update.lock; never touch backups, active recovery or unknown files.
+ * Best effort: an unrecognized or recently modified tree is left untouched.
+ */
+function update_prune_stale_stages(string $store,int $now): int {
+    if (!is_dir($store) || is_link($store) || update_recovery_pending($store)) return 0;
+    $cutoff=$now-86400;
+    $allowed=array_fill_keys(UPDATE_FILES,true);$dirs=[];
+    foreach (UPDATE_FILES as $path)
+        for ($dir=dirname($path);$dir!=='.';$dir=dirname($dir)) $dirs[$dir]=true;
+    $removed=0;$examined=0;
+    foreach (new DirectoryIterator($store) as $entry) {
+        if (!preg_match('/^update-stage-[a-f0-9]{12}$/D',$entry->getFilename()) ||
+            $entry->isLink() || !$entry->isDir() || $entry->getMTime()>=$cutoff) continue;
+        if (++$examined>10) break;
+        $base=$entry->getPathname();$paths=[];$safe=true;
+        try {
+            $iterator=new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($base,FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($iterator as $item) {
+                $relative=substr($item->getPathname(),strlen($base)+1);
+                if ($item->isLink() || $item->getMTime()>=$cutoff ||
+                    ($item->isDir() ? !isset($dirs[$relative]) : (!$item->isFile() || !isset($allowed[$relative])))) {
+                    $safe=false;break;
+                }
+                $paths[]=[$item->getPathname(),$item->isDir()];
+            }
+            if (!$safe) continue;
+            foreach ($paths as [$path,$directory]) {
+                if (is_link($path) || !($directory ? @rmdir($path) : @unlink($path))) {
+                    $safe=false;break;
+                }
+            }
+            if ($safe && @rmdir($base)) $removed++;
+        } catch (UnexpectedValueException $e) {
+            // Unreadable staging tree: leave it for manual inspection.
+            continue;
+        }
+    }
+    return $removed;
+}
 function apply_update(): array {
-    if (!is_dir(APP_STORE) || is_link(APP_STORE.'/update.lock')) throw new RuntimeException('更新存储或锁路径异常');
-    $lock=fopen(APP_STORE.'/update.lock','c+');
-    if (!$lock || !flock($lock,LOCK_EX|LOCK_NB))
-        throw new RuntimeException('另一个更新任务正在执行');
+    $lock=update_acquire_lock(APP_STORE);
     try {
         if (update_recover_pending(APP_ROOT,APP_STORE))
             return ['message'=>'已恢复中断升级前的程序文件，请重新检查更新',
                 'version'=>app_version(),'recovered'=>true,'cache_reset'=>update_reset_opcache()];
+        update_prune_stale_stages(APP_STORE,time());
         $archive=update_archive();
         $latest=$archive['version'];$current=app_version();
         $state=update_candidate_state($archive,$current,APP_ROOT);
@@ -661,10 +736,10 @@ function apply_update(): array {
             ? '更新文件安装成功，但 PHP OPcache 未确认刷新；请重启 PHP-FPM 或 Web 服务'
             : '更新成功，已验证安装文件并保留备份';
         return ['message'=>$message,'version'=>$latest,'backup'=>$result['backup'],
-            'installed_count'=>$result['installed_count'],'cache_reset'=>$cacheReset,
+            'installed_count'=>$result['installed_count'],'unchanged_count'=>$result['unchanged_count'],'cache_reset'=>$cacheReset,
             'signature_verified'=>$archive['signed']];
     } finally {
-        flock($lock,LOCK_UN);fclose($lock);
+        update_release_lock($lock);
     }
 }
 
@@ -674,12 +749,8 @@ if (PHP_SAPI==='cli' && realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {
     if (($argv[1]??'')!=='--recover') {fwrite(STDERR,"Usage: php app/updater.php --recover\n");exit(2);}
     $root=dirname(__DIR__);$store=$root.'/storage';
     try {
-        if (!is_dir($store) || is_link($store.'/update.lock'))
-            throw new RuntimeException('更新锁路径异常');
-        $lock=fopen($store.'/update.lock','c+');
-        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB))
-            throw new RuntimeException('另一个更新任务正在执行');
+        $lock=update_acquire_lock($store);
         try {echo update_recover_pending($root,$store)?"Recovery complete. Restart PHP-FPM if needed.\n":"No pending recovery.\n";}
-        finally {flock($lock,LOCK_UN);fclose($lock);}
+        finally {update_release_lock($lock);}
     } catch(Throwable $e) {fwrite(STDERR,$e->getMessage()."\n");exit(1);}
 }

@@ -10,6 +10,66 @@ require_once dirname(__DIR__).'/app/features.php';
 require dirname(__DIR__).'/app/updater.php';
 require_once dirname(__DIR__).'/api/extensions.php';
 
+// The update lock is shared by checks, installs and offline recovery.
+// Exercise isolated lock contention without downloading or replacing files.
+$lockDir=sys_get_temp_dir().'/phonehub-update-lock-'.bin2hex(random_bytes(8));
+if(!mkdir($lockDir,0700))throw new RuntimeException('cannot create lock fixture');
+try {
+    $held=update_acquire_lock($lockDir);
+    try {
+        $blocked=false;
+        try {$duplicate=update_acquire_lock($lockDir);update_release_lock($duplicate);}
+        catch(RuntimeException $e){$blocked=str_contains($e->getMessage(),'另一个更新检查或安装任务');}
+        if(!$blocked)throw new RuntimeException('parallel updater lock was accepted');
+    } finally {update_release_lock($held);}
+    $again=update_acquire_lock($lockDir);update_release_lock($again);
+    unlink($lockDir.'/update.lock');
+    if(!symlink($lockDir.'/missing',$lockDir.'/update.lock'))throw new RuntimeException('lock symlink fixture failed');
+    $blocked=false;
+    try {$unsafe=update_acquire_lock($lockDir);update_release_lock($unsafe);}
+    catch(RuntimeException $e){$blocked=true;}
+    if(!$blocked)throw new RuntimeException('symlink updater lock was accepted');
+} finally {
+    if(file_exists($lockDir.'/update.lock')||is_link($lockDir.'/update.lock'))unlink($lockDir.'/update.lock');
+    rmdir($lockDir);
+}
+
+// Only old, recognized update staging trees can be reclaimed; never backups.
+$stageStore=sys_get_temp_dir().'/phonehub-stage-prune-'.bin2hex(random_bytes(8));
+if(!mkdir($stageStore,0700))throw new RuntimeException('cannot create staging fixture');
+$now=time();$old=$now-90000;
+$stages=['update-stage-aaaaaaaaaaaa','update-stage-bbbbbbbbbbbb','update-stage-cccccccccccc','update-stage-dddddddddddd'];
+try {
+    foreach($stages as $name)mkdir($stageStore.'/'.$name,0700);
+    file_put_contents($stageStore.'/'.$stages[0].'/version.json','old stage');
+    file_put_contents($stageStore.'/'.$stages[1].'/version.json','recent stage');
+    file_put_contents($stageStore.'/'.$stages[2].'/unknown.txt','unknown content');
+    symlink($stageStore.'/'.$stages[0].'/version.json',$stageStore.'/'.$stages[3].'/version.json');
+    mkdir($stageStore.'/backups',0700);
+    file_put_contents($stageStore.'/backups/keep.txt','retained backup');
+    foreach([0,2] as $i){
+        touch($stageStore.'/'.$stages[$i].'/'.($i===0?'version.json':'unknown.txt'),$old);
+        touch($stageStore.'/'.$stages[$i],$old);
+    }
+    touch($stageStore.'/'.$stages[3],$old);
+    $lock=update_acquire_lock($stageStore);
+    try {
+        file_put_contents($stageStore.'/update-recovery.json','pending');
+        if(update_prune_stale_stages($stageStore,$now)!==0||!is_dir($stageStore.'/'.$stages[0]))
+            throw new RuntimeException('staging cleanup ignored pending recovery');
+        unlink($stageStore.'/update-recovery.json');
+        if(update_prune_stale_stages($stageStore,$now)!==1||is_dir($stageStore.'/'.$stages[0]))
+            throw new RuntimeException('abandoned staging cleanup failed');
+        foreach(array_slice($stages,1) as $name)
+            if(!is_dir($stageStore.'/'.$name))throw new RuntimeException('unsafe or recent staging tree removed');
+        if(!is_file($stageStore.'/backups/keep.txt'))throw new RuntimeException('backup was removed');
+    } finally {update_release_lock($lock);}
+} finally {
+    $iter=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageStore,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+    foreach($iter as $item){if($item->isDir()&&!$item->isLink())rmdir($item->getPathname());else unlink($item->getPathname());}
+    rmdir($stageStore);
+}
+
 // Shared pagination preserves the caller's query and anchor, escapes HTML, and
 // retains the existing single-page, edge-link and page-caption conventions.
 $pagerLink=static fn(int $n):string=>'index.php?view=accounts&q=a%26b&page='.$n.'#list';
