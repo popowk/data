@@ -424,3 +424,14 @@ button[aria-busy="true"]::after{content:"";position:absolute;left:15%;right:15%;
 #update-diagnostics:empty{margin:0;padding:0;border:0}
 @media(max-width:900px){.maintenance-cleanup-grid{grid-template-columns:minmax(0,1fr) minmax(100px,150px)}.maintenance-cleanup-grid>.btn{grid-column:1/-1;justify-self:end}}
 @media(max-width:640px){.maintenance-cleanup-grid>.btn{justify-self:stretch}.log-message{min-width:180px;max-width:300px}.compact-search .btn{min-height:var(--control-height)}}
+
+/* Compact admin operations and communication forms. */
+.admin-create-form{max-width:none;align-items:center}
+.admin-create-form input[name="username"]{flex:1 1 180px;min-width:0}
+.admin-row-controls{display:grid;gap:4px;justify-items:start}
+.admin-row-controls .row-action-form{margin:0;flex-wrap:nowrap;gap:6px}
+.admin-row-controls select{min-width:104px}
+.admin-row-controls .row-actions{gap:8px}
+.record-disclosure form[data-ajax="announcement_save"] .field{margin-bottom:0}
+.record-disclosure form[data-ajax="announcement_save"] .check-row{margin:6px 0}
+@media(max-width:640px){.admin-create-form select{flex:1 1 auto;min-width:0}.admin-create-form>.btn{flex:1 1 auto}.admin-row-controls .row-actions{gap:6px}}
