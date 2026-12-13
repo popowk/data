@@ -20,7 +20,7 @@ PUBLIC_KEY = "Su3zkY8m4VJjPs2sSwVSCvSU6WOzyHbLnVW4Y3Bk8bk="
 # be considered; retain all other families and every legacy installer.
 PAGES_REPO = "popowk/phonehub-downloads"
 RETAIN_COUNT = 2
-RETENTION_POLICY = "verified-versions-v1"
+RETENTION_POLICY = "verified-versions-v2"
 MAX_HISTORY_COMMITS = 80
 COMMIT = re.compile(r"[a-f0-9]{40}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -28,6 +28,7 @@ COVERED = frozenset(("runtime", "workbench", "libraries", "assets", "agent"))
 HASH = re.compile(r"[a-f0-9]{64}")
 COMPONENT = re.compile(r"(runtime|workbench|libraries|assets|agent|updater-engine|tools)-([a-f0-9]{64})\.zip")
 BOOTSTRAP = re.compile(r"phonehub-bootstrap-(\d+)\.(\d+)\.(\d+)")
+LAUNCHER = re.compile(r"phonehub-launcher-([a-f0-9]{16})")
 
 class InventoryChanged(RuntimeError):
     """A read-only inventory raced a live publication."""
@@ -278,6 +279,83 @@ def orphan_tags(releases, protected, oldest, download):
             result.append(item)
     return result
 
+def launcher_refs():
+    return api("git/matching-refs/tags/phonehub-launcher-", True)
+
+def launcher_tag_record(ref, release_tags, protected, download):
+    name = ref.get("ref", "").removeprefix("refs/tags/")
+    obj = ref.get("object", {})
+    if (not LAUNCHER.fullmatch(name) or ref.get("ref") != "refs/tags/" + name or
+            obj.get("type") != "commit" or not COMMIT.fullmatch(obj.get("sha", "")) or
+            name in release_tags or name in protected or not known_installer_url(download) or name in download):
+        return None
+    return {"tag": name, "name": TAG_ITEM, "size": 0, "sha": obj["sha"]}
+
+def launcher_history_preserved(head):
+    if tag_ancestor(head):
+        return True
+    archive = archive_head()
+    return bool(archive and (archive == head or reachable_from(head, archive)))
+
+def launcher_release_record(row, ref, protected, download, get_assets):
+    tag = row.get("tag_name", "")
+    match = LAUNCHER.fullmatch(tag)
+    if not match or row.get("draft") is not False or row.get("immutable") is True:
+        return None
+    record = launcher_tag_record(ref, set(), protected, download)
+    if not record or record["tag"] != tag:
+        return None
+    entries = get_assets(row)
+    if len(entries) != 1:
+        return None
+    a = entries[0]
+    digest = a.get("digest", "")
+    if (a.get("name") != "PhoneHub.exe" or a.get("state") != "uploaded" or
+            not re.fullmatch(r"sha256:[a-f0-9]{64}", digest or "") or
+            not digest[7:].startswith(match[1]) or type(a.get("id")) is not int or
+            type(a.get("size")) is not int or a["size"] <= 0 or type(row.get("id")) is not int):
+        return None
+    return dict(asset_record(tag, a), release_id=row["id"], sha=record["sha"])
+
+def launcher_candidates(releases, protected, download, limit):
+    if not known_installer_url(download):
+        return []
+    refs = {r["ref"]: r for r in launcher_refs()}
+    release_tags = {r["tag_name"] for r in releases}
+    result = []
+    for row in sorted(releases, key=lambda r: r["tag_name"]):
+        if sum(a["name"] == "PhoneHub.exe" for a in result) >= limit:
+            break
+        tag = row["tag_name"]
+        if not LAUNCHER.fullmatch(tag):
+            continue
+        item = launcher_release_record(row, refs.get("refs/tags/" + tag, {}), protected, download, assets)
+        if item and launcher_history_preserved(item["sha"]):
+            result.extend([item, {"tag":tag,"name":TAG_ITEM,"size":0,"sha":item["sha"]}])
+    for ref in refs.values():
+        item = launcher_tag_record(ref, release_tags, protected, download)
+        if item and launcher_history_preserved(item["sha"]):
+            result.append(item)
+    return result
+
+def delete_launcher(item, plan):
+    tag = item["tag"]
+    require(LAUNCHER.fullmatch(tag) and tag not in plan["protected_launchers"], "Protected launcher")
+    ref = api("git/ref/tags/" + tag)
+    download = public_download()
+    require(sha(download.encode()) == plan["public_download_digest"], "Main program download changed")
+    protected = set(plan["protected_launchers"])
+    if item["name"] == "PhoneHub.exe":
+        row = api("releases/" + str(item["release_id"]))
+        require(launcher_release_record(row, ref, protected, download, assets) == item
+                and launcher_history_preserved(item["sha"]), "Launcher Release changed or protected")
+        run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/" + str(item["release_id"]))
+    else:
+        releases = api("releases?per_page=100", True)
+        require(launcher_tag_record(ref, {r["tag_name"] for r in releases}, protected, download) == item
+                and launcher_history_preserved(item["sha"]), "Launcher tag changed or protected")
+        run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/tags/" + tag)
+
 def delete_orphan_tag(item, plan):
     require(item["name"] == TAG_ITEM and item["size"] == 0 and BOOTSTRAP.fullmatch(item["tag"]),
             "Invalid orphan tag target")
@@ -357,7 +435,7 @@ def delete_legacy_release(item, plan):
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/releases/" + str(item["release_id"]))
 
 BRANCH_ITEM = "Git branch"
-DEV_BRANCH = re.compile(r"(?:feature|feat|fix|docs|maintenance|perf|refactor|ui)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}")
+DEV_BRANCH = re.compile(r"(?:feature|feat|fix|docs|maintenance|perf|refactor|ui)[/-][A-Za-z0-9][A-Za-z0-9._/-]{0,150}|phonehub-(?:compatible-|feedback-|retire-|v\d)[A-Za-z0-9._-]{1,120}")
 BRANCH_BATCH_LIMIT = 100
 
 def branch_name_ok(name):
@@ -378,6 +456,15 @@ def branch_record(branch, pr, open_refs):
         return None
     return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head, "pr": pr["number"], "merge_sha": merge_sha}
 
+def ancestor_branch_record(branch, open_refs):
+    name = branch.get("name", "")
+    head = branch.get("commit", {}).get("sha", "")
+    if not branch_name_ok(name) or branch.get("protected") is not False or name in open_refs or not COMMIT.fullmatch(head):
+        return None
+    if not tag_ancestor(head):
+        return None
+    return {"tag": name, "name": BRANCH_ITEM, "size": 0, "sha": head, "main_ancestor": True}
+
 def open_branch_refs():
     refs = set()
     for pr in api("pulls?state=open&per_page=100", True):
@@ -394,7 +481,7 @@ def merged_branch_candidates(diagnostics=None):
     by_ref = {}
     for pr in closed:
         by_ref.setdefault(pr.get("head", {}).get("ref"), []).append(pr)
-    counts = {"dev_total": 0, "dev_protected_or_open": 0, "dev_no_verified_merge": 0, "dev_batch_remaining": 0}
+    counts = {"dev_total": 0, "dev_protected_or_open": 0, "dev_no_verified_merge": 0, "dev_batch_remaining": 0, "dev_main_ancestor": 0}
     result = []
     for branch in sorted(branches, key=lambda b: b["name"]):
         name = branch["name"]
@@ -413,7 +500,12 @@ def merged_branch_candidates(diagnostics=None):
                 result.append(item)
                 break
         else:
-            counts["dev_no_verified_merge"] += 1
+            item = ancestor_branch_record(branch, refs)
+            if item:
+                result.append(item)
+                counts["dev_main_ancestor"] += 1
+            else:
+                counts["dev_no_verified_merge"] += 1
     if diagnostics is not None:
         diagnostics.update(counts)
     return result
@@ -663,9 +755,12 @@ def delete_merged_branch(item, plan):
     name = item["tag"]
     # Branch name comes from the restricted allowlist, not arbitrary user input.
     branch = api("branches/" + name)
-    pr = api("pulls/" + str(item["pr"]))
-    require(branch_record(branch, pr, open_branch_refs()) == item
-            and tag_ancestor(item["merge_sha"]), "Branch changed, protected or not fully merged")
+    if item.get("main_ancestor") is True:
+        require(ancestor_branch_record(branch, open_branch_refs()) == item, "Branch changed or no longer in main history")
+    else:
+        pr = api("pulls/" + str(item["pr"]))
+        require(branch_record(branch, pr, open_branch_refs()) == item
+                and tag_ancestor(item["merge_sha"]), "Branch changed, protected or not fully merged")
     require_branch_idle(name)
     run("gh", "api", "--method", "DELETE", "repos/" + REPO + "/git/refs/heads/" + name)
 
@@ -724,6 +819,7 @@ def build_plan(directory):
     signed_covered = {COMPONENT.fullmatch(name)[1]: (name, digest, size)
                       for name, digest, size in signed if COMPONENT.fullmatch(name)[1] in COVERED}
     require(set(signed_covered) == COVERED, "Current signed catalog coverage mismatch")
+    protected_launchers = set(re.findall(r"phonehub-launcher-[a-f0-9]{16}", (directory / "manifest.json").read_text("utf-8")))
     verified_versions = []
     blockers = []
     for version, ref, doc in history:
@@ -733,9 +829,16 @@ def build_plan(directory):
                 require(rows == signed_covered,
                         "Current signed catalog and Pages inventory disagree")
             launcher_tag = "phonehub-launcher-" + launcher[0][:16]
-            require(any(a["name"] == "PhoneHub.exe" and a.get("digest") == "sha256:" + launcher[0]
-                        and a["size"] == launcher[1] and a["state"] == "uploaded" for a in assets(release(launcher_tag))),
-                    "Retained launcher missing")
+            if version == history[0][0]:
+                protected_launchers.add(launcher_tag)
+                require(any(a["name"] == "PhoneHub.exe" and a.get("digest") == "sha256:" + launcher[0]
+                            and a["size"] == launcher[1] and a["state"] == "uploaded" for a in assets(release(launcher_tag))),
+                        "Current launcher missing")
+            else:
+                # Keep the exact prior launcher in immutable Pages history, not
+                # a redundant public Release. Verify its bytes before retirement.
+                previous = pages_file(ref, "public/phonehub/PhoneHub.exe")
+                require((sha(previous), len(previous)) == launcher, "Historical launcher bytes mismatch")
             for name, digest, size in rows.values():
                 require(name not in protected or protected[name] == (digest, size), "Conflicting component metadata")
                 protected[name] = (digest, size)
@@ -767,11 +870,16 @@ def build_plan(directory):
     diagnostics = {}
     candidates, protected_tags = select_candidates(components, releases, protected, protected_tags,
         signed_tags, history, blockers, download, diagnostics)
-    diagnostics.update({"component_total": len(components),
+    if not blockers and download is not None:
+        candidates.extend(launcher_candidates(releases, protected_launchers, download,
+            LEGACY_BATCH_LIMIT - sum(a["name"] == "PhoneHub.exe" for a in candidates)))
+    diagnostics.update({"launcher_total": sum(bool(LAUNCHER.fullmatch(r["tag_name"])) for r in releases),
+                        "launcher_candidates": sum(a["name"] == "PhoneHub.exe" and bool(LAUNCHER.fullmatch(a["tag"])) for a in candidates),
+                        "component_total": len(components),
                         "component_protected": len(protected),
                         "component_candidates": sum(a["tag"] == COMPONENTS for a in candidates),
                         "bootstrap_total": sum(bool(BOOTSTRAP.fullmatch(r["tag_name"])) for r in releases),
-                        "bootstrap_candidates": sum(a["name"] == "PhoneHub.exe" for a in candidates)})
+                        "bootstrap_candidates": sum(a["name"] == "PhoneHub.exe" and bool(BOOTSTRAP.fullmatch(a["tag"])) for a in candidates)})
     now = latest_asset()
     if now["id"] != current["id"] or now["digest"] != current["digest"] or pages_head() != head:
         raise InventoryChanged("Catalog or Pages release changed during inventory")
@@ -781,7 +889,7 @@ def build_plan(directory):
             "installer_warning": installer_warning, "diagnostics": diagnostics,
             "retention_policy": RETENTION_POLICY,
             "protected_components": sorted(indexed if blockers or download is None else protected),
-            "protected_bootstraps": protected_tags, "verified_versions": verified_versions,
+            "protected_bootstraps": protected_tags, "protected_launchers": sorted(protected_launchers), "verified_versions": verified_versions,
             "signed_versions": [history[0][0]], "covered_families": sorted(COVERED), "blockers": blockers,
             "candidates": sorted(candidates, key=lambda a: (a["tag"], a["name"] == TAG_ITEM, a["name"]))}
 
@@ -832,6 +940,8 @@ def apply_plan(plan, receipt=None, receipt_path=None):
                 delete_publication_branch(item, plan)
             else:
                 delete_merged_branch(item, plan)
+        elif LAUNCHER.fullmatch(item["tag"]):
+            delete_launcher(item, plan)
         elif item["name"] == TAG_ITEM:
             delete_orphan_tag(item, plan)
         elif item["name"] == "PhoneHub.exe":
@@ -862,7 +972,10 @@ def apply_plan(plan, receipt=None, receipt_path=None):
                 "Some targeted branches still exist after cleanup")
     target_tags = {"refs/tags/" + item["tag"] for item in plan["candidates"] if item["name"] == TAG_ITEM}
     if target_tags:
-        require(not target_tags.intersection(r["ref"] for r in bootstrap_refs()),
+        remaining_tags = bootstrap_refs()
+        if any("refs/tags/phonehub-launcher-" in tag for tag in target_tags):
+            remaining_tags += launcher_refs()
+        require(not target_tags.intersection(r["ref"] for r in remaining_tags),
                 "Some targeted tags still exist after cleanup")
 
 def self_test():
@@ -877,6 +990,16 @@ def self_test():
     assert eligible("phonehub-bootstrap-0.17.2", boot, set(), set())
     assert not eligible("phonehub-bootstrap-0.17.2", boot, set(), {"phonehub-bootstrap-0.17.2"})
     assert not eligible("phonehub-launcher-example", boot, set(), set())
+    launcher_tag = "phonehub-launcher-" + "a"*16
+    launcher_ref = {"ref":"refs/tags/"+launcher_tag,"object":{"type":"commit","sha":"b"*40}}
+    launcher_row = {"tag_name":launcher_tag,"draft":False,"id":8}
+    launcher_asset = dict(boot, id=9, size=100)
+    direct_launcher = "https://down.tmd.pet/phonehub/PhoneHub.exe"
+    assert launcher_release_record(launcher_row,launcher_ref,set(),direct_launcher,lambda _: [launcher_asset])
+    assert launcher_release_record(launcher_row,launcher_ref,{launcher_tag},direct_launcher,lambda _: [launcher_asset]) is None
+    assert launcher_release_record(launcher_row,launcher_ref,set(),direct_launcher,lambda _: [dict(launcher_asset,digest="sha256:"+"b"*64)]) is None
+    assert launcher_tag_record(launcher_ref,{launcher_tag},set(),direct_launcher) is None
+    assert launcher_tag_record(launcher_ref,set(),set(),"https://github.com/popowk/data/releases/download/"+launcher_tag+"/PhoneHub.exe") is None
     try:
         apply_plan({"blockers": ["Historical catalog unavailable"], "candidates": [old]})
     except RuntimeError as exc:
@@ -972,6 +1095,13 @@ def self_test():
                  "base":{"ref":"main","repo":{"full_name":REPO}}}
     assert branch_record(sample_branch,sample_pr,set())["name"] == BRANCH_ITEM
     assert branch_name_ok("feat/merged-change") and branch_name_ok("ui/compact-layout")
+    assert branch_name_ok("phonehub-compatible-xhs-packages-0567") and branch_name_ok("phonehub-v0.5.53-guest-announcements")
+    with patch(__name__ + ".tag_ancestor", return_value=True):
+        assert ancestor_branch_record(sample_branch,set())["main_ancestor"] is True
+        assert ancestor_branch_record(sample_branch,{"feature/old"}) is None
+        assert ancestor_branch_record(dict(sample_branch,protected=True),set()) is None
+    with patch(__name__ + ".tag_ancestor", return_value=False):
+        assert ancestor_branch_record(sample_branch,set()) is None
     assert RETAIN_COUNT == LEGACY_KEEP == 2 and LEGACY_BATCH_LIMIT == 50 and BRANCH_BATCH_LIMIT == 100
     assert branch_record(sample_branch,sample_pr,{"feature/old"}) is None
     assert branch_record(dict(sample_branch,protected=True),sample_pr,set()) is None
@@ -1142,7 +1272,7 @@ def main():
     summary.extend("- Retained " + version + " at " + ref for version, ref in plan["pages_history"])
     summary.append("Covered component families: " + ", ".join(plan["covered_families"]))
     summary.append("Retention: verified version and dependency references; no minimum age")
-    summary.append("Unknown component families, launchers and newest legacy installers remain protected.")
+    summary.append("Unknown component families, current launcher references and newest legacy installers remain protected.")
     summary.extend("- " + key + ": " + str(value) for key, value in sorted(plan["diagnostics"].items()))
     summary.append("Legacy Releases to retire: " + str(sum(a["name"] == "PhoneHub.exe" for a in plan["candidates"])))
     summary.append("Orphan tags: " + str(sum(a["name"] == TAG_ITEM for a in plan["candidates"])))
@@ -1178,6 +1308,7 @@ def main():
                 "verified_versions": plan["verified_versions"], "signed_versions": plan["signed_versions"],
                 "covered_families": plan["covered_families"], "blockers": plan["blockers"],
                 "installer_warning": plan["installer_warning"], "diagnostics": plan["diagnostics"],
+                "protected_launchers": plan["protected_launchers"],
                 "candidates": [{"tag": a["tag"], "name": a["name"], "size": a["size"],
                     **({"archive_required": True, "archive_sha": a["sha"]} if a.get("archive_required") else {})} for a in plan["candidates"]]},
                 separators=(",", ":")), encoding="utf-8")
