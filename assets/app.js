@@ -165,9 +165,28 @@
     let response;
     try{response=await fetch('index.php',{method:'POST',body,credentials:'same-origin',cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}});}
     catch(error){throw new Error('网络连接失败；请检查连接后重试。若刚提交修改，请先刷新核对结果。');}
-    const payload=await response.json().catch(()=>({ok:false,error:'服务器返回格式异常'}));
-    if (!response.ok || !payload.ok) throw new Error(payload.error || '操作失败');
+    return decodeAdminResponse(response);
+  }
+  async function decodeAdminResponse(response){
+    const payload=await response.json().catch(()=>null);
+    if(!payload||typeof payload!=='object'||Array.isArray(payload)||typeof payload.ok!=='boolean')
+      throw new Error('服务器返回格式异常；请刷新页面核对操作结果。');
+    if(!response.ok||!payload.ok){
+      const message=typeof payload.error==='string'&&payload.error.trim()?payload.error:'操作失败';
+      throw new Error(message);
+    }
     return payload;
+  }
+  // Shared simple mutation flow: preserve result notices and avoid resending
+  // an operation when only the subsequent page refresh failed.
+  async function performAdminMutation(trigger,operation,fields,fallback='操作成功'){
+    setActionBusy(trigger,true);
+    try{
+      const result=await request(operation,fields);
+      toast(result.message||fallback,!!result.file_cleanup_pending);
+      await refreshAfterSuccess();
+    }catch(error){toast(error.message,true);}
+    finally{setActionBusy(trigger,false);}
   }
   // Preserve explicitly keyed disclosure state. A changed key uses the new server default.
   function preserveDetails(current,updated) {
@@ -843,23 +862,13 @@
       if (reason===null) return;
       if (!reason.trim()) {toast('拉黑原因不能为空',true);return;}
       if (!confirm('确认拉黑该设备标识？匹配设备会立即失效。')) return;
-      setActionBusy(trigger,true);
-      try {
-        const result=await request('device_blacklist_add',{id,kind,reason:reason.trim()});
-        toast(result.message||'已拉黑');await refreshAfterSuccess();
-      } catch(err) {toast(err.message,true);}
-      finally {setActionBusy(trigger,false);}
+      await performAdminMutation(trigger,'device_blacklist_add',{id,kind,reason:reason.trim()},'已拉黑');
       return;
     }
     if (action==='delete-announcement' || action==='delete-feedback') {
       const label=action==='delete-announcement'?'已停用公告':'反馈';
       if(!confirm('确认永久删除'+label+' #'+id+'？此操作不可撤销。'))return;
-      setActionBusy(trigger,true);
-      try{
-        const result=await request(action==='delete-announcement'?'announcement_delete':'feedback_delete',{id,confirmed:'1'});
-        toast(result.message||'记录已删除');await refreshAfterSuccess();
-      }catch(err){toast(err.message,true);}
-      finally{setActionBusy(trigger,false);}
+      await performAdminMutation(trigger,action==='delete-announcement'?'announcement_delete':'feedback_delete',{id,confirmed:'1'},'记录已删除');
       return;
     }
     if (action==='rename-group') {
@@ -868,12 +877,7 @@
       const trimmed=name.trim();
       if(!trimmed || Array.from(trimmed).length>100){toast('请输入 1–100 字的分组名称',true);return;}
       if(trimmed===trigger.dataset.label)return;
-      setActionBusy(trigger,true);
-      try {
-        const result=await request('group_rename',{id,name:trimmed});
-        toast(result.message||'分组名称已保存');await refreshAfterSuccess();
-      }catch(err){toast(err.message,true);}
-      finally{setActionBusy(trigger,false);}
+      await performAdminMutation(trigger,'group_rename',{id,name:trimmed},'分组名称已保存');
       return;
     }
     if (action==='delete-account') {
@@ -892,13 +896,7 @@
     if (action==='release-delete') {
       const label=trigger.dataset.label||'该旧版 core';
       if(!confirm('确认永久删除【'+label+'】？\n将删除版本记录及服务器中的旧 ZIP 文件，无法从后台恢复。仅可删除已停用且有更新版本仍启用的 core。'))return;
-      setActionBusy(trigger,true);
-      try {
-        const result=await request('release_delete',{id});
-        toast(result.message||'旧版已删除',!!result.file_cleanup_pending);
-        await refreshAfterSuccess();
-      }catch(err){toast(err.message,true);}
-      finally{setActionBusy(trigger,false);}
+      await performAdminMutation(trigger,'release_delete',{id},'旧版已删除');
       return;
     }
     const map={
@@ -1048,7 +1046,12 @@
       accountPagingUsed=true;
       list.replaceWith(next);
       syncAccountSelection();
-      next.querySelector('h2')?.scrollIntoView({block:'nearest'});
+      const heading=next.querySelector('h2');
+      if(heading){
+        heading.setAttribute('tabindex','-1');
+        heading.focus({preventScroll:true});
+        heading.scrollIntoView({block:'nearest'});
+      }
     }catch(error){toast(error.message,true);}
     finally{accountPageLoading=false;list.removeAttribute('aria-busy');syncAccountSelection();}
   });

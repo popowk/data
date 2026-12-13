@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const source=fs.readFileSync('assets/app.js','utf8');
 const marker='  // Entering maintenance is intentionally idle: only an explicit click checks the mirror.';
 assert.ok(source.includes(marker));
-const instrumented=source.replace(marker,'  globalThis.testHooks={continueBulkJob,requestBulkJobPause,setAccountSelected,selectedAccounts,preserveDetails,refreshContent,syncAccountSelection,checkUpdate,pollGithubStatus,scheduleGithubPoll,stopGithubTimer,setActionBusy,refreshFocusTarget,preserveCustomerFilters,tableScrollRestore};');
+const instrumented=source.replace(marker,'  globalThis.testHooks={decodeAdminResponse,performAdminMutation,continueBulkJob,requestBulkJobPause,setAccountSelected,selectedAccounts,preserveDetails,refreshContent,syncAccountSelection,checkUpdate,pollGithubStatus,scheduleGithubPoll,stopGithubTimer,setActionBusy,refreshFocusTarget,preserveCustomerFilters,tableScrollRestore};');
 const item=(key,open)=>({dataset:{refreshKey:key},open});
 let live;
 const root=items=>({isConnected:true,querySelectorAll:()=>items,replaceWith(next){assert.equal(this,live);this.isConnected=false;live=next;}});
@@ -16,7 +16,7 @@ const timers=new Map();let timerId=0;
 const listeners={};
 const context={setTimeout(fn,ms){timers.set(++timerId,{fn,ms});return timerId;},clearTimeout(id){timers.delete(id);},document:{visibilityState:'visible',addEventListener(type,handler){(listeners[type]??=[]).push(handler);},querySelector(selector){if(selector==='[data-github-task-state]')return githubTask;if(selector==='#content')return live;if(selector==='#customer-bulk-form')return bulk;if(selector==='[data-account-select-all]')return master;if(selector==='#update-status')return updateStatus;if(selector==='#apply-update')return updateButton;if(selector==='[data-action="check-update"]')return checkButton;return null;},querySelectorAll(selector){assert.equal(selector,'input[form="customer-bulk-form"][name="ids[]"]');return rows;}},location:{href:'index.php?view=communications'},FormData:class{set(){} append(){}},fetch(){return new Promise(resolve=>pending.push(resolve));},DOMParser:class{parseFromString(body){return {querySelector:()=>body};}}};
 vm.createContext(context);vm.runInContext(instrumented,context);
-const {continueBulkJob,requestBulkJobPause,setAccountSelected,selectedAccounts,preserveDetails,refreshContent,syncAccountSelection,checkUpdate,pollGithubStatus,scheduleGithubPoll,stopGithubTimer,setActionBusy,refreshFocusTarget,preserveCustomerFilters,tableScrollRestore}=context.testHooks;
+const {decodeAdminResponse,performAdminMutation,continueBulkJob,requestBulkJobPause,setAccountSelected,selectedAccounts,preserveDetails,refreshContent,syncAccountSelection,checkUpdate,pollGithubStatus,scheduleGithubPoll,stopGithubTimer,setActionBusy,refreshFocusTarget,preserveCustomerFilters,tableScrollRestore}=context.testHooks;
 const old=[item('announcement-1',true),item('feedback-4-pending',true),item('help',false)];
 const fresh=[item('announcement-1',false),item('feedback-4-handled',false),item('help',true),item('new',true)];
 preserveDetails(root(old),root(fresh));
@@ -61,6 +61,15 @@ tableScrollRestore(root(oldTables),root(duplicateNew))();
 assert.deepEqual(duplicateNew.map(el=>el.scrollLeft),[0,0]);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
+  // JSON primitives, truncated responses and unexpected envelopes must never
+  // be treated as success or expose browser-internal parsing errors.
+  for(const payload of [null,[],true,'ok',{}, {ok:1}]){
+    await assert.rejects(decodeAdminResponse({ok:true,json:async()=>payload}),/服务器返回格式异常/);
+  }
+  await assert.rejects(decodeAdminResponse({ok:false,json:async()=>{throw new Error('truncated')}}),/服务器返回格式异常/);
+  await assert.rejects(decodeAdminResponse({ok:false,json:async()=>({ok:false,error:'权限不足'})}),/权限不足/);
+  await assert.rejects(decodeAdminResponse({ok:true,json:async()=>({ok:false,error:{message:'internal'}})}),/操作失败/);
+  assert.equal((await decodeAdminResponse({ok:true,json:async()=>({ok:true,changed:1})})).changed,1);
   // Only the package-file handler uses this selector. Simulate a slow invalid
   // old file finishing after a newly selected valid file.
   const hint={textContent:''};
