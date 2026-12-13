@@ -182,6 +182,12 @@ async function main(){
     assert.equal(await extra.evaluate(el=>el.open),false);
     await page.locator('[data-action="new-account"]').click();
     const accountForm=page.locator('form[data-ajax="account_save"]');
+    await accountForm.locator('[name="password"]').fill('CI-only-discard-123');
+    await accountForm.getByRole('button',{name:'取消',exact:true}).click();
+    assert.equal(await accountForm.isVisible(),false);
+    assert.equal(await accountForm.locator('[name="password"]').inputValue(),'');
+    assert.equal(await page.locator('[data-action="new-account"]').evaluate(el=>document.activeElement===el),true);
+    await page.locator('[data-action="new-account"]').click();
     await accountForm.locator('[name="opening_plan"]').selectOption('custom');
     await accountForm.getByLabel('客户账号',{exact:true}).fill('ci_browser_customer');
     await accountForm.locator('[name="group_id"]').selectOption({label:'CI Browser Group'});
@@ -190,6 +196,9 @@ async function main(){
     const saved=await refreshed('account_save',()=>accountForm.getByRole('button',{name:'保存授权'}).click());
     const modal=page.getByRole('dialog',{name:'随机密码（仅显示一次）'});
     await modal.waitFor();
+    assert.equal(await modal.evaluate(el=>el.matches(':modal')),true);
+    assert.equal(await modal.locator('.secret-feedback').count(),1);
+    await noOverflow('compact credential dialog');
     const close=modal.getByRole('button',{name:'已保存，关闭'});
     const copy=modal.getByRole('button',{name:'复制密码'});
     await close.focus();await page.keyboard.press('Tab');assert.equal(await copy.evaluate(el=>document.activeElement===el),true);

@@ -79,25 +79,30 @@
   function showSecret({titleText,description,value,copyLabel,closeLabel,copiedMessage,copyError}) {
     const previousFocus=document.activeElement;
     const overlay=document.createElement('div');overlay.className='secret-overlay';
-    const dialog=document.createElement('section');dialog.className='secret-dialog';
+    const dialog=document.createElement('dialog');dialog.className='secret-dialog';
     dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
     const title=document.createElement('h2');title.textContent=titleText;
     title.id='secret-dialog-title';dialog.setAttribute('aria-labelledby',title.id);
-    const note=document.createElement('p');note.textContent=description;
+    const note=document.createElement('p');note.id='secret-dialog-description';note.textContent=description;dialog.setAttribute('aria-describedby',note.id);
     const secret=document.createElement('code');secret.className='secret-value';secret.textContent=value;
     const actions=document.createElement('div');actions.className='secret-buttons';
     const copy=document.createElement('button');copy.type='button';copy.className='btn primary';copy.textContent=copyLabel;
     const close=document.createElement('button');close.type='button';close.className='btn';close.textContent=closeLabel;
+    const feedback=document.createElement('p');feedback.className='secret-feedback';feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
     copy.addEventListener('click',async()=>{
-      try{await navigator.clipboard.writeText(value);toast(copiedMessage);}
-      catch(error){toast(copyError,true);}
+      setActionBusy(copy,true);
+      try{await navigator.clipboard.writeText(value);feedback.textContent=copiedMessage;feedback.classList.remove('error');}
+      catch(error){feedback.textContent=copyError;feedback.classList.add('error');}
+      finally{setActionBusy(copy,false);if(dialog.isConnected)copy.focus();}
     });
     const dismiss=()=>{
+      if(dialog.open && typeof dialog.close==='function')dialog.close();
       overlay.remove();
       if(previousFocus?.isConnected)previousFocus.focus();
       else {const heading=document.querySelector('#content h1');if(heading){heading.tabIndex=-1;heading.focus();}}
     };
     close.addEventListener('click',dismiss);
+    dialog.addEventListener('cancel',event=>event.preventDefault());
     dialog.addEventListener('keydown',event=>{
       if(event.key==='Tab'){
         // Keep keyboard focus within one-time credential dialog; never
@@ -106,7 +111,11 @@
         (document.activeElement===close?copy:close).focus();
       }
     });
-    actions.append(copy,close);dialog.append(title,note,secret,actions);overlay.append(dialog);document.body.append(overlay);
+    actions.append(copy,close);dialog.append(title,note,secret,feedback,actions);overlay.append(dialog);document.body.append(overlay);
+    // Native top-layer focus trapping when available; never allow Escape to
+    // discard a one-time credential. Preserve the existing overlay fallback.
+    try{if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');}
+    catch(error){dialog.setAttribute('open','');}
     close.focus();
   }
   function showPassword(username,password) {
@@ -514,8 +523,18 @@
     form.elements.device_limit.readOnly=preset;
     form.elements.mobile_limit.readOnly=preset;
   }
-  function openEditor(payload) {
+  let accountEditorTrigger=null;
+  function closeAccountEditor(){
+    const panel=$('#account-editor');if(!panel)return;
+    panel.hidden=true;
+    const password=$('input[name="password"]',panel);if(password)password.value='';
+    if(accountEditorTrigger?.isConnected)accountEditorTrigger.focus({preventScroll:true});
+    else $('[data-action="new-account"]')?.focus({preventScroll:true});
+    accountEditorTrigger=null;
+  }
+  function openEditor(payload,trigger) {
     const container=$('#account-editor');if(!container)return;
+    accountEditorTrigger=trigger||document.activeElement;
     const form=$('form',container);form.reset();
     const picker=form.elements.opening_plan;
     const original=payload?.opening_plan_code||'';
@@ -599,7 +618,7 @@
   }
   document.addEventListener('click',async event=>{
     const edit=event.target.closest('[data-edit]');
-    if (edit) {try{openEditor(JSON.parse(edit.dataset.edit));}catch(e){toast('客户数据无法读取',true);}return;}
+    if (edit) {try{openEditor(JSON.parse(edit.dataset.edit),edit);}catch(e){toast('客户数据无法读取',true);}return;}
     const editPlan=event.target.closest('[data-plan-edit]');
     if(editPlan) {
       try {openPlanEditor(JSON.parse(editPlan.dataset.planEdit));}
@@ -646,10 +665,10 @@
       finally{setActionBusy(trigger,false);}
       return;
     }
-    if (action==='new-account'){openEditor(null);return;}
+    if (action==='new-account'){openEditor(null,trigger);return;}
     if (action==='new-plan'){openPlanEditor(null);return;}
     if (action==='close-plan-editor'){const panel=$('#plan-editor');if(panel)panel.hidden=true;return;}
-    if (action==='close-editor'){$('#account-editor').hidden=true;return;}
+    if (action==='close-editor'){closeAccountEditor();return;}
     if (action==='check-update'){await checkUpdate();return;}
     if (action==='diagnose-update'){
       const target=$('#update-diagnostics');
