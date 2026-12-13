@@ -130,11 +130,29 @@
       value,copyLabel:'复制令牌',closeLabel:'已安全保存，关闭',
       copiedMessage:'令牌已复制',copyError:'复制失败'});
   }
+  function dismissToast(){
+    const el=$('#toast');if(!el)return;
+    clearTimeout(el._hide);
+    const button=$('.toast-dismiss',el);
+    if(button&&document.activeElement===button){
+      const focus=el._returnFocus;
+      if(focus?.isConnected&&!focus.disabled)focus.focus({preventScroll:true});
+      else $('#content')?.focus({preventScroll:true});
+    }
+    el.classList.remove('show');
+    if(button)button.hidden=true;
+  }
   function toast(message, error=false) {
     const el = $('#toast');
     if (!el) { const hint=$('#message'); if (hint) {hint.textContent=message;hint.classList.toggle('alert',error);} return; }
-    el.textContent = message; el.classList.toggle('error', error); el.classList.add('show');
-    clearTimeout(el._hide); el._hide=setTimeout(()=>el.classList.remove('show'),error?8000:3800);
+    const text=$('#toast-message',el),button=$('.toast-dismiss',el);
+    if(text){text.textContent=message;if(button)button.hidden=false;}
+    else el.textContent=message;
+    if(!el.contains(document.activeElement))el._returnFocus=document.activeElement;
+    el.classList.toggle('error', error); el.classList.add('show');
+    clearTimeout(el._hide);
+    // Errors remain readable until dismissed or superseded by a new result.
+    if(!error)el._hide=setTimeout(()=>{if(!el.contains(document.activeElement))dismissToast();},3800);
   }
   async function request(action, fields={}) {
     const body = fields instanceof FormData ? fields : new FormData();
@@ -491,7 +509,7 @@
     form.elements.sort_order.value=data?.sort_order??100;
     $('#plan-editor-title').textContent=data?'编辑套餐':'新增套餐';
     panel.hidden=false;
-    panel.scrollIntoView({behavior:'smooth',block:'start'});
+    panel.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
     form.elements.name.focus({preventScroll:true});
   }
   document.addEventListener('submit',event=>{
@@ -582,7 +600,7 @@
     form.querySelectorAll('input[name="entitlements[]"]').forEach(el=>el.checked=payload ? payload.entitlements.includes(el.value) : el.value==='douyin');
     $('#editor-title').textContent=payload?'编辑客户授权':'创建客户';
     container.hidden=false;
-    container.scrollIntoView({behavior:'smooth',block:'start'});
+    container.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
     form.elements.username.focus({preventScroll:true});
   }
   async function checkUpdate() {
@@ -665,6 +683,7 @@
       finally{setActionBusy(trigger,false);}
       return;
     }
+    if (action==='dismiss-toast'){dismissToast();return;}
     if (action==='new-account'){openEditor(null,trigger);return;}
     if (action==='new-plan'){openPlanEditor(null);return;}
     if (action==='close-plan-editor'){const panel=$('#plan-editor');if(panel)panel.hidden=true;return;}
@@ -891,10 +910,16 @@
   function revealActiveNavigation(){
     const nav=$('.sidebar nav');
     const active=nav?.querySelector('[aria-current]');
-    if(!active||nav.scrollWidth<=nav.clientWidth)return;
+    if(!active)return;
     const bounds=nav.getBoundingClientRect(),item=active.getBoundingClientRect();
-    if(item.left<bounds.left)nav.scrollLeft+=item.left-bounds.left-4;
-    else if(item.right>bounds.right)nav.scrollLeft+=item.right-bounds.right+4;
+    if(nav.scrollWidth>nav.clientWidth){
+      if(item.left<bounds.left)nav.scrollLeft+=item.left-bounds.left-4;
+      else if(item.right>bounds.right)nav.scrollLeft+=item.right-bounds.right+4;
+    }
+    if(nav.scrollHeight>nav.clientHeight){
+      if(item.top<bounds.top)nav.scrollTop+=item.top-bounds.top-4;
+      else if(item.bottom>bounds.bottom)nav.scrollTop+=item.bottom-bounds.bottom+4;
+    }
   }
   if(typeof window!=='undefined'){
     revealActiveNavigation();
