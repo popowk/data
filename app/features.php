@@ -982,7 +982,7 @@ function feature_view(string $view): void {
           </form>
         </div>
         <div class="card">
-          <div class="card-head"><h2>日志列表</h2><span class="table-timezone">北京时间</span><span class="count">共 <?=number_format($total)?> 条</span></div>
+          <div class="card-head"><h2>日志列表</h2><span class="table-timezone">北京时间</span><span class="count">匹配 <?=number_format($total)?> 条 · 每页 50 条</span></div>
           <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="client-logs"><table><thead><tr>
           <th aria-label="时间（北京时间）" title="时间（北京时间）">时间</th><th>客户</th><th>级别</th><th>事件</th><th title="内容（最多 2000 字）">内容</th>
           </tr></thead><tbody>
