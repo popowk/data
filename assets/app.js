@@ -1046,7 +1046,12 @@
       accountPagingUsed=true;
       list.replaceWith(next);
       syncAccountSelection();
-      next.querySelector('h2')?.scrollIntoView({block:'nearest'});
+      const heading=next.querySelector('h2');
+      if(heading){
+        heading.setAttribute('tabindex','-1');
+        heading.focus({preventScroll:true});
+        heading.scrollIntoView({block:'nearest'});
+      }
     }catch(error){toast(error.message,true);}
     finally{accountPageLoading=false;list.removeAttribute('aria-busy');syncAccountSelection();}
   });
