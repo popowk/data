@@ -478,36 +478,36 @@ if ($view==='accounts') {
     $accounts=$accountTotal>0?sql($accountFields.' FROM '.$pageIds.
         ' JOIN phonehub_users u ON u.id=page_ids.page_id LEFT JOIN phonehub_user_meta m ON m.user_id=u.id LEFT JOIN phonehub_groups g ON g.id=m.group_id ORDER BY u.id DESC',$params)->fetchAll():[];
 }
-$nav=[
-'dashboard'=>'概览',
-'accounts'=>'客户授权',
-'groups'=>'客户分组',
-'plans'=>'套餐管理',
-'devices'=>'设备管理',
-'client_logs'=>'客户端日志',
-'releases'=>'版本与操作包',
-'cloud_features'=>'客户端能力与 AI',
-'communications'=>'公告与反馈',
-'update'=>'系统维护',
-'admins'=>'管理员管理',
+// Keep old URLs and permission checks; group only the navigation.
+$navGroups=[
+ 'dashboard'=>['概览',['dashboard'=>'运营概览']],
+ 'accounts'=>['客户管理',['accounts'=>'客户授权','groups'=>'客户分组','plans'=>'套餐管理','account_history'=>'已删除客户']],
+ 'devices'=>['设备管理',['devices'=>'设备管理']],
+ 'releases'=>['版本管理',['releases'=>'版本与操作包','packages'=>'历史操作包']],
+ 'cloud_features'=>['功能配置',['cloud_features'=>'客户端能力与 AI']],
+ 'communications'=>['公告反馈',['communications'=>'公告与反馈']],
+ 'update'=>['系统管理',['update'=>'系统维护','client_logs'=>'客户端日志','performance'=>'接口性能','audit'=>'操作记录','admins'=>'管理员管理']],
 ];
-// Legacy read-only operators can view packages but cannot access release management.
-if (!phonehub_role_can_view($adminRole,'releases') && phonehub_role_can_view($adminRole,'packages'))
-    $nav['packages']='历史操作包';
-$activeNav=match($view) {
-    'performance','audit'=>'update',
-    'account_history'=>'accounts',
-    'packages'=>isset($nav['packages'])?'packages':'releases',
-    default=>$view,
-};
+$nav=[];$subNav=[];$activeNav='';$pageLabel='管理控制台';
+foreach($navGroups as $group=>[$label,$routes]){
+    $allowed=array_filter($routes,static fn($name,$route)=>phonehub_role_can_view($adminRole,$route)&&
+        !($route==='packages'&&phonehub_role_can_view($adminRole,'releases')),ARRAY_FILTER_USE_BOTH);
+    if(!$allowed)continue;
+    $landing=array_key_first($allowed);$nav[$landing]=$label;
+    if(isset($allowed[$view])){
+        $activeNav=$landing;$subNav=$allowed;$pageLabel=$allowed[$view];
+    }
+}
 ?>
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="csrf" content="<?=h(csrf())?>"><title><?=h($nav[$activeNav]??'管理控制台')?> · PhoneHub</title><link rel="stylesheet" href="assets/app.css?v=<?=rawurlencode(app_version())?>"></head>
+<meta name="csrf" content="<?=h(csrf())?>"><title><?=h($pageLabel)?> · PhoneHub</title><link rel="stylesheet" href="assets/app.css?v=<?=rawurlencode(app_version())?>"></head>
 <body><a class="skip-link" href="#content">跳到主内容</a><div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">P</span><strong>PhoneHub</strong></div>
 <nav aria-label="后台主导航"><?php foreach ($nav as $route=>$label): if (!phonehub_role_can_view($adminRole,$route)) continue; ?><a class="<?= $activeNav===$route?'active':'' ?>" <?=$activeNav===$route?'aria-current="'.($view===$route?'page':'location').'"':''?> href="?view=<?=h($route)?>"><?=h($label)?></a><?php endforeach ?></nav>
 </aside>
 <div class="main"><header class="topbar"><div class="admin-context"><?=h(phonehub_role_label($adminRole))?> <small>v<?=h(app_version())?></small></div><div class="top-right"><div class="theme-choice" role="group" aria-label="界面主题"><button type="button" data-theme-choice="auto" aria-pressed="true" aria-label="跟随系统">系统</button><button type="button" data-theme-choice="light" aria-pressed="false" aria-label="浅色主题">浅色</button><button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="深色主题">深色</button></div><span class="admin-name" title="<?=h($_SESSION['admin_user']??'管理员')?>"><?=h($_SESSION['admin_user']??'管理员')?></span><button class="text-button" data-action="logout">退出</button></div></header>
 <main id="content" class="content" tabindex="-1">
+<?php if(count($subNav)>1): ?><nav class="admin-section-nav" aria-label="功能分组导航"><?php foreach($subNav as $route=>$label): ?><a href="?view=<?=h($route)?>" <?=$view===$route?'aria-current="page"':''?>><?=h($label)?></a><?php endforeach ?></nav><?php endif ?>
+
 <?php if ($view==='dashboard'): ?>
 <div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts">查看客户</a></div>
 <div class="stats"><div class="stat"><span>客户总数</span><strong><?=$total?></strong></div><div class="stat"><span>已启用账号</span><strong><?=$enabled?></strong></div><div class="stat"><span>在线电脑</span><strong><?=$devices?></strong></div><div class="stat"><span>客户分组</span><strong><?=$groupCount?></strong></div></div>
@@ -663,6 +663,10 @@ if ($signingModuleReady) {
 <details class="help-details help-card" data-refresh-key="update-help"><summary>更新与回滚说明</summary><p>仅更新程序，保留数据与配置；安装前备份，写入失败尝试回滚。</p><p>镜像：<code>https://git.wksite.cn/popowk/data</code></p></details>
 <?php
 require_once __DIR__.'/app/features.php';
+if($adminRole==='owner'){
+    require_once __DIR__.'/app/release_admin.php';
+    gh_maint_view();
+}
 history_cleanup_admin_view();
 if($adminRole==='owner') backup_admin_view();
 ?>
