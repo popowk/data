@@ -144,7 +144,12 @@ async function main(){
     await noOverflow('registration settings');
     await goto('groups');
     assert.equal(await mainNav.locator('[aria-current="location"]').getAttribute('href'),'?view=accounts');
-    assert.equal(await page.getByRole('navigation',{name:'功能分组导航'}).locator('[aria-current="page"]').getAttribute('href'),'?view=groups');await noOverflow('groups');
+    const groupTabs=page.getByRole('navigation',{name:'功能分组导航'});
+    assert.equal(await groupTabs.locator('[aria-current="page"]').getAttribute('href'),'?view=groups');
+    assert.equal(await groupTabs.evaluate(el=>el.classList.contains('admin-tabs')),true);
+    assert.equal(await groupTabs.locator('.admin-tab.active').count(),1);
+    assert.equal(await groupTabs.locator('.admin-tab').count(),4);
+    await noOverflow('groups');
     const groupForm=page.locator('form[data-ajax="group_create"]');
     await groupForm.getByLabel('新建分组名称').fill('CI Browser Group');
     await refreshed('group_create',()=>groupForm.getByRole('button',{name:'创建分组'}).click());

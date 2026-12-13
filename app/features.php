@@ -425,6 +425,16 @@ function phonehub_cleanup_schedule(?bool $enabled=null): bool {
     }
     return (string)sql('SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?',[$key])->fetchColumn()==='1';
 }
+/** Separate scheduled-run receipt: manual cleanup must not overwrite it. */
+function phonehub_cleanup_cron_record(?array $record=null): array {
+    $key='local_cleanup_cron_result';
+    if($record!==null){
+        sql('INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,json_encode($record,JSON_THROW_ON_ERROR)]);
+        return $record;
+    }
+    $row=json_decode((string)sql('SELECT setting_value FROM phonehub_ai_settings WHERE setting_key=?',[$key])->fetchColumn(),true);
+    return is_array($row)?$row:[];
+}
 function phonehub_cleanup_cron(): int {
     if(PHP_SAPI!=='cli')throw new LogicException('CLI only');
     if(!installed()||!phonehub_cleanup_schedule())return 0;
@@ -444,13 +454,28 @@ function phonehub_cleanup_cron(): int {
         // Record the attempted day before destructive work; never blindly retry
         // an interrupted or ambiguous batch on the same day.
         sql('INSERT INTO phonehub_ai_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)',[$key,$day]);
-        for($i=0;$i<20;$i++){
-            if(!phonehub_cleanup_schedule())break;
-            $result=phonehub_history_cleanup_batch(false);
-            if($result['errors'])return 1;
-            if(!$result['remaining']||!$result['removed'])break;
+        $receipt=['state'=>'running','time'=>time(),'removed'=>0,'batches'=>0,'remaining'=>0];
+        phonehub_cleanup_cron_record($receipt);
+        try {
+            for($i=0;$i<20;$i++){
+                if(!phonehub_cleanup_schedule()){$receipt['state']='paused';break;}
+                $result=phonehub_history_cleanup_batch(false);
+                $receipt['batches']++;
+                $receipt['removed']+=(int)$result['removed'];
+                $receipt['remaining']=(int)$result['remaining'];
+                if($result['errors']){$receipt['state']='partial';break;}
+                if(!$receipt['remaining']){$receipt['state']='complete';break;}
+                if(!$result['removed']){$receipt['state']='remaining';break;}
+                phonehub_cleanup_cron_record($receipt);
+            }
+            if($receipt['state']==='running')$receipt['state']='remaining';
+            phonehub_cleanup_cron_record($receipt);
+            return in_array($receipt['state'],['partial','remaining'],true)?1:0;
+        } catch(Throwable $e){
+            $receipt['state']='failed';
+            phonehub_cleanup_cron_record($receipt);
+            throw $e;
         }
-        return 0;
     } finally {sql('SELECT RELEASE_LOCK(?)',[$lock]);$_SESSION=[];}
 }
 function phonehub_history_cleanup_action(string $action): never {
@@ -532,6 +557,48 @@ function phonehub_handled_feedback_cleanup(string $action,int $days,int $created
         $pdo->commit();
     } catch(Throwable $e) {if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     json_response(['ok'=>true,'removed'=>$removed,'remaining'=>max(0,$count-$removed),'message'=>'已清理 '.$removed.' 条已处理反馈']);
+}
+/** Read-only summary of the existing persisted tasks; never starts work or contacts GitHub. */
+function phonehub_maintenance_task_view(): void {
+    require_global_admin();
+    $owner=admin_role()==='owner';
+    $scope=$owner?'':' AND actor_id=?';
+    $params=$owner?[]:[admin_id()];
+    $bulk=(int)sql("SELECT COUNT(*) FROM phonehub_bulk_jobs WHERE status IN ('pending','running')".$scope,$params)->fetchColumn();
+    $releases=(int)sql("SELECT COUNT(*) FROM phonehub_automation_releases WHERE status='prepared'")->fetchColumn();
+    $last=phonehub_local_cleanup_record();
+    $localState=match($last['state']??''){
+        'running'=>'结果未核实','remaining'=>'尚有剩余','partial'=>'部分失败','complete'=>'已完成',default=>'暂无记录'
+    };
+    $rows=[
+        ['批量授权任务',$bulk.' 个待处理','?view=groups#bulk-job-history'],
+        ['发布任务',$releases.' 个待发布','?view=releases#automation-release-tasks'],
+        ['本地清理',$localState,'#maintenance-history']
+    ];
+    if($owner){
+        $cron=phonehub_cleanup_cron_record();
+        $cronState=match($cron['state']??''){
+            'running'=>'结果未核实','complete'=>'已完成','remaining'=>'尚有剩余','partial'=>'部分失败','paused'=>'已暂停','failed'=>'执行失败',default=>'尚无执行回执'
+        };
+        $cronText=(phonehub_cleanup_schedule()?'已启用':'已关闭').' · '.$cronState;
+        if(!empty($cron['time']))$cronText.=' · '.utc_to_cn(gmdate('Y-m-d H:i:s',(int)$cron['time']));
+        $rows[]=['定时清理',$cronText,'#maintenance-history'];
+        $job=gh_maint_read_job();
+        $remoteState=match($job['state']??''){
+            'pending'=>'执行中','ready'=>'预览就绪','blocked'=>'依赖保护','success'=>'已完成','unverified'=>'结果未核实','failed'=>'任务失败',default=>'暂无任务'
+        };
+        $rows[]=['GitHub 清理',$remoteState,'#github-maintenance'];
+    }
+    ?>
+    <section class="card" id="maintenance-tasks">
+      <div class="card-head"><h2>任务中心</h2><a class="small-link" href="?view=update#maintenance-tasks">刷新状态</a></div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="任务状态"><table><thead><tr><th>任务</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      <?php foreach($rows as [$label,$status,$href]): ?>
+      <tr><td><?=h($label)?></td><td<?=($href==='#github-maintenance'?' data-github-summary-status aria-live="polite"':'' )?>><?=h($status)?></td><td><a class="small-link" href="<?=h($href)?>">查看</a></td></tr>
+      <?php endforeach ?>
+      </tbody></table></div>
+    </section>
+    <?php
 }
 function history_cleanup_admin_view(): void {
     require_global_admin();
