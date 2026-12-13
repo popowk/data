@@ -579,12 +579,17 @@ function phonehub_bulk_job_history_view(): void {
             j.processed_count,j.changed_count,j.conflict_count,j.revoked_sessions,
             j.last_error,j.created_at,g.name AS group_name
             FROM phonehub_bulk_jobs j LEFT JOIN phonehub_groups g ON g.id=j.group_id";
-        $jobParams=[];
-        if(admin_role()!=='owner') {
-            $jobSql.=" WHERE j.actor_id=?";
-            $jobParams[] = admin_id();
+        $owner=admin_role()==='owner';
+        $scope=$owner?'':' AND j.actor_id=?';
+        $params=$owner?[]:[admin_id()];
+        // The unique active_group_id index already separates live jobs from history.
+        // Avoid sorting the complete history by a computed active-first expression.
+        $jobs=sql($jobSql." WHERE j.active_group_id IS NOT NULL AND j.status IN ('pending','running')".$scope." ORDER BY j.id DESC LIMIT 12",$params)->fetchAll();
+        $remaining=12-count($jobs);
+        if($remaining>0){
+            $recent=sql($jobSql." WHERE j.status NOT IN ('pending','running')".$scope." ORDER BY j.id DESC LIMIT ".$remaining,$params)->fetchAll();
+            $jobs=array_merge($jobs,$recent);
         }
-        $jobs=sql($jobSql." ORDER BY (j.status IN ('pending','running')) DESC,j.id DESC LIMIT 12",$jobParams)->fetchAll();
         $jobStates=['pending'=>'等待执行','running'=>'进行中（可恢复）',
             'completed'=>'全部完成','partial'=>'完成（存在冲突）','cancelled'=>'已取消'];
         ?>
@@ -632,7 +637,7 @@ function phonehub_maintenance_task_view(): void {
     $owner=admin_role()==='owner';
     $scope=$owner?'':' AND actor_id=?';
     $params=$owner?[]:[admin_id()];
-    $bulk=(int)sql("SELECT COUNT(*) FROM phonehub_bulk_jobs WHERE status IN ('pending','running')".$scope,$params)->fetchColumn();
+    $bulk=(int)sql("SELECT COUNT(*) FROM phonehub_bulk_jobs WHERE active_group_id IS NOT NULL AND status IN ('pending','running')".$scope,$params)->fetchColumn();
     $releases=(int)sql("SELECT COUNT(*) FROM phonehub_automation_releases WHERE status='prepared'")->fetchColumn();
     $last=phonehub_local_cleanup_record();
     $localState=match($last['state']??''){
