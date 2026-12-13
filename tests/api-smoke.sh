@@ -1749,6 +1749,48 @@ TEST_RESPONSE="$logs" python3 -c 'import os,json; j=json.loads(os.environ["TEST_
 update=$(api update_check "{\"device_id\":\"$DEVICE\",\"platform\":\"core\",\"channel\":\"stable\",\"current_version\":\"0.7.1\"}")
 TEST_RESPONSE="$update" python3 -c 'import os,json; j=json.loads(os.environ["TEST_RESPONSE"]); assert j["ok"] and not j["available"],j'
 read -r releaseId releaseHash <<< "$(php tests/seed-release.php | tr '|' ' ')"
+# Login extensions are opt-in, bounded and advisory. Never print login payloads.
+login_offer() {
+  curl -fsS -X POST "$BASE""login" -H 'Content-Type: application/json' \
+    --data "{\"username\":\"phonehub_ci_user\",\"password\":\"test-secret-123456\",\"device_id\":\"$DEVICE\"$1}"
+}
+loginLegacy=$(login_offer '')
+TEST_LOGIN="$loginLegacy" python3 -c 'import os,json;j=json.loads(os.environ["TEST_LOGIN"]);assert j["ok"] and "login_core" not in j and "login_bootstrap" not in j'
+loginMissing=$(login_offer ',"login_core_channel":"beta"')
+TEST_LOGIN="$loginMissing" python3 -c 'import os,json;j=json.loads(os.environ["TEST_LOGIN"]);assert j["ok"] and j["login_core"]=={"ok":False,"error_code":"CORE_UNAVAILABLE"}'
+read -r betaId betaHash <<< "$(php tests/seed-release.php beta | tr '|' ' ')"
+PHONE_ID="$PHONE" php -r 'require "app/core.php";sql("UPDATE phonehub_mobile_devices SET last_seen=? WHERE phone_id=?",["2020-01-01 00:00:00",getenv("PHONE_ID")]);'
+loginCombined=$(login_offer ",\"login_core_channel\":\"beta\",\"client_version\":\"0.17.89\",\"login_bootstrap\":{\"phones\":[{\"phone_id\":\"$PHONE\"}],\"package_versions\":{\"douyin\":0}}")
+TEST_LOGIN="$loginCombined" PHONE_ID="$PHONE" BETA_ID="$betaId" php -r '
+require "app/core.php";require "app/releases.php";
+$j=json_decode(getenv("TEST_LOGIN"),true);$o=$j["login_core"]??[];$r=$o["release"]??[];$b=$j["login_bootstrap"]??[];
+$keys=array_keys($r);sort($keys);$expected=["id","platform","channel","version","min_client","manifest","signature","sha256","size_bytes","filename"];sort($expected);
+if(!$j["ok"]||!($o["ok"]??false)||$o["latest_version"]!=="0.8.0"||(int)$r["id"]!==(int)getenv("BETA_ID")||$r["channel"]!=="beta"||$keys!==$expected){fwrite(STDERR,"Login core offer contract mismatch\n");exit(1);}
+if(!sodium_crypto_sign_verify_detached(base64_decode($r["signature"],true),base64_decode($r["manifest"],true),base64_decode(release_public_key(),true)))exit(2);
+if(empty($b["plan_name"])||!isset($b["computer"]["device_limit"],$b["mobile"]["mobile_limit"],$b["features"],$b["batch"]["ai"]))exit(3);
+$p=$b["batch"]["phones"][0]??[];if(($p["phone_id"]??null)!==getenv("PHONE_ID")||empty($p["bound"]))exit(4);
+$pk=array_column($b["batch"]["packages"],null,"package_id");if(empty($pk["douyin"]["download_allowed"])||!$pk["douyin"]["update_available"])exit(5);
+if(sql("SELECT last_seen FROM phonehub_mobile_devices WHERE phone_id=?",[getenv("PHONE_ID")])->fetchColumn()!=="2020-01-01 00:00:00")exit(6);
+'
+TOKEN=$(TEST_LOGIN="$loginCombined" python3 -c 'import os,json;print(json.loads(os.environ["TEST_LOGIN"])["token"])')
+freshLicense=$(api license_status "{\"device_id\":\"$DEVICE\"}")
+TEST_LOGIN="$loginCombined" TEST_RESPONSE="$freshLicense" python3 -c 'import os,json;b=json.loads(os.environ["TEST_LOGIN"])["login_bootstrap"];f=json.loads(os.environ["TEST_RESPONSE"]);assert f["ok"];assert all(b[k]==f[k] for k in ("plan_name","license_until","computer","mobile","entitlements","features","session_expires_at"))'
+# A login offer does not replace authenticated release download checks.
+wrongDevice=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$BASE""update_download" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" --data "{\"device_id\":\"$(printf 'f%.0s' {1..64})\",\"release_id\":$betaId}")
+test "$wrongDevice" = 403
+curl -fsS -X POST "$BASE""update_download" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" --data "{\"device_id\":\"$DEVICE\",\"release_id\":$betaId}" -o /tmp/phonehub-ci-login-beta.zip
+test "$(sha256sum /tmp/phonehub-ci-login-beta.zip | cut -d ' ' -f1)" = "$betaHash"
+rm -f /tmp/phonehub-ci-login-beta.zip
+loginStable=$(login_offer ',"login_core_channel":"stable","login_bootstrap":true')
+TEST_LOGIN="$loginStable" python3 -c 'import os,json;j=json.loads(os.environ["TEST_LOGIN"]);assert j["ok"] and j["login_core"]["release"]["channel"]=="stable" and all(not p["download_allowed"] for p in j["login_bootstrap"]["batch"]["packages"])'
+# An oversized signed beta manifest must omit the core offer (fallback).
+BETA_ID="$betaId" php -r 'require "app/core.php";require "app/releases.php";$id=(int)getenv("BETA_ID");$m=json_decode(sql("SELECT manifest FROM phonehub_releases WHERE id=?",[$id])->fetchColumn(),true);$m["notes"]=str_repeat("x",10000);$raw=json_encode($m,JSON_THROW_ON_ERROR);[$secret,$public]=release_keypair();sql("UPDATE phonehub_releases SET manifest=?,signature=? WHERE id=?",[$raw,base64_encode(sodium_crypto_sign_detached($raw,$secret)),$id]);'
+loginLarge=$(login_offer ',"login_core_channel":"beta","login_bootstrap":{"phones":[{"phone_id":"invalid"}]}')
+TEST_LOGIN="$loginLarge" python3 -c 'import os,json;j=json.loads(os.environ["TEST_LOGIN"]);assert j["ok"] and "login_core" not in j and "login_bootstrap" not in j'
+TOKEN=$(TEST_LOGIN="$loginLarge" python3 -c 'import os,json;print(json.loads(os.environ["TEST_LOGIN"])["token"])')
+BETA_ID="$betaId" php -r 'require "app/core.php";require "app/releases.php";$id=(int)getenv("BETA_ID");$name=sql("SELECT storage_name FROM phonehub_releases WHERE id=?",[$id])->fetchColumn();sql("DELETE FROM phonehub_releases WHERE id=?",[$id]);if(is_string($name)&&preg_match("/^[a-f0-9]{40}\\.zip$/D",$name))unlink(release_store()."/".$name);'
+unset loginLegacy loginMissing loginCombined loginStable loginLarge TEST_LOGIN
+
 # Regression: hundreds of recently inserted *lower* versions must not hide
 # the signed 0.8.0 release from either latest or top-30 version lookups.
 php -r '

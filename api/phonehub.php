@@ -519,7 +519,49 @@ try {
         } catch (Throwable $e) {
             error_log('PhoneHub login attempt cleanup: '.get_class($e));
         }
-        api_out(['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$locked['username'],
+        // Optional signed offer only. The download endpoint still checks this
+        // session, computer and release. Keep I/O outside the account lock.
+        $loginExtra=[];
+        $channel=$input['login_core_channel']??null;
+        if (in_array($channel,['stable','beta'],true)) {
+            try {
+                $release=api_latest_release('core',$channel);
+                if ($release===null) {
+                    $loginExtra['login_core']=['ok'=>false,'error_code'=>'CORE_UNAVAILABLE'];
+                } else {
+                    $public=public_release($release);
+                    $offer=['ok'=>true,'latest_version'=>$release['version'],
+                        'release'=>array_intersect_key($public,array_flip([
+                            'id','platform','channel','version','min_client','manifest',
+                            'signature','sha256','size_bytes','filename'
+                        ]))];
+                    // Leave room for identity fields on the bounded launcher pipe.
+                    if (strlen(json_encode($offer,JSON_THROW_ON_ERROR))<=8192)
+                        $loginExtra['login_core']=$offer;
+                }
+            } catch (Throwable $e) {
+                // Older deployments and large offers use the normal update_check.
+                error_log('PhoneHub login release lookup: '.get_class($e));
+            }
+        }
+        if (array_key_exists('login_bootstrap',$input)) {
+            try {
+                $snapshot=api_login_bootstrap($input,[
+                    'username'=>$locked['username'],'license_until'=>$locked['license_until'],
+                    'entitlements'=>$locked['entitlements'],'expires_at'=>gmdate('Y-m-d H:i:s',$expires)
+                ],(int)$account['id']);
+                if ($snapshot!==null) {
+                    $extra=$loginExtra+['login_bootstrap'=>$snapshot];
+                    // Prioritize the signed core offer when both extensions
+                    // compete for the bounded launcher response.
+                    if(strlen(json_encode($extra,JSON_THROW_ON_ERROR))<=8192)
+                        $loginExtra=$extra;
+                }
+            } catch(Throwable $e) {
+                error_log('PhoneHub login bootstrap lookup: '.get_class($e));
+            }
+        }
+        api_out($loginExtra+['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$locked['username'],
             'license_until'=>$locked['license_until'],'entitlements'=>json_decode($locked['entitlements'],true),
             'replaced_devices'=>$replacedDevices,
             'frequent_replacement'=>$frequentReplacement]);
