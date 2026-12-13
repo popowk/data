@@ -66,6 +66,9 @@ function device_admin_view(): void {
             $params=[$like,$like];
         }
     }
+    $customerId=$tab!=='blacklist'?filter_var($_GET['user_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):false;
+    $customerId=$customerId?:null;
+    if($customerId){$where.=' AND u.id=?';$params[]=$customerId;}
     $computers=[];$phones=[];$blacklist=[];$users=[];$replacementWarnings=[];
     // Always search customers server-side. A fixed 1000-user dropdown silently
     // hid valid customers on large deployments.
@@ -133,9 +136,10 @@ function device_admin_view(): void {
             " JOIN phonehub_mobile_blacklist b ON b.id=page_ids.page_id ORDER BY b.id DESC",$params)->fetchAll():[];
     }
     $pages=max(1,(int)ceil($total/$size));
-    $pageLink=static function(int $target) use ($tab,$search,$mobileCustomerQ): string {
+    $pageLink=static function(int $target) use ($tab,$search,$mobileCustomerQ,$customerId): string {
         $query=['view'=>'devices','device_tab'=>$tab,'device_q'=>$search,'device_page'=>$target];
         if ($tab==='mobiles' && $mobileCustomerQ!=='') $query['mobile_customer_q']=$mobileCustomerQ;
+        if($customerId)$query['user_id']=$customerId;
         return 'index.php?'.http_build_query($query);
     };
     ?>
@@ -148,15 +152,15 @@ function device_admin_view(): void {
     <?php
     $deviceTabItems=[];
     foreach(['computers'=>'电脑设备','mobiles'=>'安卓手机','blacklist'=>'禁止访问'] as $key=>$label)
-        $deviceTabItems[$key]=[$label,'index.php?'.http_build_query(['view'=>'devices','device_tab'=>$key,'device_q'=>$search])];
+        $deviceTabItems[$key]=[$label,'index.php?'.http_build_query(['view'=>'devices','device_tab'=>$key,'device_q'=>$search,'user_id'=>$key!=='blacklist'?$customerId:null])];
     phonehub_admin_tabs('设备管理分类',$tab,$deviceTabItems);
     ?>
     <form method="get" action="index.php" class="device-search-form admin-search-form">
-      <input type="hidden" name="view" value="devices"><input type="hidden" name="device_tab" value="<?=h($tab)?>"><?php if($tab==='mobiles' && $mobileCustomerQ!==''): ?><input type="hidden" name="mobile_customer_q" value="<?=h($mobileCustomerQ)?>"><?php endif ?>
+      <input type="hidden" name="view" value="devices"><input type="hidden" name="device_tab" value="<?=h($tab)?>"><?php if($customerId): ?><input type="hidden" name="user_id" value="<?=(int)$customerId?>"><span class="muted">客户 #<?=(int)$customerId?></span><a class="small-link" href="?view=devices&amp;device_tab=<?=h($tab)?>">查看全部客户</a><?php endif ?><?php if($tab==='mobiles' && $mobileCustomerQ!==''): ?><input type="hidden" name="mobile_customer_q" value="<?=h($mobileCustomerQ)?>"><?php endif ?>
       <label for="device-search">搜索设备</label>
       <input id="device-search" name="device_q" value="<?=h($search)?>" maxlength="80" placeholder="客户账号 / 设备指纹 / 手机型号 / 拉黑原因">
       <button type="submit" class="btn">搜索</button>
-      <?php if($search!==''): ?><a class="btn" href="<?=h('index.php?'.http_build_query(array_merge(['view'=>'devices','device_tab'=>$tab],$tab==='mobiles' && $mobileCustomerQ!==''?['mobile_customer_q'=>$mobileCustomerQ]:[])))?>">清除</a><?php endif ?>
+      <?php if($search!==''): ?><a class="btn" href="<?=h('index.php?'.http_build_query(array_merge(['view'=>'devices','device_tab'=>$tab,'user_id'=>$customerId],$tab==='mobiles' && $mobileCustomerQ!==''?['mobile_customer_q'=>$mobileCustomerQ]:[])))?>">清除</a><?php endif ?>
       <span class="muted">匹配 <?=$total?> 条</span>
     </form>
     <?php if($tab==='computers'): ?>
