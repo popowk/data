@@ -85,7 +85,7 @@ input[readonly]{background:var(--disabled-bg);color:var(--disabled-text)}
 #opening-plan-field .footnote{display:block;margin-top:5px;line-height:1.6}
 
 /* Client log keyword/mode search, responsive at narrow widths. */
-.client-log-filter-form{display:grid;grid-template-columns:minmax(175px,230px) minmax(250px,1fr) auto;gap:14px;align-items:end}
+.client-log-filter-form{display:grid;grid-template-columns:minmax(130px,200px) minmax(0,1fr) auto;gap:8px 12px;align-items:end}
 .client-log-filter-form .field,.account-filter-form .field{margin-bottom:0}
 .client-log-filter-actions,.account-filter-actions{display:flex;gap:8px;align-items:center}.client-log-filter-actions{padding-bottom:1px}
 @media(max-width:750px){.client-log-filter-form{grid-template-columns:1fr 1fr}.client-log-filter-actions{grid-column:1/-1}}
@@ -409,3 +409,18 @@ button[aria-busy="true"]::after{content:"";position:absolute;left:15%;right:15%;
 .editor .editor-actions{border-top:1px solid var(--divider);margin-top:10px;padding-top:10px}
 @media(max-width:760px){.sidebar{width:auto}.sidebar nav a.active::before{left:20%;right:20%;width:auto;height:2px;top:auto;bottom:2px}}
 @media(max-width:640px){.account-editor-grid,.registration-editor-grid{align-items:stretch}.editor .editor-actions .btn{flex:1 1 auto}.form-section-heading{margin-top:4px;padding-top:6px}}
+
+/* Compact maintenance and history controls. Keep long log text readable. */
+.version-label{font-size:12px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums;margin-left:4px}
+.compact-search{max-width:none;margin:0 0 8px}
+.maintenance-cleanup-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,150px) auto;gap:8px 12px;align-items:end}
+.maintenance-cleanup-grid>.field{margin:0;min-width:0}
+.maintenance-cleanup-grid>.btn{white-space:nowrap;min-height:var(--control-height)}
+.log-customer-scope{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:12px}
+.log-customer-scope a{color:var(--blue)}
+.log-level{display:inline-block;font-size:11px;line-height:1.6;padding:2px 6px;border-radius:4px;background:var(--off-bg);color:var(--off-text);white-space:nowrap}
+.log-level[data-level="error"]{background:var(--danger-bg);color:var(--danger-text)}
+.log-message{white-space:pre-wrap;overflow-wrap:anywhere;min-width:220px;max-width:560px}
+#update-diagnostics:empty{margin:0;padding:0;border:0}
+@media(max-width:900px){.maintenance-cleanup-grid{grid-template-columns:minmax(0,1fr) minmax(100px,150px)}.maintenance-cleanup-grid>.btn{grid-column:1/-1;justify-self:end}}
+@media(max-width:640px){.maintenance-cleanup-grid>.btn{justify-self:stretch}.log-message{min-width:180px;max-width:300px}.compact-search .btn{min-height:var(--control-height)}}
