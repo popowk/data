@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/app/core.php';
+if(PHP_SAPI==='cli'&&($argv[1]??'')==='--maintenance-cron'){
+    try{require_once __DIR__.'/app/features.php';exit(phonehub_cleanup_cron());}
+    catch(Throwable $e){fwrite(STDERR,"PhoneHub scheduled cleanup failed: ".get_class($e)."\n");exit(1);}
+}
 // Keep login and self-update available if a legacy updater missed accounts.php.
 if (is_file(__DIR__.'/app/accounts.php'))
     require_once __DIR__.'/app/accounts.php';
@@ -478,36 +482,36 @@ if ($view==='accounts') {
     $accounts=$accountTotal>0?sql($accountFields.' FROM '.$pageIds.
         ' JOIN phonehub_users u ON u.id=page_ids.page_id LEFT JOIN phonehub_user_meta m ON m.user_id=u.id LEFT JOIN phonehub_groups g ON g.id=m.group_id ORDER BY u.id DESC',$params)->fetchAll():[];
 }
-$nav=[
-'dashboard'=>'概览',
-'accounts'=>'客户授权',
-'groups'=>'客户分组',
-'plans'=>'套餐管理',
-'devices'=>'设备管理',
-'client_logs'=>'客户端日志',
-'releases'=>'版本与操作包',
-'cloud_features'=>'客户端能力与 AI',
-'communications'=>'公告与反馈',
-'update'=>'系统维护',
-'admins'=>'管理员管理',
+// Keep old URLs and permission checks; group only the navigation.
+$navGroups=[
+ 'dashboard'=>['概览',['dashboard'=>'运营概览']],
+ 'accounts'=>['客户管理',['accounts'=>'客户授权','groups'=>'客户分组','plans'=>'套餐管理','account_history'=>'已删除客户']],
+ 'devices'=>['设备管理',['devices'=>'设备管理']],
+ 'releases'=>['版本管理',['releases'=>'版本与操作包','packages'=>'历史操作包']],
+ 'cloud_features'=>['功能配置',['cloud_features'=>'客户端能力与 AI']],
+ 'communications'=>['公告反馈',['communications'=>'公告与反馈']],
+ 'update'=>['系统管理',['update'=>'系统维护','client_logs'=>'客户端日志','performance'=>'接口性能','audit'=>'操作记录','admins'=>'管理员管理']],
 ];
-// Legacy read-only operators can view packages but cannot access release management.
-if (!phonehub_role_can_view($adminRole,'releases') && phonehub_role_can_view($adminRole,'packages'))
-    $nav['packages']='历史操作包';
-$activeNav=match($view) {
-    'performance','audit'=>'update',
-    'account_history'=>'accounts',
-    'packages'=>isset($nav['packages'])?'packages':'releases',
-    default=>$view,
-};
+$nav=[];$subNav=[];$activeNav='';$pageLabel='管理控制台';
+foreach($navGroups as $group=>[$label,$routes]){
+    $allowed=array_filter($routes,static fn($name,$route)=>phonehub_role_can_view($adminRole,$route)&&
+        !($route==='packages'&&phonehub_role_can_view($adminRole,'releases')),ARRAY_FILTER_USE_BOTH);
+    if(!$allowed)continue;
+    $landing=array_key_first($allowed);$nav[$landing]=$landing==='packages'?'历史操作包':$label;
+    if(isset($allowed[$view])){
+        $activeNav=$landing;$subNav=$allowed;$pageLabel=$allowed[$view];
+    }
+}
 ?>
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="csrf" content="<?=h(csrf())?>"><title><?=h($nav[$activeNav]??'管理控制台')?> · PhoneHub</title><link rel="stylesheet" href="assets/app.css?v=<?=rawurlencode(app_version())?>"></head>
+<meta name="csrf" content="<?=h(csrf())?>"><title><?=h($pageLabel)?> · PhoneHub</title><link rel="stylesheet" href="assets/app.css?v=<?=rawurlencode(app_version())?>"></head>
 <body><a class="skip-link" href="#content">跳到主内容</a><div class="app"><aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">P</span><strong>PhoneHub</strong></div>
 <nav aria-label="后台主导航"><?php foreach ($nav as $route=>$label): if (!phonehub_role_can_view($adminRole,$route)) continue; ?><a class="<?= $activeNav===$route?'active':'' ?>" <?=$activeNav===$route?'aria-current="'.($view===$route?'page':'location').'"':''?> href="?view=<?=h($route)?>"><?=h($label)?></a><?php endforeach ?></nav>
 </aside>
 <div class="main"><header class="topbar"><div class="admin-context"><?=h(phonehub_role_label($adminRole))?> <small>v<?=h(app_version())?></small></div><div class="top-right"><div class="theme-choice" role="group" aria-label="界面主题"><button type="button" data-theme-choice="auto" aria-pressed="true" aria-label="跟随系统">系统</button><button type="button" data-theme-choice="light" aria-pressed="false" aria-label="浅色主题">浅色</button><button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="深色主题">深色</button></div><span class="admin-name" title="<?=h($_SESSION['admin_user']??'管理员')?>"><?=h($_SESSION['admin_user']??'管理员')?></span><button class="text-button" data-action="logout">退出</button></div></header>
 <main id="content" class="content" tabindex="-1">
+<?php if(count($subNav)>1): ?><nav class="admin-section-nav" aria-label="功能分组导航"><?php foreach($subNav as $route=>$label): ?><a href="?view=<?=h($route)?>" <?=$view===$route?'aria-current="page"':''?>><?=h($label)?></a><?php endforeach ?></nav><?php endif ?>
+
 <?php if ($view==='dashboard'): ?>
 <div class="page-title"><div><h1>运营概览</h1></div><a class="btn primary" href="?view=accounts">查看客户</a></div>
 <div class="stats"><div class="stat"><span>客户总数</span><strong><?=$total?></strong></div><div class="stat"><span>已启用账号</span><strong><?=$enabled?></strong></div><div class="stat"><span>在线电脑</span><strong><?=$devices?></strong></div><div class="stat"><span>客户分组</span><strong><?=$groupCount?></strong></div></div>
@@ -600,7 +604,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <input type="hidden" name="action" value="account_bulk">
 <select name="operation" aria-label="批量操作"><option value="disable">批量停用</option><option value="enable">批量启用</option><option value="move">移动分组</option><?php if(phonehub_role_can_action($adminRole,'account_delete')): ?><option value="delete">批量删除</option><?php endif ?></select>
 <select name="group_id" aria-label="目标分组" hidden disabled><option value="0">未分组</option><?php foreach($groups as $g): ?><option value="<?=(int)$g['id']?>"><?=h($g['name'])?></option><?php endforeach ?></select>
-<output class="bulk-selection-count" aria-live="polite" data-account-selection-count>已选 0 位</output><button class="btn" type="submit" disabled>执行</button></form><?php endif ?>
+<output class="bulk-selection-count" aria-live="polite" data-account-selection-count>已选 0 位</output><button class="btn" type="submit" disabled>执行</button><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="small-link" href="?view=groups#group-bulk">高级批量授权</a><?php endif ?></form><?php endif ?>
 <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="customers"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-account-select-all aria-label="选择本页全部客户"></th><?php endif ?><th>客户账号</th><th>套餐</th><th>分组</th><th title="已用 / 电脑名额">电脑<br><span class="table-column-note">已用 / 名额</span></th><th title="已用 / 手机额度">手机<br><span class="table-column-note">已用 / 额度</span></th><th title="最后活跃（北京时间）" aria-label="最后活跃（北京时间）">最后活跃</th><th title="授权截止（北京时间）" aria-label="授权截止（北京时间）">授权截止</th><th>平台权限</th><th>状态</th><?php if(phonehub_role_can_action($adminRole,'account_save')): ?><th>操作</th><?php endif ?></tr></thead><tbody>
 <?php foreach($accounts as $a): $payload=['id'=>(int)$a['id'],'username'=>$a['username'],'group_id'=>(int)$a['group_id'],'device_limit'=>(int)$a['device_limit'],'mobile_limit'=>(int)$a['mobile_limit'],'opening_plan_code'=>$a['opening_plan_code']??null,'license_until'=>utc_to_input($a['license_until']),'entitlements'=>json_decode((string)$a['entitlements'],true)?:[],'notes'=>$a['notes'],'enabled'=>(bool)$a['enabled'],'ai_enabled'=>(bool)$a['ai_enabled'],'allow_client_ai_key'=>(bool)$a['allow_client_ai_key'],'ai_daily_limit'=>(int)$a['ai_daily_limit']]; ?>
 <tr><?php if($canBulk): ?><td><input type="checkbox" form="customer-bulk-form" name="ids[]" value="<?=(int)$a['id']?>" data-customer-name="<?=h($a['username'])?>" aria-label="选择 <?=h($a['username'])?>"></td><?php endif ?><td class="customer-name"><b><?=h($a['username'])?></b></td><td><?=h(phonehub_plan_label($a['opening_plan_code']??null,$accountPlanTemplates))?></td><td><?=h($a['group_name']??'未分组')?></td><td><?= (int)$a['active_devices']?> / <?= (int)$a['device_limit']?></td><td><?= (int)$a['active_mobiles']?> / <?= (int)$a['mobile_limit']?></td><td><?=!empty($a['last_active_at'])?h(utc_to_cn($a['last_active_at'])):'从未活跃'?></td><td><?=h(utc_to_cn($a['license_until']))?></td><td class="table-wrap-cell"><?=h(implode('、',array_map(static fn($x)=>phonehub_admin_entitlement_labels()[$x]??$x,$payload['entitlements'])))?></td>
@@ -608,6 +612,8 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <button class="small-link" data-edit="<?=h(json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP|JSON_HEX_TAG))?>">编辑</button>
 <details class="account-more" data-refresh-key="account-more-<?=(int)$a['id']?>"><summary>更多</summary><div class="account-more-actions"><button class="small-link" data-action="reset-account-password" data-id="<?=(int)$a['id']?>">重置密码</button>
 <button class="small-link" data-action="revoke-account" data-id="<?=(int)$a['id']?>">踢下线</button>
+<?php if(phonehub_role_can_view($adminRole,'devices')): ?><a class="small-link" href="?view=devices&amp;user_id=<?=(int)$a['id']?>">设备</a><?php endif ?>
+<?php if(phonehub_role_can_view($adminRole,'client_logs')): ?><a class="small-link" href="?view=client_logs&amp;user_id=<?=(int)$a['id']?>">日志</a><?php endif ?>
 <?php if(phonehub_role_can_action($adminRole,'account_delete')): ?><button class="small-link danger-action" data-action="delete-account" data-id="<?=(int)$a['id']?>" data-label="<?=h($a['username'])?>">删除</button><?php endif ?>
 <?php if(in_array($adminRole,['owner','global'],true)): ?><a class="small-link" href="<?=h('index.php?'.http_build_query(['view'=>'account_history','user_id'=>(int)$a['id']]))?>">变更明细</a><?php endif ?>
 </div></details></div></td><?php endif ?></tr><?php endforeach ?>
@@ -616,7 +622,7 @@ $accountPageLink=static function(int $page) use($accountFilters): string {
 <?php phonehub_admin_pagination($accountPage,$accountPages,$accountPageLink,'客户列表分页',edges:true,caption:"第 $accountPage 页 / 共 $accountPages 页 · 每页 30 位"); ?></div>
 <?php elseif($view==='groups'): ?>
 <div class="page-title"><div><h1>客户分组</h1></div><?php if(phonehub_role_can_view($adminRole,'group_bulk')): ?><a class="btn primary" href="#group-bulk">批量配置授权</a><?php endif ?></div><?php if(phonehub_role_can_action($adminRole,'group_create')): ?><div class="card"><form class="inline-form" data-ajax="group_create"><input type="hidden" name="action" value="group_create"><input name="name" aria-label="新建分组名称" placeholder="新建分组名称" maxlength="100" required><button class="btn primary">创建分组</button></form></div><?php endif ?>
-<div class="card" id="group-list"><div class="card-head"><h2>分组列表</h2><span class="count">共 <?=count($groups)?> 组</span></div><div data-scroll-key="groups" class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><?=(int)$g['users']?></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?><?php if(!$groups): ?><tr><td colspan="3" class="empty-result">暂无分组</td></tr><?php endif ?></tbody></table></div></div>
+<div class="card" id="group-list"><div class="card-head"><h2>分组列表</h2><span class="count">共 <?=count($groups)?> 组</span></div><div data-scroll-key="groups" class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table><thead><tr><th>分组名称</th><th>客户数</th><th>操作</th></tr></thead><tbody><?php foreach($groups as $g): ?><tr><td><b><?=h($g['name'])?></b></td><td><a class="small-link" href="?view=accounts&amp;group=<?=(int)$g['id']?>"><?=(int)$g['users']?></a></td><td><?php if(phonehub_role_can_action($adminRole,'group_delete')): ?><button class="small-link" data-action="rename-group" data-id="<?=(int)$g['id']?>" data-label="<?=h($g['name'])?>">改名</button> <button class="small-link danger-action" data-action="delete-group" data-id="<?=(int)$g['id']?>">删除</button><?php else: ?>只读<?php endif ?></td></tr><?php endforeach ?><?php if(!$groups): ?><tr><td colspan="3" class="empty-result">暂无分组</td></tr><?php endif ?></tbody></table></div></div>
 <?php if(phonehub_role_can_view($adminRole,'group_bulk')): require_once __DIR__.'/app/features.php'; feature_view('group_bulk'); endif; ?>
 <?php elseif($view==='plans'): require_once __DIR__.'/app/features.php'; plan_admin_view(); ?>
 <?php elseif($view==='packages'): require_once __DIR__.'/app/release_admin.php'; ?>
@@ -663,7 +669,14 @@ if ($signingModuleReady) {
 <details class="help-details help-card" data-refresh-key="update-help"><summary>更新与回滚说明</summary><p>仅更新程序，保留数据与配置；安装前备份，写入失败尝试回滚。</p><p>镜像：<code>https://git.wksite.cn/popowk/data</code></p></details>
 <?php
 require_once __DIR__.'/app/features.php';
+if($adminRole==='owner'){
+    require_once __DIR__.'/app/release_admin.php';
+    gh_maint_view();
+}
 history_cleanup_admin_view();
+?>
+<div class="card"><div class="card-head"><h2>任务记录</h2></div><div class="section-links" aria-label="任务记录入口"><a href="?view=groups#bulk-job-history">批量授权任务</a><a href="?view=releases#automation-release-tasks">发布任务</a><?php if($adminRole==='owner'): ?><a href="#github-maintenance">GitHub 清理任务</a><?php endif ?><a href="#maintenance-history">本地清理结果</a></div></div>
+<?php
 if($adminRole==='owner') backup_admin_view();
 ?>
 <?php elseif($view==='account_history' && !isset($_GET['user_id'])):
