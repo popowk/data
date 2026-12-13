@@ -594,7 +594,7 @@ function phonehub_maintenance_task_view(): void {
       <div class="card-head"><h2>任务中心</h2><a class="small-link" href="?view=update#maintenance-tasks">刷新状态</a></div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="任务状态"><table><thead><tr><th>任务</th><th>状态</th><th>操作</th></tr></thead><tbody>
       <?php foreach($rows as [$label,$status,$href]): ?>
-      <tr><td><?=h($label)?></td><td><?=h($status)?></td><td><a class="small-link" href="<?=h($href)?>">查看</a></td></tr>
+      <tr><td><?=h($label)?></td><td<?=($href==='#github-maintenance'?' data-github-summary-status aria-live="polite"':'' )?>><?=h($status)?></td><td><a class="small-link" href="<?=h($href)?>">查看</a></td></tr>
       <?php endforeach ?>
       </tbody></table></div>
     </section>
