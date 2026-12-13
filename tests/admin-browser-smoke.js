@@ -157,7 +157,10 @@ async function main(){
     const batchForm=page.locator('#group-bulk-form');
     const targetGroup=batchForm.getByLabel('目标客户分组');
     const groupOption=targetGroup.locator('option').filter({hasText:'CI Browser Group'});
-    await targetGroup.selectOption(await groupOption.getAttribute('value'));
+    const groupId=await groupOption.getAttribute('value');
+    await page.locator('#group-list tr').filter({hasText:'CI Browser Group'}).getByRole('link',{name:'批量授权',exact:true}).click();
+    await page.waitForURL(url=>url.searchParams.get('bulk_group')===groupId);
+    assert.equal(await targetGroup.inputValue(),groupId);
     assert.match(await batchForm.locator('#bulk-member-count').innerText(),/位客户将受到影响/);
     for(const [flag,field] of [['apply_device_limit','device_limit'],['apply_mobile_limit','mobile_limit'],['apply_enabled','enabled'],['apply_license_until','license_until']]){
       const toggle=batchForm.locator('[name="'+flag+'"]');
