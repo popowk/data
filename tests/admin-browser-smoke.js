@@ -79,6 +79,19 @@ async function main(){
         return item.left>=bounds.left-1&&item.right<=bounds.right+1;
       }),view+' active navigation item must be visible');
     }
+    await goto('audit');
+    assert.equal(await page.locator('h2').filter({hasText:'审计列表'}).count(),1);
+    assert.equal(await page.locator('#admin-audit-q').getAttribute('aria-label'),'客户账号、操作名称或目标摘要');
+    assert.equal(await page.locator('details[data-refresh-key="audit-help"]').evaluate(el=>el.open),false);
+    await noOverflow('compact audit filters');
+    await goto('account_history');
+    assert.equal(await page.locator('.table-timezone').innerText(),'北京时间');
+    await noOverflow('compact deleted customer archive');
+    await goto('client_logs&user_id=1');
+    assert.equal(await page.locator('.log-customer-scope').getByRole('link',{name:'查看全部'}).getAttribute('href'),'?view=client_logs');
+    assert.match(await page.getByRole('link',{name:'重置',exact:true}).getAttribute('href'),/user_id=1/);
+    assert.equal(await page.locator('.table-timezone').innerText(),'北京时间');
+    await noOverflow('scoped log search');
     await goto('cloud_features');
     const capability=page.locator('form[data-ajax="cloud_features_save"]');
     assert.equal(await capability.locator('.settings-switch').count(),4);
@@ -325,6 +338,10 @@ async function main(){
     await goto('update');await noOverflow('maintenance');
     assert.equal(updateRequests,0,'Entering maintenance must not contact update mirror');
     assert.equal(await page.getByRole('navigation',{name:'系统维护导航'}).getByRole('link',{name:'接口性能'}).count(),1);
+    assert.equal(await page.getByRole('navigation',{name:'系统维护导航'}).getByRole('link',{name:'历史清理'}).getAttribute('href'),'#maintenance-history');
+    assert.equal(await page.locator('.maintenance-cleanup-grid').getByLabel('保留天数').count(),1);
+    assert.equal(await page.locator('.version-label').count(),1);
+    assert.equal(await page.locator('[data-action="diagnose-update"]').innerText(),'环境自检');
     assert.equal(await page.locator('#update-status').innerText(),'尚未检查');
     await page.locator('[data-action="check-update"]').click();
     await page.waitForFunction(()=>document.querySelector('[data-action="check-update"]').disabled);
