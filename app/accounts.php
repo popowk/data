@@ -131,8 +131,20 @@ function account_bulk(array $input): array {
         if ($operation==='move' && $group && !sql('SELECT id FROM phonehub_groups WHERE id=? FOR UPDATE',[$group])->fetch())
             throw new RuntimeException('目标分组不存在');
         $slots=implode(',',array_fill(0,count($ids),'?'));
-        $locked=array_map('intval',sql('SELECT id FROM phonehub_users WHERE id IN ('.$slots.') ORDER BY id FOR UPDATE',$ids)->fetchAll(PDO::FETCH_COLUMN));
+        $targets=sql('SELECT id,username FROM phonehub_users WHERE id IN ('.$slots.') ORDER BY id FOR UPDATE',$ids)->fetchAll();
+        $locked=array_map('intval',array_column($targets,'id'));
         if ($locked!==$ids) throw new RuntimeException('部分客户已不存在，请重新选择');
+        // New clients bind all cross-page selections to exact account names.
+        // Older non-delete clients may omit the snapshot; their ID-only API is unchanged.
+        if(array_key_exists('confirm_names',$input)){
+            $names=$input['confirm_names'];
+            if(!is_array($names)||count($names)!==count($ids))throw new RuntimeException('客户确认信息无效');
+            foreach($targets as $target){
+                $name=$names[(int)$target['id']]??null;
+                if(!is_string($name)||!hash_equals((string)$target['username'],$name))
+                    throw new RuntimeException('客户账号已变更，请刷新后重新确认');
+            }
+        }
         $before=phonehub_account_history_snapshots($ids);
         $revoked=0;
         if ($operation==='move') {

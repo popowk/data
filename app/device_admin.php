@@ -2,7 +2,70 @@
 declare(strict_types=1);
 require_once __DIR__.'/devices.php';
 
+function phonehub_device_selection_proof(string $kind,array $row): string {
+    $key=$kind==='computers'?'device_id':'phone_id';
+    return hash_hmac('sha256',json_encode([$kind,(int)$row['id'],(int)$row['user_id'],(string)$row[$key]],JSON_THROW_ON_ERROR),csrf());
+}
+/** Apply explicit current-page device selections in one bounded transaction. */
+function phonehub_device_bulk_revoke(array $input): array {
+    $kind=$input['kind']??null;
+    if(!in_array($kind,['computers','mobiles'],true))
+        throw new RuntimeException('设备类型无效');
+    phonehub_require_action($kind==='computers'?'revoke_session':'mobile_revoke');
+    $raw=$input['ids']??null;
+    if(($input['confirmed']??null)!=='1'||!is_array($raw)||!count($raw)||count($raw)>30)
+        throw new RuntimeException('请选择并确认 1–30 台设备');
+    $ids=[];
+    foreach($raw as $value){
+        $id=filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!is_int($id))throw new RuntimeException('设备记录无效');
+        $ids[]=$id;
+    }
+    if(count(array_unique($ids))!==count($ids))throw new RuntimeException('设备选择重复');
+    sort($ids,SORT_NUMERIC);
+    $table=$kind==='computers'?'phonehub_sessions':'phonehub_mobile_devices';
+    $key=$kind==='computers'?'device_id':'phone_id';
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    $pdo=db();$pdo->beginTransaction();
+    try{
+        $candidates=sql("SELECT id,user_id,$key FROM $table WHERE id IN ($slots) ORDER BY id",$ids)->fetchAll();
+        if(count($candidates)!==count($ids))throw new RuntimeException('设备记录已变化，请刷新后重选');
+        $users=array_values(array_unique(array_map('intval',array_column($candidates,'user_id'))));
+        sort($users,SORT_NUMERIC);
+        // Same customer-before-device lock order as the single-device operations.
+        $userSlots=implode(',',array_fill(0,count($users),'?'));
+        $locked=sql("SELECT id FROM phonehub_users WHERE id IN ($userSlots) ORDER BY id FOR UPDATE",$users)->fetchAll(PDO::FETCH_COLUMN);
+        if(count($locked)!==count($users))throw new RuntimeException('客户记录已变化，请刷新');
+        $condition=$kind==='computers'?'expires_at>UTC_TIMESTAMP()':'enabled=1';
+        $targets=sql("SELECT id,user_id,$key FROM $table WHERE id IN ($slots) AND $condition ORDER BY id FOR UPDATE",$ids)->fetchAll();
+        if($targets!==$candidates)throw new RuntimeException('设备状态已变化，请刷新后重选');
+        $proofs=$input['proofs']??null;
+        if(!is_array($proofs)||count($proofs)!==count($ids))throw new RuntimeException('设备确认信息无效');
+        $pairs=[];
+        foreach($targets as $target){
+            $proof=$proofs[(int)$target['id']]??null;
+            if(!is_string($proof)||!hash_equals(phonehub_device_selection_proof($kind,$target),$proof))
+                throw new RuntimeException('设备归属或指纹已变化，请刷新后重选');
+            $pairs[$target['user_id'].':'.$target[$key]]=$target;
+        }
+        $changed=0;
+        foreach($pairs as $target){
+            if($kind==='computers')
+                $changed+=sql('DELETE FROM phonehub_sessions WHERE user_id=? AND device_id=?',[$target['user_id'],$target['device_id']])->rowCount();
+            else
+                $changed+=sql('UPDATE phonehub_mobile_devices SET enabled=0 WHERE id=? AND enabled=1',[$target['id']])->rowCount();
+        }
+        audit('device_bulk_revoke',$kind.' selected='.count($pairs).' changed='.$changed);
+        $pdo->commit();
+        return ['selected'=>count($pairs),'changed'=>$changed];
+    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+}
 function device_admin_action(string $action): never {
+    if($action==='device_bulk_revoke'){
+        phonehub_require_action($action);
+        $result=phonehub_device_bulk_revoke($_POST);
+        json_response(['ok'=>true,'message'=>'已处理 '.$result['selected'].' 台设备']+$result);
+    }
     require_admin();
     if ($action==='device_blacklist_add') {
         phonehub_require_action($action);
@@ -42,9 +105,22 @@ function device_admin_action(string $action): never {
     throw new RuntimeException('未知设备管理操作');
 }
 
+function phonehub_device_bulk_toolbar(string $kind): void {
+    $label=$kind==='computers'?'批量下线':'批量解绑';
+    ?>
+    <form id="device-bulk-form" class="inline-form customer-bulk-form" data-ajax="device_bulk_revoke">
+      <input type="hidden" name="action" value="device_bulk_revoke">
+      <input type="hidden" name="kind" value="<?=h($kind)?>">
+      <output class="bulk-selection-count" data-device-selection-count aria-live="polite">已选 0 台</output>
+      <button class="btn" type="submit" disabled><?=h($label)?></button>
+      <button class="small-link" type="button" data-device-clear hidden>取消选择</button>
+    </form>
+    <?php
+}
 function device_admin_view(): void {
     require_admin();
     $canBlock=phonehub_role_can_action(admin_role(),'device_blacklist_add');
+    $canBulk=phonehub_role_can_action(admin_role(),'device_bulk_revoke');
     $tab=(string)($_GET['device_tab']??'computers');
     if (!in_array($tab,['computers','mobiles','blacklist'],true)) $tab='computers';
     $search=phonehub_admin_search_text($_GET['device_q']??null,80);
@@ -166,16 +242,17 @@ function device_admin_view(): void {
     <?php if($tab==='computers'): ?>
     <section>
       <div class="card"><div class="card-head"><h2>电脑设备与会话</h2></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="computers"><table><thead><tr><th>客户账号</th><th>电脑 ID</th><th>会话数</th><th>会话到期</th><th>操作</th></tr></thead><tbody>
+        <?php if($canBulk)phonehub_device_bulk_toolbar('computers'); ?>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="computers"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-device-select-all aria-label="选择本页全部可操作设备"></th><?php endif ?><th>客户账号</th><th>电脑 ID</th><th>会话数</th><th>会话到期</th><th>操作</th></tr></thead><tbody>
         <?php foreach($computers as $d): ?>
-        <tr><td><b><?=h($d['username'])?></b></td>
+        <tr><?php if($canBulk): ?><td><input type="checkbox" form="device-bulk-form" name="ids[]" value="<?=(int)$d['id']?>" data-device-proof="<?=h(phonehub_device_selection_proof('computers',$d))?>" aria-label="选择 <?=h($d['username'])?> 的电脑 <?=h(substr($d['device_id'],0,8))?>"></td><?php endif ?><td><b><?=h($d['username'])?></b></td>
           <td><div class="row-actions"><code><?=h(substr($d['device_id'],0,20))?>…</code>
             <button class="small-link" type="button" data-device-copy="<?=h($d['device_id'])?>" title="复制完整电脑 ID">复制 ID</button></div></td>
           <td><?=(int)$d['sessions']?></td><td><?=h(utc_to_cn($d['expires_at']))?></td>
           <td><div class="row-actions"><button class="small-link" data-action="revoke-session" data-id="<?=(int)$d['id']?>" title="撤销该电脑全部会话" aria-label="撤销该电脑全部会话">踢下线</button>
           <?php if($canBlock): ?><button class="small-link danger-action" data-action="device-block" data-kind="computer_id" data-id="<?=(int)$d['id']?>" title="拉黑电脑 ID" aria-label="拉黑电脑 ID">拉黑</button><?php endif ?></div></td></tr>
         <?php endforeach ?>
-        <?php if(!$computers): ?><tr><td colspan="5" class="empty-result">没有符合条件的电脑设备</td></tr><?php endif ?>
+        <?php if(!$computers): ?><tr><td colspan="<?=$canBulk?6:5?>" class="empty-result">没有符合条件的电脑设备</td></tr><?php endif ?>
         </tbody></table></div></div>
     </section>
     <?php if($replacementWarnings): ?>
@@ -191,9 +268,10 @@ function device_admin_view(): void {
     <?php if($tab==='mobiles'): ?>
     <section>
       <div class="card"><div class="card-head"><h2>安卓手机绑定</h2></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="mobiles"><table><thead><tr><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>操作</th></tr></thead><tbody>
+        <?php if($canBulk)phonehub_device_bulk_toolbar('mobiles'); ?>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动" data-scroll-key="mobiles"><table><thead><tr><?php if($canBulk): ?><th><input type="checkbox" data-device-select-all aria-label="选择本页全部可操作设备"></th><?php endif ?><th>客户</th><th>型号 / 名称</th><th>设备指纹</th><th>状态</th><th>最近活动</th><th>操作</th></tr></thead><tbody>
         <?php foreach($phones as $d): ?>
-          <tr><td><b><?=h($d['username'])?></b></td><td><?=h($d['phone_model']?:'型号未上报')?><small class="device-subline"><?=h($d['display_name'])?></small></td>
+          <tr><?php if($canBulk): ?><td><?php if((int)$d['enabled']): ?><input type="checkbox" form="device-bulk-form" name="ids[]" value="<?=(int)$d['id']?>" data-device-proof="<?=h(phonehub_device_selection_proof('mobiles',$d))?>" aria-label="选择 <?=h($d['username'])?> 的手机 <?=h(substr($d['phone_id'],0,8))?>"><?php endif ?></td><?php endif ?><td><b><?=h($d['username'])?></b></td><td><?=h($d['phone_model']?:'型号未上报')?><small class="device-subline"><?=h($d['display_name'])?></small></td>
           <td><code><?=h(substr($d['phone_id'],0,14))?>…</code></td>
           <td><span class="pill <?=((int)$d['blacklisted']||(int)$d['enabled']===0)?'off':'ok'?>"><?=((int)$d['blacklisted'])?'已拉黑':((int)$d['enabled']===1?'已绑定':'已解绑')?></span></td>
           <td><?=h(utc_to_cn($d['last_seen']?:$d['created_at']))?></td>
@@ -204,7 +282,7 @@ function device_admin_view(): void {
             <?php endif ?>
           </div></td></tr>
         <?php endforeach ?>
-        <?php if(!$phones): ?><tr><td colspan="6" class="empty-result">没有符合条件的手机记录</td></tr><?php endif ?>
+        <?php if(!$phones): ?><tr><td colspan="<?=$canBulk?7:6?>" class="empty-result">没有符合条件的手机记录</td></tr><?php endif ?>
         </tbody></table></div>
         <details class="help-details" data-refresh-key="mobile-privacy"><summary>设备指纹与隐私</summary><p>仅使用手机指纹进行设备授权及操作包下载限制；不采集 IMEI 或手机号，历史敏感资料不再显示。</p></details>
       </div>
