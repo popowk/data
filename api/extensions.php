@@ -336,7 +336,8 @@ function api_heartbeat_batch(array $batch,array $session,int $userId,array $quot
 /** Shared read-only status payload; login never performs heartbeat writes. */
 function api_license_snapshot(array $session,int $userId,array $quota,array $cloudFlags): array {
     $permitted=json_decode((string)$session['entitlements'],true)?:[];
-    $account=client_sql('SELECT u.device_limit,m.opening_plan_code,p.name AS plan_name
+    $account=client_sql('SELECT u.device_limit,m.opening_plan_code,p.name AS plan_name,
+        (SELECT COUNT(DISTINCT s.device_id) FROM phonehub_sessions s WHERE s.user_id=u.id AND s.expires_at>UTC_TIMESTAMP()) AS computer_used
         FROM phonehub_users u
         LEFT JOIN phonehub_user_meta m ON m.user_id=u.id
         LEFT JOIN phonehub_plan_templates p ON p.plan_code=m.opening_plan_code
@@ -348,7 +349,7 @@ function api_license_snapshot(array $session,int $userId,array $quota,array $clo
         'custom'=>'自定义',
         default=>$account['plan_name']??'已停用或未知套餐',
     };
-    $pcUsed=(int)client_sql('SELECT COUNT(DISTINCT device_id) FROM phonehub_sessions WHERE user_id=? AND expires_at>UTC_TIMESTAMP()',[$userId])->fetchColumn();
+    $pcUsed=(int)($account['computer_used']??0);
     $features=api_true_features([
             'mobile_bind'=>true,'mobile_unbind'=>true,'package_requires_mobile_binding'=>true,
             'update_check'=>true,'update_download'=>true,'log_batch'=>true,'device_list'=>true,'device_revoke'=>true,
@@ -555,18 +556,11 @@ function api_extra(string $action,array $input,array $session,int $userId): void
         $clientVersion=api_reported_client_version($input);
         if ($clientVersion!==null && version_compare($clientVersion,(string)$release['min_client'],'<'))
             api_problem('CLIENT_UPGRADE_REQUIRED','当前客户端版本低于此更新包的最低安装要求，请先升级客户端核心',409);
-        $path=release_store().'/'.$release['storage_name'];
-        if (!preg_match('/^[0-9a-f]{40}\.zip$/D',(string)$release['storage_name']) || is_link($path) || !is_file($path)
-            || (int)filesize($path)!==(int)$release['size_bytes'])
-            api_problem('FILE_UNAVAILABLE','更新文件暂不可用',503);
-        // Hash file again before sending to protect against local file corruption.
-        if (!hash_equals((string)$release['sha256'],(string)hash_file('sha256',$path)))
-            api_problem('FILE_CORRUPT','服务器更新包完整性校验失败',503);
-        header_remove('Content-Type');
-        header('Content-Type: application/zip');
-        header('Content-Disposition: attachment; filename="'.str_replace('"','',(string)$release['filename']).'"');
         $total=(int)$release['size_bytes'];
+        if($total<1)api_problem('FILE_UNAVAILABLE','更新文件暂不可用',503);
         $from=0;$to=$total-1;$range=(string)($_SERVER['HTTP_RANGE']??'');
+        // Reject invalid ranges before reading or hashing the archive.
+        // Keep JSON error headers until verification and seek both succeed.
         if ($range!=='') {
             if (!preg_match('/^bytes=([0-9]+)-([0-9]*)$/D',$range,$matches))
                 api_problem('INVALID_RANGE','只支持单段 bytes=start-end 下载',416);
@@ -576,18 +570,46 @@ function api_extra(string $action,array $input,array $session,int $userId): void
                 header('Content-Range: bytes */'.$total);
                 api_problem('INVALID_RANGE','下载范围超过文件长度',416);
             }
+        }
+        $name=(string)$release['storage_name'];
+        if (!preg_match('/^[0-9a-f]{40}\.zip$/D',$name))
+            api_problem('FILE_UNAVAILABLE','更新文件暂不可用',503);
+        $path=release_store().'/'.$name;
+        clearstatcache(true,$path);
+        if(is_link($path)||!is_file($path))api_problem('FILE_UNAVAILABLE','更新文件暂不可用',503);
+        $fp=@fopen($path,'rb');
+        if(!$fp)api_problem('FILE_UNAVAILABLE','更新文件无法打开',503);
+        $before=fstat($fp);
+        $entry=@lstat($path);
+        if(!$before||!$entry||($entry['mode']&0170000)!==0100000||
+            $entry['dev']!==$before['dev']||$entry['ino']!==$before['ino']||(int)$before['size']!==$total){
+            fclose($fp);api_problem('FILE_UNAVAILABLE','更新文件暂不可用',503);
+        }
+        // Verify the same descriptor that is streamed, not a reopened path.
+        // Full integrity checks still apply to every request, including Range.
+        $hash=hash_init('sha256');
+        $read=hash_update_stream($hash,$fp);
+        $digest=hash_final($hash);
+        $after=fstat($fp);
+        if($read!==$total||!$after||$before['size']!==$after['size']||
+            $before['mtime']!==$after['mtime']||$before['ctime']!==$after['ctime']||
+            !hash_equals((string)$release['sha256'],$digest)){
+            fclose($fp);api_problem('FILE_CORRUPT','服务器更新包完整性校验失败',503);
+        }
+        if(fseek($fp,$from)!==0){fclose($fp);api_problem('FILE_UNAVAILABLE','更新文件无法定位',503);}
+        header_remove('Content-Type');
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="'.str_replace('"','',(string)$release['filename']).'"');
+        if($range!==''){
             http_response_code(206);
             header('Content-Range: bytes '.$from.'-'.$to.'/'.$total);
         }
         header('Content-Length: '.($to-$from+1));
         header('Cache-Control: no-store');
         header('Accept-Ranges: bytes');
-        $fp=fopen($path,'rb');
-        if (!$fp) api_problem('FILE_UNAVAILABLE','更新文件无法打开',503);
-        if ($from>0 && fseek($fp,$from)!==0) {fclose($fp);exit;}
         $remaining=$to-$from+1;
         while($remaining>0 && !feof($fp)) {
-            $buffer=fread($fp,min(65536,$remaining));
+            $buffer=fread($fp,min(262144,$remaining));
             if ($buffer===false || $buffer==='') break;
             echo $buffer;
             $remaining-=strlen($buffer);

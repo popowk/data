@@ -1829,6 +1829,22 @@ rangeCode=$(curl -sS -w '%{http_code}' -X POST "$BASE""update_download" \
   -H "Authorization: Bearer $TOKEN" -o /tmp/phonehub-ci-range.bin \
   --data "{\"device_id\":\"$DEVICE\",\"release_id\":$releaseId}")
 [ "$rangeCode" = 206 ] && [ "$(wc -c </tmp/phonehub-ci-range.bin)" = 10 ]
+# Range errors must remain JSON rather than ZIP, and valid ranges must match
+# the verified full file. Same-size corruption must still fail closed.
+cmp -n 10 /tmp/phonehub-ci-update.zip /tmp/phonehub-ci-range.bin
+for invalidRange in 'bytes=0-1,3-4' 'bytes=-10' 'bytes=999999999999-'; do
+  rangeError=$(curl -sS -w '\n%{http_code}' -X POST "$BASE""update_download" \
+    -H 'Content-Type: application/json' -H "Range: $invalidRange" \
+    -H "Authorization: Bearer $TOKEN" --data "{\"device_id\":\"$DEVICE\",\"release_id\":$releaseId}")
+  TEST_RESPONSE="$rangeError" python3 -c 'import os,json;s=os.environ["TEST_RESPONSE"].splitlines();assert s[-1]=="416" and json.loads(s[0])["error_code"]=="INVALID_RANGE"'
+done
+CI_RELEASE_ID="$releaseId" php -r 'require "app/core.php";require "app/releases.php";$p=release_store()."/".sql("SELECT storage_name FROM phonehub_releases WHERE id=?",[(int)getenv("CI_RELEASE_ID")])->fetchColumn();$s=file_get_contents($p);$s[0]=chr(ord($s[0])^1);file_put_contents($p,$s);'
+corruptRange=$(curl -sS -w '\n%{http_code}' -X POST "$BASE""update_download" \
+  -H 'Content-Type: application/json' -H 'Range: bytes=0-9' \
+  -H "Authorization: Bearer $TOKEN" --data "{\"device_id\":\"$DEVICE\",\"release_id\":$releaseId}")
+CI_RELEASE_ID="$releaseId" php -r 'require "app/core.php";require "app/releases.php";$p=release_store()."/".sql("SELECT storage_name FROM phonehub_releases WHERE id=?",[(int)getenv("CI_RELEASE_ID")])->fetchColumn();copy("/tmp/phonehub-ci-update.zip",$p);'
+TEST_RESPONSE="$corruptRange" python3 -c 'import os,json;s=os.environ["TEST_RESPONSE"].splitlines();assert s[-1]=="503" and json.loads(s[0])["error_code"]=="FILE_CORRUPT"'
+
 # Owner can delete only disabled old core whose channel still has a newer
 # enabled version; verified ZIP and latest signed release remain untouched.
 coreOwnerCookies=$(mktemp);coreOwnerHtml=$(mktemp)

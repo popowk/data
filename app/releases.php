@@ -353,13 +353,16 @@ function release_top_version_rows(PDOStatement $cursor,int $limit): array {
     }
     return $top;
 }
-function public_release(array $row): array {
-    return [
+function public_release(array $row,bool $includeMetadata=true): array {
+    $signed=[
         'id'=>(int)$row['id'],'platform'=>$row['platform'],'channel'=>$row['channel'],
         'version'=>$row['version'],'min_client'=>$row['min_client'],
-        'manifest'=>base64_encode((string)$row['manifest']),'signature'=>$row['signature'],
-        'public_key'=>release_public_key(),'sha256'=>$row['sha256'],
-        'size_bytes'=>(int)$row['size_bytes'],'filename'=>$row['filename'],
-        'notes'=>$row['notes']
+        'manifest'=>base64_encode((string)$row['manifest']),'signature'=>$row['signature']
     ];
+    // The launcher pins its own key. Do not read the public-key file or
+    // duplicate release notes for a bounded login offer.
+    if($includeMetadata)$signed['public_key']=release_public_key();
+    $signed+=['sha256'=>$row['sha256'],'size_bytes'=>(int)$row['size_bytes'],'filename'=>$row['filename']];
+    if($includeMetadata)$signed['notes']=$row['notes'];
+    return $signed;
 }
