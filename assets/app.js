@@ -922,6 +922,8 @@
     if(all){all.checked=rows.length>0&&count===rows.length;all.indeterminate=count>0&&count<rows.length;all.disabled=rows.length===0;}
     const output=$('[data-account-selection-count]',form);
     if(output)output.textContent='已选 '+count+' 位';
+    const clear=$('[data-account-clear]',form);
+    if(clear){clear.hidden=count===0;clear.disabled=submittingForms.has(form);}
     const submit=$('button[type="submit"]',form);
     if(submit){
       const deleting=form.elements.operation.value==='delete';
@@ -932,6 +934,14 @@
     const group=form.elements.group_id;
     if(group){group.hidden=form.elements.operation.value!=='move';group.disabled=group.hidden;}
   }
+  document.addEventListener('click',event=>{
+    const clear=event.target.closest('[data-account-clear]');
+    if(!clear||clear.disabled)return;
+    const form=clear.closest('form');
+    if(!form||submittingForms.has(form))return;
+    document.querySelectorAll('input[form="customer-bulk-form"][name="ids[]"]').forEach(el=>{el.checked=false;});
+    syncAccountSelection();
+  });
   // Draft filter changes never trigger a request until the user clicks 查询.
   function onFilterDraft(event){
     const form=event.target.closest?.('form[data-preserve-customer-filters]');
