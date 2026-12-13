@@ -16,7 +16,7 @@ date_default_timezone_set('UTC');
 $GLOBALS['phonehub_perf']=[
     'sample'=>false,'started_ns'=>hrtime(true),'connect_ms'=>0.0,
     'auth_ms'=>0.0,'db_ms'=>0.0,'package_ms'=>0.0,
-    'response_ms'=>0.0,'password_ms'=>0.0,'transaction_ms'=>0.0,'queries'=>0,'action'=>''
+    'response_ms'=>0.0,'password_ms'=>0.0,'transaction_ms'=>0.0,'login_core_ms'=>0.0,'login_bootstrap_ms'=>0.0,'queries'=>0,'action'=>''
 ];
 function api_perf_phase(string $phase,int $startedNs): void {
     if (empty($GLOBALS['phonehub_perf']['sample'])) return;
@@ -43,9 +43,9 @@ function api_perf_report(int $status): void {
     }
     // No account names, phone IDs, IPs, URLs, payload, tokens or secrets.
     error_log(sprintf(
-        'PhoneHub heartbeat_perf status=%d action=%s total_ms=%.2f connect_ms=%.2f auth_ms=%.2f db_ms=%.2f package_ms=%.2f response_ms=%.2f queries=%d password_ms=%.2f transaction_ms=%.2f',
+        'PhoneHub heartbeat_perf status=%d action=%s total_ms=%.2f connect_ms=%.2f auth_ms=%.2f db_ms=%.2f package_ms=%.2f response_ms=%.2f queries=%d password_ms=%.2f transaction_ms=%.2f login_core_ms=%.2f login_bootstrap_ms=%.2f',
         $status,(string)($p['action']??''),$total,$p['connect_ms'],$p['auth_ms'],$p['db_ms'],
-        $p['package_ms'],$p['response_ms'],$p['queries'],$p['password_ms'],$p['transaction_ms']
+        $p['package_ms'],$p['response_ms'],$p['queries'],$p['password_ms'],$p['transaction_ms'],$p['login_core_ms'],$p['login_bootstrap_ms']
     ));
     // Only when explicitly sampled. Never affect license/heartbeat response
     // on telemetry storage failure, and do not insert identity or tokens.
@@ -524,6 +524,7 @@ try {
         $loginExtra=[];
         $channel=$input['login_core_channel']??null;
         if (in_array($channel,['stable','beta'],true)) {
+            $coreStarted=hrtime(true);
             try {
                 $release=api_latest_release('core',$channel);
                 if ($release===null) {
@@ -542,9 +543,10 @@ try {
             } catch (Throwable $e) {
                 // Older deployments and large offers use the normal update_check.
                 error_log('PhoneHub login release lookup: '.get_class($e));
-            }
+            } finally {api_perf_phase('login_core',$coreStarted);}
         }
         if (array_key_exists('login_bootstrap',$input)) {
+            $bootstrapStarted=hrtime(true);
             try {
                 $snapshot=api_login_bootstrap($input,[
                     'username'=>$locked['username'],'license_until'=>$locked['license_until'],
@@ -559,7 +561,7 @@ try {
                 }
             } catch(Throwable $e) {
                 error_log('PhoneHub login bootstrap lookup: '.get_class($e));
-            }
+            } finally {api_perf_phase('login_bootstrap',$bootstrapStarted);}
         }
         api_out($loginExtra+['ok'=>true,'token'=>$token,'expires_at'=>$expires,'username'=>$locked['username'],
             'license_until'=>$locked['license_until'],'entitlements'=>json_decode($locked['entitlements'],true),
