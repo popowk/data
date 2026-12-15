@@ -25,6 +25,9 @@ MAX_HISTORY_COMMITS = 80
 COMMIT = re.compile(r"[a-f0-9]{40}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 COVERED = frozenset(("runtime", "workbench", "libraries", "assets", "agent"))
+# New Pages inventories may include the updater engine. Validate it, but
+# keep all updater-engine assets until historical coverage is established.
+PAGES_OPTIONAL = frozenset(("updater-engine",))
 HASH = re.compile(r"[a-f0-9]{64}")
 COMPONENT = re.compile(r"(runtime|workbench|libraries|assets|agent|updater-engine|tools)-([a-f0-9]{64})\.zip")
 BOOTSTRAP = re.compile(r"phonehub-bootstrap-(\d+)\.(\d+)\.(\d+)")
@@ -183,7 +186,7 @@ def inventory_rows(doc, version, load_parts, directory):
         if path == "phonehub/PhoneHub.exe":
             launcher = (digest, size)
             continue
-        match = re.fullmatch(r"phonehub/components/(runtime|workbench|libraries|assets|agent)-([a-f0-9]{64})\.zip", path)
+        match = re.fullmatch(r"phonehub/components/(runtime|workbench|libraries|assets|agent|updater-engine)-([a-f0-9]{64})\.zip", path)
         if match:
             family, expected = match.groups()
             require(family not in rows and expected == digest, "Duplicate or mismatched Pages component")
@@ -214,7 +217,7 @@ def inventory_rows(doc, version, load_parts, directory):
         require(expected and {k: v for k, v in files.items() if k != "parts.json"} == expected
                 and sum(v[1] for v in expected.values()) == split["size"], "Split libraries part mismatch")
         rows["libraries"] = (folder + ".zip", digest, split["size"])
-    require(set(rows) == COVERED and launcher is not None, "Incomplete Pages dependency inventory")
+    require(COVERED <= set(rows) <= COVERED | PAGES_OPTIONAL and launcher is not None, "Incomplete Pages dependency inventory")
     return rows, launcher
 
 def pages_inventory(version, ref, doc, directory):
@@ -826,8 +829,11 @@ def build_plan(directory):
         try:
             rows, launcher = pages_inventory(version, ref, doc, directory)
             if version == history[0][0]:
-                require(rows == signed_covered,
+                require({k: v for k, v in rows.items() if k in COVERED} == signed_covered,
                         "Current signed catalog and Pages inventory disagree")
+                signed_by_name = {COMPONENT.fullmatch(name)[1]: (name, digest, size) for name, digest, size in signed}
+                require(all(rows[k] == signed_by_name.get(k) for k in PAGES_OPTIONAL & rows.keys()),
+                        "Current optional Pages component differs from signed catalog")
             launcher_tag = "phonehub-launcher-" + launcher[0][:16]
             if version == history[0][0]:
                 protected_launchers.add(launcher_tag)
@@ -1014,6 +1020,23 @@ def self_test():
             pass
         else:
             raise AssertionError("Incomplete Pages inventory accepted")
+    # New inventories contain a whole updater-engine ZIP; old inventories do not.
+    # Unknown paths, incorrect digest names and missing required families still fail.
+    with tempfile.TemporaryDirectory() as tmp:
+        files = [{"path":"phonehub/components/"+family+"-"+"a"*64+".zip","sha256":"a"*64,"size":100}
+                 for family in sorted(COVERED)]
+        files.append({"path":"phonehub/PhoneHub.exe","sha256":"b"*64,"size":100})
+        optional = {"path":"phonehub/components/updater-engine-"+"c"*64+".zip","sha256":"c"*64,"size":100}
+        for entries in (files, files+[optional]):
+            rows, _ = inventory_rows({"schema":1,"version":"0.17.95","files":entries}, "0.17.95", None, Path(tmp))
+            assert set(rows) == (COVERED | (PAGES_OPTIONAL if len(entries)>len(files) else set()))
+        for entries in (files+[dict(optional,sha256="d"*64)], files+[dict(optional,path="phonehub/components/unknown-"+"c"*64+".zip")], files[1:]+[optional]):
+            try:
+                inventory_rows({"schema":1,"version":"0.17.95","files":entries}, "0.17.95", None, Path(tmp))
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Unsafe optional component inventory accepted")
     # Distinct versions, gaps, metadata-only commits, and future versions.
     refs = [str(i) * 40 for i in range(1, 7)]
     docs = {r: {"schema": 1, "version": v, "files": []}
